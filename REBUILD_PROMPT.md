@@ -86,8 +86,9 @@ tracktv/
 │   │       ├── phase4.py
 │   │       ├── phase5.py
 │   │       └── tracking.py
-│   └── tests/
-│       ├── test_auth_and_admin.py
+    └── tests/
+        ├── conftest.py
+        ├── test_auth_and_admin.py
 │       ├── test_phase2_tracking.py
 │       ├── test_phase3_features.py
 │       ├── test_phase4_recommendations.py
