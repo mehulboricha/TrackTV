@@ -6,7 +6,7 @@ services:
     container_name: tracktv
     restart: unless-stopped
     ports:
-      - "${PORT:-8000}:8000"
+      - "${PORT:-4567}:4567"
     environment:
       TMDB_API_KEY: ${TMDB_API_KEY:-}
       TMDB_RATE_LIMIT_RPS: ${TMDB_RATE_LIMIT_RPS:-10}
@@ -24,7 +24,7 @@ services:
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=64m
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=4)"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4567/api/health', timeout=4)"]
       interval: 30s
       timeout: 5s
       retries: 3

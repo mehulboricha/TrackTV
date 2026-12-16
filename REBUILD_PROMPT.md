@@ -23,11 +23,20 @@ Build **TrackTV**, a self-hosted, privacy-first TV show, movie, miniseries, and 
 
 ```text
 tracktv/
+├── .dockerignore
 ├── .env.example
 ├── .gitignore
+├── .github/
+│   ├── ISSUE_TEMPLATE/
+│   │   ├── bug_report.md
+│   │   └── feature_request.md
+│   └── workflows/
+│       └── ci.yml
 ├── Dockerfile
-├── docker-compose.yml
+├── LICENSE
+├── README.md
 ├── REBUILD_PROMPT.md
+├── docker-compose.yml
 ├── backend/
 │   ├── alembic.ini
 │   ├── pytest.ini
@@ -146,8 +155,8 @@ tracktv/
   - `WATCH_PROVIDERS_TTL_DAYS=14` (`1..30`)
   - `IMAGE_CACHE_MAX_MB=500`
   - `IMAGE_CACHE_TTL_DAYS=175` (`1..175`)
-  - `DATA_DIR=/data`, `PORT=8000`, `SECRET_KEY=` (auto-generated 32-byte key saved in `/data/.secret_key` if omitted).
-- **Container Entrypoint:** `alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1 --proxy-headers`.
+  - `DATA_DIR=/data`, `PORT=4567`, `SECRET_KEY=` (auto-generated 32-byte key saved in `/data/.secret_key` if omitted).
+- **Container Entrypoint:** `alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 4567 --workers 1 --proxy-headers`.
 
 ---
 
@@ -292,9 +301,9 @@ Researched real-world backup formats to ensure full feasibility in Phase 3:
 docker-compose build
 docker run --rm -e PYTHONPATH=/app -v "$(pwd)/backend/tests:/app/tests:ro" -v "$(pwd)/backend/pytest.ini:/app/pytest.ini:ro" tracktv-tracktv:latest python -m pytest -v /app/tests
 
-# Start production single-container stack
+# Start production single-container stack (port 4567)
 docker-compose up -d --build
-curl -sf http://127.0.0.1:8000/api/health
+curl -sf http://127.0.0.1:4567/api/health
 ```
 
 ---
@@ -306,3 +315,4 @@ curl -sf http://127.0.0.1:8000/api/health
 - **Phase 3 (2026-12-16):** Added Alembic `0004_phase3_importers_calendar_stats` + `apscheduler==3.11.0`, resumable 5 req/s multi-source importers (TV Time GDPR, IMDb CSV, Letterboxd, Trakt, Simkl, MyAnimeList XML, TrackTV JSON), portable JSON + online SQLite backups, streaming nightly IMDb `title.ratings.tsv.gz` sync + daily `/tv/changes` intersection refresh, local-TZ release calendar + Next Airing Countdown + RFC 5545 `.ics` feed + `ntfy`/`Telegram`/`Discord`/`Home Assistant` webhooks, and Yearly Wrapped + 52-week heatmap analytics. Verified 9/9 pytest + live Docker Compose smoke checks.
 - **Phase 4 (2026-12-16):** Added pure-Python TF-IDF/cosine `RecommendationService` & `/api/recommendations*` router with positive/negative (`Dropped` / `<=2.0★`) multi-signal weighting, explainable match reasons, Tonight's Pick filters (`max_runtime`, `mood`, `language`, `min_rating`, `exclude_genres`, `from_watchlist`), Watch-Together household Blend, Taste DNA strip, and Quick-Compare modal (`RecommendationsPage.tsx`). Verified 10/10 pytest + live Docker Compose smoke checks.
 - **Phase 5 (2026-12-16):** Added Alembic `0005_phase5_scrobble_ecosystem`, Jellyfin/Plex/Emby scrobble webhook pipeline + `"In My Media Server"` inventory badges + `/integrations` hub, Franchise Watch-Order Timeline for movie collections, `"Spin the Wheel"` watchlist picker, fixed mobile bottom navigation bar with More drawer, app-grade no-zoom PWA (`manifest.webmanifest`, `sw.js`, PNG/SVG icons, `user-scalable=no`, `touch-action: manipulation`, iOS gesture/focus-zoom prevention), and `GET`/`HEAD` SPA static serving. Verified 11/11 pytest + live Docker Compose smoke checks.
+- **Port & GitHub Polish (2026-12-16):** Standardized default port to `4567` globally (`Dockerfile`, `docker-compose.yml`, `.env.example`, `vite.config.ts`), and added `README.md`, `LICENSE`, `.dockerignore`, `.github/workflows/ci.yml`, and `.github/ISSUE_TEMPLATE/*`.

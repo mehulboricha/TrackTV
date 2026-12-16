@@ -36,7 +36,7 @@ COPY --from=frontend-builder /build/frontend/dist ./static
 # Prepare persistent data mount directory
 RUN mkdir -p /data/image_cache
 
-EXPOSE 8000
+EXPOSE 4567
 
 # Single Uvicorn worker for SQLite WAL safety and minimal Raspberry Pi 4 RAM
-CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1 --proxy-headers"]
+CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 4567 --workers 1 --proxy-headers"]
