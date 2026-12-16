@@ -278,6 +278,7 @@ export interface MediaDetail {
     muted_hex: string;
   };
   library_entry: LibraryEntry | null;
+  in_media_server: string[];
   cache_status: "fresh" | "stale_revalidating" | "fetched";
   cached_at: string;
   expires_at: string;
@@ -533,6 +534,47 @@ export interface RecommendationsResponse {
   results: RecommendationCard[];
   taste_summary: TasteSignalSummary;
   partner_display_name: string | null;
+}
+
+export type ServerType = "jellyfin" | "plex" | "emby";
+
+export interface MediaServerToken {
+  id: number;
+  server_type: ServerType;
+  name: string;
+  webhook_token: string;
+  webhook_path: string;
+  last_scrobble_at: string | null;
+  created_at: string;
+}
+
+export interface ScrobbleEvent {
+  id: number;
+  server_type: string;
+  event_name: string;
+  title: string;
+  tmdb_id: number | null;
+  media_type: string | null;
+  season_number: number | null;
+  episode_number: number | null;
+  status: string;
+  received_at: string;
+}
+
+export interface CollectionPartItem {
+  tmdb_id: number;
+  title: string;
+  poster_path: string | null;
+  release_date: string | null;
+  vote_average: number;
+  in_library: boolean;
+  library_status: string | null;
+}
+
+export interface MovieCollectionResponse {
+  collection_id: number;
+  name: string;
+  parts: CollectionPartItem[];
 }
 
 export interface AdminUserSummary extends UserProfile {
@@ -809,4 +851,17 @@ export const api = {
     if (maxRuntime) qs.set("max_runtime", String(maxRuntime));
     return apiFetch<RecommendationsResponse>(`/api/recommendations/blend?${qs.toString()}`);
   },
+
+  // Phase 5: Media Server Scrobble Integrations & Franchise Collections
+  integrationTokens: () => apiFetch<MediaServerToken[]>("/api/integrations/tokens"),
+  createIntegrationToken: (serverType: ServerType, name: string) =>
+    apiFetch<MediaServerToken>("/api/integrations/tokens", {
+      method: "POST",
+      body: JSON.stringify({ server_type: serverType, name }),
+    }),
+  deleteIntegrationToken: (tokenId: number) =>
+    apiFetch<void>(`/api/integrations/tokens/${tokenId}`, { method: "DELETE" }),
+  scrobbleEvents: () => apiFetch<ScrobbleEvent[]>("/api/integrations/events"),
+  movieCollection: (tmdbId: number) =>
+    apiFetch<MovieCollectionResponse | null>(`/api/media/movie/${tmdbId}/collection`),
 };

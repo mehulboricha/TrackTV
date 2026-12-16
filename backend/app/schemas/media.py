@@ -193,6 +193,7 @@ class MediaDetailResponse(BaseModel):
     binge_metrics: BingeMetrics = Field(default_factory=BingeMetrics)
     accent: BackdropAccent = Field(default_factory=BackdropAccent)
     library_entry: Optional[LibraryEntryResponse] = None
+    in_media_server: list[str] = Field(default_factory=list)
     cache_status: Literal["fresh", "stale_revalidating", "fetched"] = "fresh"
     cached_at: datetime
     expires_at: datetime

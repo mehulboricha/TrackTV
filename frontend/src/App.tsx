@@ -8,6 +8,7 @@ import { CalendarPage } from "./components/CalendarPage";
 import { DetailPage } from "./components/DetailPage";
 import { HomePage } from "./components/HomePage";
 import { ImporterPage } from "./components/ImporterPage";
+import { IntegrationsPage } from "./components/IntegrationsPage";
 import { LibraryPage } from "./components/LibraryPage";
 import { ListsPage } from "./components/ListsPage";
 import { LoginPage } from "./components/LoginPage";
@@ -26,7 +27,17 @@ export function App() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [closeDropdownSignal, setCloseDropdownSignal] = useState(0);
   const [markSignal, setMarkSignal] = useState(0);
+  const [installPromptEvent, setInstallPromptEvent] = useState<any>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPromptEvent(e);
+    };
+    window.addEventListener("beforeinstallprompt", onBeforeInstall);
+    return () => window.removeEventListener("beforeinstallprompt", onBeforeInstall);
+  }, []);
 
   useEffect(() => {
     api
@@ -119,6 +130,13 @@ export function App() {
           onOpenShortcuts={() => setShortcutsOpen(true)}
           onToggleSpoilerShield={() => void handleToggleSpoilerShield()}
           onLogout={() => void handleLogout()}
+          canInstallPwa={Boolean(installPromptEvent)}
+          onInstallPwa={() => {
+            if (installPromptEvent?.prompt) {
+              void installPromptEvent.prompt();
+              setInstallPromptEvent(null);
+            }
+          }}
           closeDropdownSignal={closeDropdownSignal}
         />
         {user.impersonated_by_username && (
@@ -142,7 +160,7 @@ export function App() {
             </div>
           </div>
         )}
-        <main>
+        <main className="pb-20 lg:pb-0">
           <Routes>
             <Route path="/" element={<HomePage user={user} />} />
             <Route
@@ -156,6 +174,7 @@ export function App() {
             <Route path="/stats" element={<StatsPage />} />
             <Route path="/picks" element={<RecommendationsPage user={user} />} />
             <Route path="/import" element={<ImporterPage user={user} />} />
+            <Route path="/integrations" element={<IntegrationsPage />} />
             <Route
               path="/profile"
               element={

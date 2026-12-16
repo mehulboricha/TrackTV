@@ -15,6 +15,7 @@ import {
   ListPlus,
   Play,
   RotateCcw,
+  Server,
   Sparkles,
   Star,
   Trash2,
@@ -31,6 +32,7 @@ import {
   LibraryStatus,
   MediaDetail,
   MediaType,
+  MovieCollectionResponse,
   REACTION_TAGS,
   ReactionTag,
   RewatchCycle,
@@ -65,6 +67,7 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
   const tmdbId = Number(id);
 
   const [detail, setDetail] = useState<MediaDetail | null>(null);
+  const [collection, setCollection] = useState<MovieCollectionResponse | null>(null);
   const [progress, setProgress] = useState<ShowProgressResponse | null>(null);
   const [movieCycles, setMovieCycles] = useState<RewatchCycle[]>([]);
   const [lists, setLists] = useState<CustomList[]>([]);
@@ -106,6 +109,7 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
     setSeasonData(null);
     setSelectedSeason(null);
     setProgress(null);
+    setCollection(null);
 
     api
       .detail(validType, tmdbId, country)
@@ -116,6 +120,9 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
           const firstRegular = res.seasons.find((s) => s.season_number >= 1) ?? res.seasons[0];
           if (firstRegular && validType === "tv") {
             setSelectedSeason(firstRegular.season_number);
+          }
+          if (validType === "movie") {
+            api.movieCollection(tmdbId).then((c) => !cancelled && setCollection(c)).catch(() => {});
           }
         }
       })
@@ -414,6 +421,11 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
                 {progress && progress.total_regular_episodes > 0 && (
                   <span className="rounded-md bg-emerald-500/15 px-2 py-0.5 font-mono-tech text-emerald-300">
                     {progress.watched_regular_count}/{progress.total_regular_episodes} eps watched
+                  </span>
+                )}
+                {detail.in_media_server.length > 0 && (
+                  <span className="inline-flex items-center gap-1 rounded-md border border-sky-400/40 bg-sky-400/15 px-2 py-0.5 font-mono-tech uppercase text-sky-200">
+                    <Server className="h-3 w-3" /> In My {detail.in_media_server.join(" / ")}
                   </span>
                 )}
               </div>
@@ -1006,6 +1018,51 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
                 })}
               </div>
             ) : null}
+          </section>
+        )}
+
+        {/* Franchise Watch-Order Timeline (Movies in Collections) */}
+        {collection && collection.parts.length > 1 && (
+          <section className="rounded-2xl border border-white/10 bg-[#11141D] p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-semibold text-white">
+                Franchise Watch Order · {collection.name}
+              </h2>
+              <span className="font-mono-tech text-xs text-zinc-400">{collection.parts.length} films</span>
+            </div>
+            <div className="flex gap-3 overflow-x-auto pb-2">
+              {collection.parts.map((part, idx) => {
+                const pImg = imageProxyUrl(part.poster_path, "w185");
+                const isCurrent = part.tmdb_id === detail.tmdb_id;
+                return (
+                  <Link
+                    key={part.tmdb_id}
+                    to={`/movie/${part.tmdb_id}`}
+                    className={`w-32 shrink-0 rounded-xl border p-2 transition ${
+                      isCurrent
+                        ? "border-amber-400 bg-amber-400/10"
+                        : "border-white/10 bg-white/[0.02] hover:border-white/25"
+                    }`}
+                  >
+                    <div className="relative aspect-[2/3] overflow-hidden rounded-lg bg-zinc-900">
+                      {pImg && <img src={pImg} alt={part.title} className="h-full w-full object-cover" loading="lazy" />}
+                      <span className="absolute left-1.5 top-1.5 rounded bg-black/75 px-1.5 py-0.5 font-mono-tech text-[10px] text-white">
+                        #{idx + 1}
+                      </span>
+                      {part.in_library && (
+                        <span className="absolute bottom-1.5 left-1.5 rounded bg-emerald-400 px-1.5 py-0.5 text-[9px] font-bold text-zinc-950">
+                          {part.library_status}
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-1.5 truncate text-xs font-semibold text-white">{part.title}</div>
+                    {part.release_date && (
+                      <div className="font-mono-tech text-[10px] text-zinc-400">{part.release_date.slice(0, 4)}</div>
+                    )}
+                  </Link>
+                );
+              })}
+            </div>
           </section>
         )}
 

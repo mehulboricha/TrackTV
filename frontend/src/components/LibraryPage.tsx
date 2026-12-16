@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Bookmark, Film, Trash2, Tv } from "lucide-react";
+import { Bookmark, Dices, Film, Trash2, Tv } from "lucide-react";
 import { api, imageProxyUrl, LibraryEntry } from "../api/client";
+import { WatchlistWheelModal } from "./WatchlistWheelModal";
 
 const FILTERS = ["All", "Watching", "Up Next", "Plan to Watch", "On Hold", "Completed", "Dropped"];
 
@@ -9,6 +10,7 @@ export function LibraryPage() {
   const [entries, setEntries] = useState<LibraryEntry[]>([]);
   const [filter, setFilter] = useState("All");
   const [loading, setLoading] = useState(true);
+  const [wheelOpen, setWheelOpen] = useState(false);
 
   const load = () => {
     setLoading(true);
@@ -24,6 +26,7 @@ export function LibraryPage() {
   }, []);
 
   const filtered = filter === "All" ? entries : entries.filter((e) => e.status === filter);
+  const watchlistEntries = entries.filter((e) => e.status === "Plan to Watch" || e.status === "Up Next");
 
   const handleRemove = async (e: LibraryEntry) => {
     await api.removeLibrary(e.media_type, e.tmdb_id);
@@ -43,6 +46,16 @@ export function LibraryPage() {
             175-day metadata caches and powering Cast Cross-Reference.
           </p>
         </div>
+
+        {watchlistEntries.length > 0 && (
+          <button
+            onClick={() => setWheelOpen(true)}
+            className="inline-flex items-center gap-2 rounded-xl bg-amber-400 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-amber-300"
+          >
+            <Dices className="h-4 w-4" />
+            Spin the Wheel ({watchlistEntries.length})
+          </button>
+        )}
       </div>
 
       <div className="flex flex-wrap gap-1.5">
@@ -114,6 +127,8 @@ export function LibraryPage() {
           })}
         </div>
       )}
+
+      <WatchlistWheelModal open={wheelOpen} items={watchlistEntries} onClose={() => setWheelOpen(false)} />
     </div>
   );
 }

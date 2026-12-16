@@ -11,6 +11,7 @@ from app.config import Settings
 from app.db.models import (
     ImdbRating,
     MediaCache,
+    MediaServerInventory,
     PersonCache,
     SeasonCache,
     UserLibrary,
@@ -577,8 +578,9 @@ class MediaService:
         tvdb_id = ext.get("tvdb_id")
         imdb_row = await db.get(ImdbRating, imdb_id) if imdb_id else None
 
-        # Library entry
+        # Library entry & Media Server inventory
         lib_entry = None
+        in_media_server: list[str] = []
         if user_id > 0:
             lib_stmt = select(UserLibrary).where(
                 UserLibrary.user_id == user_id,
@@ -587,6 +589,16 @@ class MediaService:
             )
             lib_row = (await db.execute(lib_stmt)).scalar_one_or_none()
             lib_entry = LibraryEntryResponse.model_validate(lib_row, from_attributes=True) if lib_row else None
+            inv_rows = (
+                await db.execute(
+                    select(MediaServerInventory.server_type).where(
+                        MediaServerInventory.user_id == user_id,
+                        MediaServerInventory.tmdb_id == tmdb_id,
+                        MediaServerInventory.media_type == media_type,
+                    )
+                )
+            ).scalars().all()
+            in_media_server = sorted(set(inv_rows))
 
         # Adaptive accent colors from cached backdrop
         dominant_hex, muted_hex = await self.image_cache.get_accent_for_path(
@@ -630,6 +642,7 @@ class MediaService:
             binge_metrics=_compute_binge_metrics(media_type, payload),
             accent=BackdropAccent(dominant_hex=dominant_hex, muted_hex=muted_hex),
             library_entry=lib_entry,
+            in_media_server=in_media_server,
             cache_status=cache_status,  # type: ignore[arg-type]
             cached_at=ensure_utc(row.cached_at) or now,
             expires_at=ensure_utc(row.expires_at) or now,

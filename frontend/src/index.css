@@ -7,11 +7,25 @@
     --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
   }
 
+  html,
   body {
     font-family: var(--font-sans);
     background-color: #090a0f;
     color: #f4f4f5;
     overflow-x: hidden;
+    touch-action: manipulation;
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  /* Prevent iOS Safari auto-zoom on input focus (<16px triggers zoom) */
+  @media (max-width: 768px) {
+    input,
+    select,
+    textarea {
+      font-size: 16px !important;
+    }
   }
 }
 
@@ -23,7 +37,6 @@
   font-family: var(--font-mono);
 }
 
-/* Subtle cinema grain & scrollbar polish */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;

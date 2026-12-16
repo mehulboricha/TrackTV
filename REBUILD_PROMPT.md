@@ -2,7 +2,7 @@
 
 > **Purpose:** If the `tracktv` repository or local workspace is ever lost, feed this entire document to an AI coding agent (or follow it directly) to regenerate **TrackTV** cleanly from scratch up to its latest verified state.
 >
-> **Current Milestone:** Phase 4 Complete (Local Hybrid Recommendation Engine, Explainable Picks, "Tonight's Pick" Filters & Watch-Together Blend)
+> **Current Milestone:** Phase 5 Complete — All 5 Phases Delivered (v1.0.0: Scrobble Webhooks, App-Grade No-Zoom PWA, Mobile Bottom Nav & Creative Extras)
 > **Last Updated:** 2026-12-16
 
 ---
@@ -38,7 +38,8 @@ tracktv/
 │   │       ├── 0001_initial_schema.py
 │   │       ├── 0002_multi_user_admin.py
 │   │       ├── 0003_phase2_tracking.py
-│   │       └── 0004_phase3_importers_calendar_stats.py
+│   │       ├── 0004_phase3_importers_calendar_stats.py
+│   │       └── 0005_phase5_scrobble_ecosystem.py
 │   ├── app/
 │   │   ├── __init__.py
 │   │   ├── config.py
@@ -51,6 +52,7 @@ tracktv/
 │   │   │   ├── media.py
 │   │   │   ├── phase3.py
 │   │   │   ├── phase4.py
+│   │   │   ├── phase5.py
 │   │   │   └── tracking.py
 │   │   ├── services/
 │   │   │   ├── auth.py
@@ -61,6 +63,7 @@ tracktv/
 │   │   │   ├── importer_service.py
 │   │   │   ├── media_service.py
 │   │   │   ├── recommendation_service.py
+│   │   │   ├── scrobble_service.py
 │   │   │   ├── stats_service.py
 │   │   │   ├── tmdb_client.py
 │   │   │   └── tracking_service.py
@@ -72,18 +75,24 @@ tracktv/
 │   │       ├── media.py
 │   │       ├── phase3.py
 │   │       ├── phase4.py
+│   │       ├── phase5.py
 │   │       └── tracking.py
 │   └── tests/
 │       ├── test_auth_and_admin.py
 │       ├── test_phase2_tracking.py
 │       ├── test_phase3_features.py
 │       ├── test_phase4_recommendations.py
+│       ├── test_phase5_ecosystem.py
 │       └── test_tmdb_and_cache.py
 └── frontend/
     ├── index.html
     ├── package.json
     ├── tsconfig.json
     ├── vite.config.ts
+    ├── public/
+    │   ├── manifest.webmanifest
+    │   ├── sw.js
+    │   └── icons/ (icon.svg, icon-192.png, icon-512.png, icon-maskable.png)
     └── src/
         ├── App.tsx
         ├── index.css
@@ -98,6 +107,7 @@ tracktv/
             ├── EpisodeJournalModal.tsx
             ├── HomePage.tsx
             ├── ImporterPage.tsx
+            ├── IntegrationsPage.tsx
             ├── LibraryPage.tsx
             ├── ListsPage.tsx
             ├── LoginPage.tsx
@@ -110,7 +120,8 @@ tracktv/
             ├── ShortcutModal.tsx
             ├── StarRating.tsx
             ├── StatsPage.tsx
-            └── UpNextPage.tsx
+            ├── UpNextPage.tsx
+            └── WatchlistWheelModal.tsx
 ```
 
 ---
@@ -154,6 +165,9 @@ tracktv/
 - `notification_channels`: webhook alert destinations (`ntfy`, `telegram`, `discord`, `home_assistant`).
 - `user_calendar_tokens`: revocable `ics_token` per user for `/api/calendar/feed/{token}.ics`.
 - `sync_state`: last-run status and metadata for `imdb_ratings_last_sync` and `tv_changes_last_sync`.
+- `media_server_tokens`: per-user revocable webhook tokens (`jellyfin`, `plex`, `emby`).
+- `media_server_inventory`: `(user_id, tmdb_id, media_type, server_type)` powering **"In My Media Server"** badges.
+- `scrobble_events`: audit log of incoming media server scrobbles (`matched`, `ignored`, `unmatched`).
 
 ### Cached Metadata Tables (Max 175-Day TTL)
 - `media_cache`: PK `(tmdb_id, media_type)`, `payload_json`, `etag`, `status`, `imdb_id`, `tvdb_id`, `cached_at`, `expires_at`.
@@ -227,6 +241,10 @@ tracktv/
    - `GET /api/recommendations`: Supports `mode=for_you|tonight`, `max_runtime`, `mood`, `language`, `min_rating`, `exclude_genres`, and `from_watchlist=true`, returning `match_percent` + up to 3 explainable `match_reasons` per card.
    - `GET /api/recommendations/blend`: Intersects two household users' taste vectors (harmonic balance + shared watchlist boost) for shared movie/show night picks.
 
+8. **Phase 5 Media Server Scrobbling, Franchise Timeline & PWA (`backend/app/services/scrobble_service.py`, `routers/phase5.py`):**
+   - `POST /api/scrobble/{jellyfin|plex|emby}/{token}`: Accepts Jellyfin/Emby JSON and Plex `multipart/form-data` / form-urlencoded `payload`, resolves TMDB/IMDb/TVDB IDs, auto-logs episode/movie completions, records `media_server_inventory` (`in_media_server` badge on `MediaDetailResponse`), and logs `scrobble_events`.
+   - `GET /api/media/movie/{tmdb_id}/collection`: Fetches & sorts TMDB `belongs_to_collection` parts chronologically with user library statuses.
+
 ---
 
 ## 6. Frontend UX & Visual System
@@ -247,6 +265,9 @@ tracktv/
   - `CalendarPage.tsx`: Next Airing Countdown strip, monthly release calendar grid, `.ics` feed copy/rotate, and webhook notification manager.
   - `StatsPage.tsx`: Yearly Wrapped summary card, 52-week CSS activity heatmap, and genre/decade/country/mood/rating breakdowns.
   - `RecommendationsPage.tsx` (`/picks`): Hybrid For You, Tonight's Pick filters (incl. Plan-to-Watch backlog toggle), Watch-Together Blend partner picker, Taste DNA strip, and Quick-Compare side-by-side modal.
+  - `IntegrationsPage.tsx` (`/integrations`): Jellyfin, Plex & Emby webhook generator + live scrobble log.
+  - `WatchlistWheelModal.tsx`: Animated "Spin the Wheel" roulette picker in `LibraryPage.tsx`.
+  - **App-Grade No-Zoom PWA (`index.html`, `index.css`, `main.tsx`, `manifest.webmanifest`, `sw.js`, `Navbar.tsx`):** `maximum-scale=1.0, user-scalable=no, viewport-fit=cover`, `touch-action: manipulation`, `overscroll-behavior: none`, `gesturestart`/multi-touch pinch block, `>=16px` mobile inputs to prevent iOS focus zoom, fixed mobile bottom navigation bar with "More" sheet, standalone Service Worker caching app shell + immutable WebP images, and desktop/mobile PWA install prompt.
   - `AdminPage.tsx`: Default-password security warning, Add User form, user roster with Edit/Reset, Suspend/Activate, Delete, **Impersonate** button, plus manual IMDb/TV-changes sync controls.
   - `CacheStatsPage.tsx`: Live hit ratio, outbound call count, coalescing/304 saves, circuit breaker state, SQLite row counts, and WebP disk quota meter.
   - **Impersonation Banner (`App.tsx`):** Persistent top banner when impersonating with one-click **Return to Admin**.
@@ -284,3 +305,4 @@ curl -sf http://127.0.0.1:8000/api/health
 - **Phase 2 (2026-12-16):** Added Alembic `0003_phase2_tracking` (`rewatch_cycles`, `user_library.current_rewatch`, `user_library.reaction_tag`), `TrackingService` & `/api/tracking/*` + `/api/lists/*` routers, Smart "Up Next" Queue with "Surprise Me Tonight" picker, global & per-episode Spoiler Shield, bulk Mark Season & Mark Up To Here, Rewatch Engine with separate completion timestamps, half-star (`0.5–5.0`) ratings, 6 reaction tags, cast-suggested favorite character picker, private notes, and Custom Lists UI. Verified 7/7 pytest + live Docker Compose migration & endpoint checks.
 - **Phase 3 (2026-12-16):** Added Alembic `0004_phase3_importers_calendar_stats` + `apscheduler==3.11.0`, resumable 5 req/s multi-source importers (TV Time GDPR, IMDb CSV, Letterboxd, Trakt, Simkl, MyAnimeList XML, TrackTV JSON), portable JSON + online SQLite backups, streaming nightly IMDb `title.ratings.tsv.gz` sync + daily `/tv/changes` intersection refresh, local-TZ release calendar + Next Airing Countdown + RFC 5545 `.ics` feed + `ntfy`/`Telegram`/`Discord`/`Home Assistant` webhooks, and Yearly Wrapped + 52-week heatmap analytics. Verified 9/9 pytest + live Docker Compose smoke checks.
 - **Phase 4 (2026-12-16):** Added pure-Python TF-IDF/cosine `RecommendationService` & `/api/recommendations*` router with positive/negative (`Dropped` / `<=2.0★`) multi-signal weighting, explainable match reasons, Tonight's Pick filters (`max_runtime`, `mood`, `language`, `min_rating`, `exclude_genres`, `from_watchlist`), Watch-Together household Blend, Taste DNA strip, and Quick-Compare modal (`RecommendationsPage.tsx`). Verified 10/10 pytest + live Docker Compose smoke checks.
+- **Phase 5 (2026-12-16):** Added Alembic `0005_phase5_scrobble_ecosystem`, Jellyfin/Plex/Emby scrobble webhook pipeline + `"In My Media Server"` inventory badges + `/integrations` hub, Franchise Watch-Order Timeline for movie collections, `"Spin the Wheel"` watchlist picker, fixed mobile bottom navigation bar with More drawer, app-grade no-zoom PWA (`manifest.webmanifest`, `sw.js`, PNG/SVG icons, `user-scalable=no`, `touch-action: manipulation`, iOS gesture/focus-zoom prevention), and `GET`/`HEAD` SPA static serving. Verified 11/11 pytest + live Docker Compose smoke checks.

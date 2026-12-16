@@ -218,6 +218,51 @@ class SyncState(Base):
     details_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
 
 
+class MediaServerToken(Base):
+    __tablename__ = "media_server_tokens"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    server_type: Mapped[str] = mapped_column(String(24), nullable=False)  # jellyfin | plex | emby
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    webhook_token: Mapped[str] = mapped_column(String(128), unique=True, nullable=False, index=True)
+    last_scrobble_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class MediaServerInventory(Base):
+    __tablename__ = "media_server_inventory"
+    __table_args__ = (
+        UniqueConstraint("user_id", "tmdb_id", "media_type", "server_type", name="uq_media_server_inventory"),
+        Index("ix_media_server_inv_lookup", "user_id", "tmdb_id", "media_type"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    tmdb_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    media_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    server_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class ScrobbleEvent(Base):
+    __tablename__ = "scrobble_events"
+    __table_args__ = (Index("ix_scrobble_events_user_time", "user_id", "received_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    server_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    event_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    tmdb_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    media_type: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    season_number: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    episode_number: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    status: Mapped[str] = mapped_column(String(24), nullable=False)  # matched | ignored | unmatched
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
 # ============================================================================
 # CACHED METADATA TABLES (Max 175-Day TTL; ETag & Stale-While-Revalidate)
 # ============================================================================

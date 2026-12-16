@@ -14,7 +14,7 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "TrackTV"
-    app_version: str = "0.1.0-phase1"
+    app_version: str = "1.0.0"
 
     tmdb_api_key: str = ""
     tmdb_base_url: str = "https://api.themoviedb.org/3"

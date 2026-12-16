@@ -13,7 +13,7 @@ from sqlalchemy import select
 from app.config import Settings, get_settings
 from app.db.models import NotificationChannel, User, utcnow
 from app.db.session import AsyncSessionLocal
-from app.routers import admin, auth, health, images, media, phase3, phase4, tracking
+from app.routers import admin, auth, health, images, media, phase3, phase4, phase5, tracking
 from app.services.auth import get_or_create_secret_key, hash_secret
 from app.services.calendar_service import CalendarService
 from app.services.image_cache import ImageCacheService
@@ -21,6 +21,7 @@ from app.services.imdb_sync_service import run_imdb_bulk_sync, run_returning_tv_
 from app.services.importer_service import ImporterService
 from app.services.media_service import MediaService
 from app.services.recommendation_service import RecommendationService
+from app.services.scrobble_service import ScrobbleService
 from app.services.tmdb_client import TMDBClient
 from app.services.tracking_service import TrackingService
 
@@ -90,6 +91,7 @@ def create_app(custom_settings: Settings | None = None, tmdb_transport=None) -> 
         )
         calendar_service = CalendarService(settings=settings)
         recommendation_service = RecommendationService(settings=settings, media_service=media_service)
+        scrobble_service = ScrobbleService(media_service=media_service, tracking_service=tracking_service)
 
         app.state.settings = settings
         app.state.secret_key = secret_key
@@ -100,6 +102,7 @@ def create_app(custom_settings: Settings | None = None, tmdb_transport=None) -> 
         app.state.importer_service = importer_service
         app.state.calendar_service = calendar_service
         app.state.recommendation_service = recommendation_service
+        app.state.scrobble_service = scrobble_service
 
         await importer_service.resume_pending_jobs()
 
@@ -192,6 +195,7 @@ def create_app(custom_settings: Settings | None = None, tmdb_transport=None) -> 
     app.include_router(tracking.router)
     app.include_router(phase3.router)
     app.include_router(phase4.router)
+    app.include_router(phase5.router)
     app.include_router(images.router)
 
     # Serve compiled Vite static bundle in single-container production
@@ -208,7 +212,7 @@ def create_app(custom_settings: Settings | None = None, tmdb_transport=None) -> 
     index_file = static_dir / "index.html"
     if index_file.exists():
 
-        @app.get("/{full_path:path}", include_in_schema=False)
+        @app.api_route("/{full_path:path}", methods=["GET", "HEAD"], include_in_schema=False)
         async def serve_spa(full_path: str):
             if full_path.startswith("api/"):
                 raise HTTPException(status_code=404, detail="API endpoint not found")
