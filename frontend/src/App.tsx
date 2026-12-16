@@ -13,6 +13,7 @@ import { ListsPage } from "./components/ListsPage";
 import { LoginPage } from "./components/LoginPage";
 import { Navbar } from "./components/Navbar";
 import { ProfilePage } from "./components/ProfilePage";
+import { RecommendationsPage } from "./components/RecommendationsPage";
 import { ShortcutModal } from "./components/ShortcutModal";
 import { StatsPage } from "./components/StatsPage";
 import { UpNextPage } from "./components/UpNextPage";
@@ -153,6 +154,7 @@ export function App() {
             <Route path="/lists/:listId" element={<ListsPage />} />
             <Route path="/calendar" element={<CalendarPage />} />
             <Route path="/stats" element={<StatsPage />} />
+            <Route path="/picks" element={<RecommendationsPage user={user} />} />
             <Route path="/import" element={<ImporterPage user={user} />} />
             <Route
               path="/profile"

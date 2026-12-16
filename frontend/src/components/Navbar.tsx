@@ -153,6 +153,10 @@ export function Navbar({
               <Play className="h-4 w-4" />
               Up Next
             </Link>
+            <Link to="/picks" className={navLinkClass("/picks")}>
+              <Sparkles className="h-4 w-4" />
+              Picks
+            </Link>
             <Link to="/library" className={navLinkClass("/library")}>
               <Bookmark className="h-4 w-4" />
               Library
@@ -367,6 +371,10 @@ export function Navbar({
         <Link to="/up-next" className={navLinkClass("/up-next")}>
           <Play className="h-4 w-4" />
           Up Next
+        </Link>
+        <Link to="/picks" className={navLinkClass("/picks")}>
+          <Sparkles className="h-4 w-4" />
+          Picks
         </Link>
         <Link to="/library" className={navLinkClass("/library")}>
           <Bookmark className="h-4 w-4" />

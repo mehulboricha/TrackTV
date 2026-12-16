@@ -13,13 +13,14 @@ from sqlalchemy import select
 from app.config import Settings, get_settings
 from app.db.models import NotificationChannel, User, utcnow
 from app.db.session import AsyncSessionLocal
-from app.routers import admin, auth, health, images, media, phase3, tracking
+from app.routers import admin, auth, health, images, media, phase3, phase4, tracking
 from app.services.auth import get_or_create_secret_key, hash_secret
 from app.services.calendar_service import CalendarService
 from app.services.image_cache import ImageCacheService
 from app.services.imdb_sync_service import run_imdb_bulk_sync, run_returning_tv_changes_sync
 from app.services.importer_service import ImporterService
 from app.services.media_service import MediaService
+from app.services.recommendation_service import RecommendationService
 from app.services.tmdb_client import TMDBClient
 from app.services.tracking_service import TrackingService
 
@@ -88,6 +89,7 @@ def create_app(custom_settings: Settings | None = None, tmdb_transport=None) -> 
             session_factory=AsyncSessionLocal,
         )
         calendar_service = CalendarService(settings=settings)
+        recommendation_service = RecommendationService(settings=settings, media_service=media_service)
 
         app.state.settings = settings
         app.state.secret_key = secret_key
@@ -97,6 +99,7 @@ def create_app(custom_settings: Settings | None = None, tmdb_transport=None) -> 
         app.state.tracking_service = tracking_service
         app.state.importer_service = importer_service
         app.state.calendar_service = calendar_service
+        app.state.recommendation_service = recommendation_service
 
         await importer_service.resume_pending_jobs()
 
@@ -188,6 +191,7 @@ def create_app(custom_settings: Settings | None = None, tmdb_transport=None) -> 
     app.include_router(media.router)
     app.include_router(tracking.router)
     app.include_router(phase3.router)
+    app.include_router(phase4.router)
     app.include_router(images.router)
 
     # Serve compiled Vite static bundle in single-container production

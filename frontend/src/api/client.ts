@@ -501,6 +501,40 @@ export interface SyncStatusResponse {
   tv_changes_last_sync: { last_run_at: string | null; status: string; details: Record<string, unknown> } | null;
 }
 
+export interface RecommendationCard {
+  tmdb_id: number;
+  media_type: MediaType;
+  title: string;
+  poster_path: string | null;
+  backdrop_path: string | null;
+  year: string | null;
+  runtime_minutes: number | null;
+  original_language: string | null;
+  genres: string[];
+  vote_average: number;
+  imdb_rating: number | null;
+  match_percent: number;
+  match_reasons: string[];
+  in_watchlist: boolean;
+  partner_in_watchlist: boolean;
+  partner_match_percent: number | null;
+}
+
+export interface TasteSignalSummary {
+  positive_titles_count: number;
+  negative_titles_count: number;
+  top_genres: string[];
+  top_people: string[];
+  avoided_signals: string[];
+}
+
+export interface RecommendationsResponse {
+  mode: "for_you" | "tonight" | "blend";
+  results: RecommendationCard[];
+  taste_summary: TasteSignalSummary;
+  partner_display_name: string | null;
+}
+
 export interface AdminUserSummary extends UserProfile {
   library_count: number;
   episode_log_count: number;
@@ -746,4 +780,33 @@ export const api = {
 
   statsOverview: (year?: number) =>
     apiFetch<StatsOverviewResponse>(`/api/stats/overview${year ? `?year=${year}` : ""}`),
+
+  // Phase 4: Local Hybrid Recommendations, Tonight's Pick & Watch-Together Blend
+  recommendations: (params: {
+    mode?: "for_you" | "tonight";
+    media_type?: "all" | "movie" | "tv";
+    max_runtime?: number;
+    mood?: string;
+    language?: string;
+    min_rating?: number;
+    exclude_genres?: string;
+    from_watchlist?: boolean;
+  } = {}) => {
+    const qs = new URLSearchParams();
+    if (params.mode) qs.set("mode", params.mode);
+    if (params.media_type) qs.set("media_type", params.media_type);
+    if (params.max_runtime) qs.set("max_runtime", String(params.max_runtime));
+    if (params.mood) qs.set("mood", params.mood);
+    if (params.language) qs.set("language", params.language);
+    if (params.min_rating !== undefined) qs.set("min_rating", String(params.min_rating));
+    if (params.exclude_genres) qs.set("exclude_genres", params.exclude_genres);
+    if (params.from_watchlist) qs.set("from_watchlist", "true");
+    const q = qs.toString();
+    return apiFetch<RecommendationsResponse>(`/api/recommendations${q ? `?${q}` : ""}`);
+  },
+  recommendationBlend: (partnerUserId: number, mediaType: "all" | "movie" | "tv" = "all", maxRuntime?: number) => {
+    const qs = new URLSearchParams({ partner_user_id: String(partnerUserId), media_type: mediaType });
+    if (maxRuntime) qs.set("max_runtime", String(maxRuntime));
+    return apiFetch<RecommendationsResponse>(`/api/recommendations/blend?${qs.toString()}`);
+  },
 };
