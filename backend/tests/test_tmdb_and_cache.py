@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from app.config import Settings
 from app.db.models import Base, MediaCache, User, UserLibrary, ensure_utc, utcnow
+from app.db.session import init_cache_schema
 from app.services.image_cache import ImageCacheService
 from app.services.media_service import MediaService
 from app.services.tmdb_client import TMDBCircuitOpenError, TMDBClient
@@ -26,8 +27,14 @@ def _make_sample_png(color=(220, 120, 30), size=(64, 64)) -> bytes:
 
 
 async def _setup_test_db(tmp_path: Path):
-    db_path = tmp_path / "test_tracktv.db"
+    cfg_dir = tmp_path / "config"
+    cache_dir = tmp_path / "cache"
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    db_path = cfg_dir / "test_tracktv.db"
+    cache_db_path = cache_dir / "test_cache.db"
     engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}", future=True)
+    cache_engine = create_async_engine(f"sqlite+aiosqlite:///{cache_db_path}", future=True)
 
     @event.listens_for(engine.sync_engine, "connect")
     def _pragmas(dbapi_conn, _):
@@ -36,28 +43,18 @@ async def _setup_test_db(tmp_path: Path):
         cur.execute("PRAGMA foreign_keys=ON;")
         cur.close()
 
+    @event.listens_for(cache_engine.sync_engine, "connect")
+    def _cache_pragmas(dbapi_conn, _):
+        cur = dbapi_conn.cursor()
+        cur.execute("PRAGMA journal_mode=WAL;")
+        cur.close()
+
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
-        await conn.execute(
-            text(
-                """
-                CREATE VIRTUAL TABLE IF NOT EXISTS media_fts USING fts5(
-                    tmdb_id UNINDEXED,
-                    media_type UNINDEXED,
-                    title,
-                    original_title,
-                    overview,
-                    genres,
-                    year,
-                    poster_path UNINDEXED,
-                    vote_average UNINDEXED,
-                    tokenize='unicode61'
-                );
-                """
-            )
-        )
+    await init_cache_schema(cache_engine)
 
     session_factory = async_sessionmaker(bind=engine, class_=AsyncSession, expire_on_commit=False)
+    cache_session_factory = async_sessionmaker(bind=cache_engine, class_=AsyncSession, expire_on_commit=False)
     async with session_factory() as db:
         db.add(
             User(
@@ -72,7 +69,7 @@ async def _setup_test_db(tmp_path: Path):
             )
         )
         await db.commit()
-    return engine, session_factory
+    return engine, cache_engine, session_factory, cache_session_factory
 
 
 @pytest.mark.asyncio
@@ -149,7 +146,7 @@ async def test_429_retry_and_circuit_breaker(tmp_path: Path):
 
 @pytest.mark.asyncio
 async def test_swr_etag_304_cast_crossref_and_fts5(tmp_path: Path):
-    engine, session_factory = await _setup_test_db(tmp_path)
+    engine, cache_engine, session_factory, cache_session_factory = await _setup_test_db(tmp_path)
     outbound_paths: list[str] = []
 
     show_payloads = {
@@ -224,12 +221,18 @@ async def test_swr_etag_304_cast_crossref_and_fts5(tmp_path: Path):
     settings = Settings(tmdb_api_key="test_v3_key", tmdb_rate_limit_rps=20, data_dir=tmp_path)
     client = TMDBClient(settings=settings, transport=httpx.MockTransport(handler))
     image_cache = ImageCacheService(settings=settings, tmdb_client=client)
-    service = MediaService(settings=settings, tmdb_client=client, image_cache=image_cache, session_factory=session_factory)
+    service = MediaService(
+        settings=settings,
+        tmdb_client=client,
+        image_cache=image_cache,
+        session_factory=session_factory,
+        cache_session_factory=cache_session_factory,
+    )
 
     try:
-        async with session_factory() as db:
+        async with session_factory() as db, cache_session_factory() as cache_db:
             # 1) Cold fetch Breaking Bad (1 outbound call)
-            bb = await service.get_media_detail(db, "tv", 1396, country="IN")
+            bb = await service.get_media_detail(db, cache_db, "tv", 1396, country="IN")
             assert bb.cache_status == "fetched"
             assert bb.external_ids.imdb_id == "tt0903747"
             assert bb.external_ids.tvdb_id == 81189
@@ -238,12 +241,12 @@ async def test_swr_etag_304_cast_crossref_and_fts5(tmp_path: Path):
             assert len(outbound_paths) == 1
 
             # 2) Repeat fetch -> fresh cache hit (0 outbound calls)
-            bb2 = await service.get_media_detail(db, "tv", 1396, country="IN")
+            bb2 = await service.get_media_detail(db, cache_db, "tv", 1396, country="IN")
             assert bb2.cache_status == "fresh"
             assert len(outbound_paths) == 1
 
             # 3) Instant local FTS5 search -> 0 outbound calls
-            search_res = await service.search_media(db, "Breaking", local_only=True)
+            search_res = await service.search_media(db, cache_db, "Breaking", local_only=True)
             assert len(search_res.local_results) == 1
             assert search_res.local_results[0].tmdb_id == 1396
             assert len(outbound_paths) == 1
@@ -262,35 +265,36 @@ async def test_swr_etag_304_cast_crossref_and_fts5(tmp_path: Path):
             )
             await db.commit()
 
-            bcs = await service.get_media_detail(db, "tv", 60059, country="IN", user_id=1)
+            bcs = await service.get_media_detail(db, cache_db, "tv", 60059, country="IN", user_id=1)
             assert bcs.cast[0].name == "Bryan Cranston"
             assert len(bcs.cast[0].shared_titles) == 1
             assert bcs.cast[0].shared_titles[0].title == "Breaking Bad"
             assert bcs.cast[0].shared_titles[0].status == "Completed"
 
             # 5) Expire Breaking Bad (>175d) -> Stale-While-Revalidate serves immediately + 304 ETag check in background
-            row = await db.get(MediaCache, (1396, "tv"))
+            row = await cache_db.get(MediaCache, (1396, "tv"))
             assert row is not None
             row.expires_at = utcnow() - timedelta(days=2)
-            await db.commit()
+            await cache_db.commit()
 
-            stale_bb = await service.get_media_detail(db, "tv", 1396, country="IN")
+            stale_bb = await service.get_media_detail(db, cache_db, "tv", 1396, country="IN")
             assert stale_bb.cache_status == "stale_revalidating"
 
             # Let background task finish
             await asyncio.sleep(0.15)
-            await db.refresh(row)
+            await cache_db.refresh(row)
             assert client.metrics.etag_304_hits == 1
             exp = ensure_utc(row.expires_at)
             assert exp is not None and exp > utcnow()
     finally:
         await client.close()
+        await cache_engine.dispose()
         await engine.dispose()
 
 
 @pytest.mark.asyncio
 async def test_image_cache_webp_and_lru_eviction(tmp_path: Path):
-    engine, session_factory = await _setup_test_db(tmp_path)
+    engine, cache_engine, session_factory, cache_session_factory = await _setup_test_db(tmp_path)
     png_bytes = _make_sample_png(color=(230, 140, 20), size=(600, 900))
     image_fetches = 0
 
@@ -309,9 +313,9 @@ async def test_image_cache_webp_and_lru_eviction(tmp_path: Path):
     image_cache = ImageCacheService(settings=settings, tmdb_client=client)
 
     try:
-        async with session_factory() as db:
+        async with cache_session_factory() as cache_db:
             webp_bytes, file_key, dom_hex, muted_hex = await image_cache.get_or_fetch_webp(
-                db, "w342", "poster_abc.jpg"
+                cache_db, "w342", "poster_abc.jpg"
             )
             assert file_key == "w342_poster_abc.webp"
             assert webp_bytes[:4] == b"RIFF"
@@ -320,13 +324,14 @@ async def test_image_cache_webp_and_lru_eviction(tmp_path: Path):
             assert image_fetches == 1
 
             # Second access hits disk with 0 upstream calls
-            webp_2, _, _, _ = await image_cache.get_or_fetch_webp(db, "w342", "poster_abc.jpg")
+            webp_2, _, _, _ = await image_cache.get_or_fetch_webp(cache_db, "w342", "poster_abc.jpg")
             assert webp_2 == webp_bytes
             assert image_fetches == 1
 
             # Path traversal rejected
             with pytest.raises(ValueError):
-                await image_cache.get_or_fetch_webp(db, "w342", "../secret.jpg")
+                await image_cache.get_or_fetch_webp(cache_db, "w342", "../secret.jpg")
     finally:
         await client.close()
+        await cache_engine.dispose()
         await engine.dispose()

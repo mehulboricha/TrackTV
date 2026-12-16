@@ -495,13 +495,15 @@ class ImporterService:
         settings: Settings,
         media_service: MediaService,
         session_factory: async_sessionmaker[AsyncSession],
+        cache_session_factory: Optional[async_sessionmaker[AsyncSession]] = None,
         rate_limit_rps: float = 5.0,
     ) -> None:
         self.settings = settings
         self.media_service = media_service
         self.session_factory = session_factory
+        self.cache_session_factory = cache_session_factory or session_factory
         self.import_limiter = TokenBucketRateLimiter(rate_per_sec=min(5.0, rate_limit_rps), capacity=5.0)
-        self.imports_dir = settings.data_dir / "imports"
+        self.imports_dir = settings.imports_dir
         self.imports_dir.mkdir(parents=True, exist_ok=True)
         self._tasks: dict[int, asyncio.Task[Any]] = {}
 
@@ -599,22 +601,22 @@ class ImporterService:
                 self.start_worker(j.id)
 
     async def _resolve_tmdb_target(
-        self, db: AsyncSession, item: dict[str, Any]
+        self, db: AsyncSession, cache_db: AsyncSession, item: dict[str, Any]
     ) -> tuple[Optional[int], Optional[MediaType]]:
         tmdb_id = item.get("tmdb_id")
         media_type: Optional[MediaType] = item.get("media_type")
 
         if tmdb_id and media_type in ("movie", "tv"):
-            mc = await db.get(MediaCache, (int(tmdb_id), media_type))
+            mc = await cache_db.get(MediaCache, (int(tmdb_id), media_type))
             if mc is None and self.settings.tmdb_configured:
                 await self.import_limiter.acquire()
-                await self.media_service.get_media_detail(db, media_type, int(tmdb_id))
+                await self.media_service.get_media_detail(db, cache_db, media_type, int(tmdb_id))
             return int(tmdb_id), media_type
 
         imdb_id = item.get("imdb_id")
         if imdb_id:
             mc = (
-                await db.execute(select(MediaCache).where(MediaCache.imdb_id == imdb_id).limit(1))
+                await cache_db.execute(select(MediaCache).where(MediaCache.imdb_id == imdb_id).limit(1))
             ).scalar_one_or_none()
             if mc is not None:
                 return mc.tmdb_id, mc.media_type  # type: ignore[return-value]
@@ -632,7 +634,7 @@ class ImporterService:
         tvdb_id = item.get("tvdb_id")
         if tvdb_id:
             mc = (
-                await db.execute(select(MediaCache).where(MediaCache.tvdb_id == int(tvdb_id)).limit(1))
+                await cache_db.execute(select(MediaCache).where(MediaCache.tvdb_id == int(tvdb_id)).limit(1))
             ).scalar_one_or_none()
             if mc is not None:
                 return mc.tmdb_id, mc.media_type  # type: ignore[return-value]
@@ -648,13 +650,13 @@ class ImporterService:
 
         title = (item.get("title") or "").strip()
         if title:
-            local = await self.media_service.search_local_fts(db, title, limit=3)
+            local = await self.media_service.search_local_fts(db, cache_db, title, limit=3)
             for hit in local:
                 if media_type is None or hit.media_type == media_type:
                     return hit.tmdb_id, hit.media_type
             if self.settings.tmdb_configured:
                 await self.import_limiter.acquire()
-                search = await self.media_service.search_media(db, title, local_only=False)
+                search = await self.media_service.search_media(db, cache_db, title, local_only=False)
                 for hit in search.remote_results:
                     if media_type is None or hit.media_type == media_type:
                         return hit.tmdb_id, hit.media_type
@@ -662,7 +664,7 @@ class ImporterService:
         return None, None
 
     async def _process_job(self, job_id: int) -> None:
-        async with self.session_factory() as db:
+        async with self.session_factory() as db, self.cache_session_factory() as cache_db:
             job = await db.get(ImportJob, job_id)
             if job is None or job.status == "cancelled":
                 return
@@ -688,14 +690,14 @@ class ImporterService:
 
                 item = items[idx]
                 try:
-                    tid, mtype = await self._resolve_tmdb_target(db, item)
+                    tid, mtype = await self._resolve_tmdb_target(db, cache_db, item)
                     if not tid or not mtype:
                         job.failed_items += 1
                         errors.append(f"Unmatched: {item.get('title')}")
                     else:
-                        if self.settings.tmdb_configured and await db.get(MediaCache, (tid, mtype)) is None:
+                        if self.settings.tmdb_configured and await cache_db.get(MediaCache, (tid, mtype)) is None:
                             await self.import_limiter.acquire()
-                            await self.media_service.get_media_detail(db, mtype, tid, user_id=job.user_id)
+                            await self.media_service.get_media_detail(db, cache_db, mtype, tid, user_id=job.user_id)
 
                         existing = (
                             await db.execute(
@@ -709,7 +711,7 @@ class ImporterService:
 
                         now = utcnow()
                         if existing is None:
-                            mc = await db.get(MediaCache, (tid, mtype))
+                            mc = await cache_db.get(MediaCache, (tid, mtype))
                             poster = None
                             title = item.get("title") or f"TMDB #{tid}"
                             if mc:

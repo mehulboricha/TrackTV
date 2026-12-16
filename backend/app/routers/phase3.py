@@ -20,7 +20,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import NotificationChannel, User
-from app.db.session import AsyncSessionLocal, get_db
+import app.db.session as session_mod
+from app.db.session import get_cache_db, get_db
 from app.schemas.phase3 import (
     CalendarResponse,
     CalendarTokenResponse,
@@ -160,9 +161,9 @@ async def download_sqlite_backup(
 @router.get("/admin/sync/status", response_model=SyncStatusResponse)
 async def sync_status(
     _admin: User = Depends(require_admin),
-    db: AsyncSession = Depends(get_db),
+    cache_db: AsyncSession = Depends(get_cache_db),
 ) -> SyncStatusResponse:
-    data = await get_sync_status(db)
+    data = await get_sync_status(cache_db)
     return SyncStatusResponse(**data)
 
 
@@ -173,7 +174,7 @@ async def trigger_imdb_sync(
     _admin: User = Depends(require_admin),
 ) -> dict:
     settings = request.app.state.settings
-    background_tasks.add_task(run_imdb_bulk_sync, settings, AsyncSessionLocal)
+    background_tasks.add_task(run_imdb_bulk_sync, settings, session_mod.CacheSessionLocal)
     return {"started": True, "job": "imdb_ratings"}
 
 
@@ -184,7 +185,8 @@ async def trigger_tv_changes_sync(
 ) -> dict:
     return await run_returning_tv_changes_sync(
         request.app.state.media_service,
-        AsyncSessionLocal,
+        session_mod.AsyncSessionLocal,
+        session_mod.CacheSessionLocal,
         request.app.state.calendar_service,
     )
 
@@ -201,9 +203,10 @@ async def get_release_calendar(
     end: Optional[str] = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    cache_db: AsyncSession = Depends(get_cache_db),
 ) -> CalendarResponse:
     cal_svc = request.app.state.calendar_service
-    return await cal_svc.get_calendar(db, current_user.id, start_date=start, end_date=end)
+    return await cal_svc.get_calendar(db, cache_db, current_user.id, start_date=start, end_date=end)
 
 
 @router.get("/calendar/token", response_model=CalendarTokenResponse)
@@ -223,9 +226,10 @@ async def download_ics_feed(
     token: str,
     request: Request,
     db: AsyncSession = Depends(get_db),
+    cache_db: AsyncSession = Depends(get_cache_db),
 ) -> Response:
     cal_svc = request.app.state.calendar_service
-    ics_text = await cal_svc.build_ics_by_token(db, token)
+    ics_text = await cal_svc.build_ics_by_token(db, cache_db, token)
     if ics_text is None:
         raise HTTPException(status_code=404, detail="Calendar feed not found")
     return Response(
@@ -315,6 +319,7 @@ async def stats_overview(
     year: Optional[int] = Query(default=None, ge=1990, le=2100),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    cache_db: AsyncSession = Depends(get_cache_db),
 ) -> StatsOverviewResponse:
     settings = request.app.state.settings
-    return await compute_stats_overview(db, current_user.id, year=year, tz_name=settings.tz)
+    return await compute_stats_overview(db, cache_db, current_user.id, year=year, tz_name=settings.tz)

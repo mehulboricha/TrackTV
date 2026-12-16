@@ -33,6 +33,11 @@ class Base(DeclarativeBase):
     pass
 
 
+class CacheBase(DeclarativeBase):
+    """Separate SQLite database (data/cache/cache.db) for re-fetchable TMDB/IMDb caches."""
+    pass
+
+
 # ============================================================================
 # PERMANENT USER TABLES (Never expire; strictly decoupled from TMDB cache)
 # ============================================================================
@@ -153,7 +158,7 @@ class CustomListItem(Base):
     added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
-class ImdbRating(Base):
+class ImdbRating(CacheBase):
     __tablename__ = "imdb_ratings"
 
     tconst: Mapped[str] = mapped_column(String(20), primary_key=True)
@@ -209,7 +214,7 @@ class UserCalendarToken(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
-class SyncState(Base):
+class SyncState(CacheBase):
     __tablename__ = "sync_state"
 
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
@@ -268,7 +273,7 @@ class ScrobbleEvent(Base):
 # ============================================================================
 
 
-class MediaCache(Base):
+class MediaCache(CacheBase):
     __tablename__ = "media_cache"
     __table_args__ = (
         Index("ix_media_cache_expires", "expires_at"),
@@ -286,7 +291,7 @@ class MediaCache(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
-class SeasonCache(Base):
+class SeasonCache(CacheBase):
     __tablename__ = "season_cache"
     __table_args__ = (
         ForeignKeyConstraint(
@@ -306,7 +311,7 @@ class SeasonCache(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
-class WatchProvidersCache(Base):
+class WatchProvidersCache(CacheBase):
     __tablename__ = "watch_providers_cache"
     __table_args__ = (Index("ix_watch_providers_expires", "expires_at"),)
 
@@ -318,7 +323,7 @@ class WatchProvidersCache(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
-class PersonCache(Base):
+class PersonCache(CacheBase):
     __tablename__ = "person_cache"
 
     person_id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -328,7 +333,7 @@ class PersonCache(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
-class ImageMeta(Base):
+class ImageMeta(CacheBase):
     __tablename__ = "image_meta"
 
     file_key: Mapped[str] = mapped_column(String(255), primary_key=True)

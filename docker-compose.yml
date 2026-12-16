@@ -14,13 +14,16 @@ services:
       TZ: ${TZ:-Asia/Kolkata}
       METADATA_TTL_DAYS: ${METADATA_TTL_DAYS:-175}
       WATCH_PROVIDERS_TTL_DAYS: ${WATCH_PROVIDERS_TTL_DAYS:-14}
-      IMAGE_CACHE_MAX_MB: ${IMAGE_CACHE_MAX_MB:-500}
+      IMAGE_CACHE_MAX_MB: ${IMAGE_CACHE_MAX_MB:-4096}
       IMAGE_CACHE_TTL_DAYS: ${IMAGE_CACHE_TTL_DAYS:-175}
       DATA_DIR: /data
+      CONFIG_DIR: /data/config
+      CACHE_DIR: /data/cache
       SECRET_KEY: ${SECRET_KEY:-}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
     volumes:
-      - ./data:/data
+      - ./data/config:/data/config
+      - ./data/cache:/data/cache
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=64m
     healthcheck:

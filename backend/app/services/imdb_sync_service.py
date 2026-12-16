@@ -81,7 +81,7 @@ async def _set_sync_state(db: AsyncSession, key: str, status: str, details: dict
 
 async def run_imdb_bulk_sync(
     settings: Settings,
-    session_factory: async_sessionmaker[AsyncSession],
+    cache_session_factory: async_sessionmaker[AsyncSession],
     raw_gz_bytes: Optional[bytes] = None,
 ) -> int:
     tmp_gz = Path(tempfile.mktemp(prefix="imdb-ratings-", suffix=".tsv.gz"))
@@ -96,14 +96,14 @@ async def run_imdb_bulk_sync(
                         async for chunk in resp.aiter_bytes(chunk_size=65536):
                             out.write(chunk)
 
-        count = await asyncio.to_thread(_load_imdb_tsv_gz_sync, settings.db_path, tmp_gz)
-        async with session_factory() as db:
-            await _set_sync_state(db, "imdb_ratings_last_sync", "ok", {"rows_loaded": count})
+        count = await asyncio.to_thread(_load_imdb_tsv_gz_sync, settings.cache_db_path, tmp_gz)
+        async with cache_session_factory() as cache_db:
+            await _set_sync_state(cache_db, "imdb_ratings_last_sync", "ok", {"rows_loaded": count})
         return count
     except Exception as exc:
         logger.warning("IMDb bulk sync failed: %s", exc)
-        async with session_factory() as db:
-            await _set_sync_state(db, "imdb_ratings_last_sync", "error", {"error": str(exc)})
+        async with cache_session_factory() as cache_db:
+            await _set_sync_state(cache_db, "imdb_ratings_last_sync", "error", {"error": str(exc)})
         raise
     finally:
         tmp_gz.unlink(missing_ok=True)
@@ -112,30 +112,39 @@ async def run_imdb_bulk_sync(
 async def run_returning_tv_changes_sync(
     media_service: MediaService,
     session_factory: async_sessionmaker[AsyncSession],
+    cache_session_factory: async_sessionmaker[AsyncSession],
     calendar_service=None,
 ) -> dict:
     """Call TMDB /tv/changes once and intersect with active Returning Series in user_library."""
     if not media_service.tmdb_client.allow_background_calls():
         return {"skipped": True, "reason": "tmdb_not_configured_or_circuit_open"}
 
-    async with session_factory() as db:
-        active_shows = (
-            await db.execute(
-                select(UserLibrary.tmdb_id, MediaCache.status)
-                .join(
-                    MediaCache,
-                    (UserLibrary.tmdb_id == MediaCache.tmdb_id) & (MediaCache.media_type == "tv"),
+    async with session_factory() as db, cache_session_factory() as cache_db:
+        lib_tv_ids = set(
+            (
+                await db.execute(
+                    select(UserLibrary.tmdb_id)
+                    .where(UserLibrary.media_type == "tv")
+                    .distinct()
                 )
-                .where(
-                    UserLibrary.media_type == "tv",
+            ).scalars().all()
+        )
+        if not lib_tv_ids:
+            await _set_sync_state(cache_db, "tv_changes_last_sync", "ok", {"checked": 0, "refreshed": 0})
+            return {"checked": 0, "refreshed": 0}
+
+        active_shows = (
+            await cache_db.execute(
+                select(MediaCache.tmdb_id, MediaCache.status).where(
+                    MediaCache.media_type == "tv",
+                    MediaCache.tmdb_id.in_(lib_tv_ids),
                     MediaCache.status.in_(("Returning Series", "In Production", "Planned")),
                 )
-                .distinct()
             )
         ).all()
         active_map = {int(r[0]): r[1] for r in active_shows}
         if not active_map:
-            await _set_sync_state(db, "tv_changes_last_sync", "ok", {"checked": 0, "refreshed": 0})
+            await _set_sync_state(cache_db, "tv_changes_last_sync", "ok", {"checked": 0, "refreshed": 0})
             return {"checked": 0, "refreshed": 0}
 
         resp = await media_service.tmdb_client.get_json("/tv/changes", params={"page": 1})
@@ -155,7 +164,7 @@ async def run_returning_tv_changes_sync(
                     f"/tv/{tid}", params={"append_to_response": APPEND_DETAIL_PARAMS}
                 )
                 if detail_resp.data:
-                    await media_service._upsert_media_cache(db, tid, "tv", detail_resp.data, detail_resp.etag)
+                    await media_service._upsert_media_cache(cache_db, tid, "tv", detail_resp.data, detail_resp.etag)
                     refreshed += 1
                     new_status = detail_resp.data.get("status") or old_status
                     if new_status != old_status:
@@ -189,14 +198,14 @@ async def run_returning_tv_changes_sync(
                         )
 
         summary = {"checked": len(active_map), "refreshed": refreshed, "status_changes": len(status_transitions)}
-        await _set_sync_state(db, "tv_changes_last_sync", "ok", summary)
+        await _set_sync_state(cache_db, "tv_changes_last_sync", "ok", summary)
         return summary
 
 
-async def get_sync_status(db: AsyncSession) -> dict:
-    count = int((await db.execute(select(func.count()).select_from(ImdbRating))).scalar_one())
-    imdb_row = await db.get(SyncState, "imdb_ratings_last_sync")
-    tv_row = await db.get(SyncState, "tv_changes_last_sync")
+async def get_sync_status(cache_db: AsyncSession) -> dict:
+    count = int((await cache_db.execute(select(func.count()).select_from(ImdbRating))).scalar_one())
+    imdb_row = await cache_db.get(SyncState, "imdb_ratings_last_sync")
+    tv_row = await cache_db.get(SyncState, "tv_changes_last_sync")
     return {
         "imdb_ratings_count": count,
         "imdb_last_sync": {

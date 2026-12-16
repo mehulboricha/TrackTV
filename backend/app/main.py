@@ -12,7 +12,7 @@ from sqlalchemy import select
 
 from app.config import Settings, get_settings
 from app.db.models import NotificationChannel, User, utcnow
-from app.db.session import AsyncSessionLocal
+from app.db.session import AsyncSessionLocal, CacheSessionLocal, cache_engine, init_cache_schema
 from app.routers import admin, auth, health, images, media, phase3, phase4, phase5, tracking
 from app.services.auth import get_or_create_secret_key, hash_secret
 from app.services.calendar_service import CalendarService
@@ -70,8 +70,11 @@ def create_app(custom_settings: Settings | None = None, tmdb_transport=None) -> 
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        settings.data_dir.mkdir(parents=True, exist_ok=True)
+        settings.resolved_config_dir.mkdir(parents=True, exist_ok=True)
+        settings.resolved_cache_dir.mkdir(parents=True, exist_ok=True)
         settings.image_cache_dir.mkdir(parents=True, exist_ok=True)
+        settings.imports_dir.mkdir(parents=True, exist_ok=True)
+        await init_cache_schema(cache_engine)
         await _ensure_default_admin(settings)
 
         secret_key = get_or_create_secret_key(settings)
@@ -82,12 +85,14 @@ def create_app(custom_settings: Settings | None = None, tmdb_transport=None) -> 
             tmdb_client=tmdb_client,
             image_cache=image_cache,
             session_factory=AsyncSessionLocal,
+            cache_session_factory=CacheSessionLocal,
         )
         tracking_service = TrackingService(media_service=media_service)
         importer_service = ImporterService(
             settings=settings,
             media_service=media_service,
             session_factory=AsyncSessionLocal,
+            cache_session_factory=CacheSessionLocal,
         )
         calendar_service = CalendarService(settings=settings)
         recommendation_service = RecommendationService(settings=settings, media_service=media_service)
@@ -112,7 +117,7 @@ def create_app(custom_settings: Settings | None = None, tmdb_transport=None) -> 
             "cron",
             hour=3,
             minute=15,
-            args=[settings, AsyncSessionLocal],
+            args=[settings, CacheSessionLocal],
             id="imdb_bulk_sync",
             replace_existing=True,
         )
@@ -121,13 +126,13 @@ def create_app(custom_settings: Settings | None = None, tmdb_transport=None) -> 
             "cron",
             hour=4,
             minute=0,
-            args=[media_service, AsyncSessionLocal, calendar_service],
+            args=[media_service, AsyncSessionLocal, CacheSessionLocal, calendar_service],
             id="tv_changes_sync",
             replace_existing=True,
         )
 
         async def _daily_episode_alerts():
-            async with AsyncSessionLocal() as db:
+            async with AsyncSessionLocal() as db, CacheSessionLocal() as cache_db:
                 channels = (
                     await db.execute(
                         select(NotificationChannel).where(
@@ -140,7 +145,7 @@ def create_app(custom_settings: Settings | None = None, tmdb_transport=None) -> 
                 for ch in channels:
                     by_user.setdefault(ch.user_id, []).append(ch)
                 for uid, user_channels in by_user.items():
-                    cal = await calendar_service.get_calendar(db, uid)
+                    cal = await calendar_service.get_calendar(db, cache_db, uid)
                     todays = [ev for ev in cal.events if ev.days_until == 0]
                     if not todays:
                         continue

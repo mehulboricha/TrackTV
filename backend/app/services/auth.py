@@ -62,8 +62,8 @@ def get_or_create_secret_key(settings: Settings) -> bytes:
     if settings.secret_key.strip():
         return hashlib.sha256(settings.secret_key.strip().encode("utf-8")).digest()
 
-    key_file: Path = settings.data_dir / ".secret_key"
-    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    key_file: Path = settings.secret_key_path
+    key_file.parent.mkdir(parents=True, exist_ok=True)
     if key_file.exists():
         raw = key_file.read_text().strip()
         if len(raw) >= 32:

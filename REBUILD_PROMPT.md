@@ -14,8 +14,8 @@ Build **TrackTV**, a self-hosted, privacy-first TV show, movie, miniseries, and 
 ### Non-Negotiable Guardrails
 1. **Zero Bloat on Pi 4:** Single-container multi-stage Docker build (`node:22-alpine` builds the Vite static bundle -> `python:3.12-slim` runs a single `uvicorn` worker serving both `/api/*` and the compiled static SPA). Never run a separate Node SSR server in production.
 2. **Minimal External API Calls & 175-Day TMDB Cap:** Normal browsing makes **zero** external API calls. All cached metadata (`media_cache`, `season_cache`, `person_cache`) and local WebP image files (`image_cache`) enforce a strict `<= 175-day` TTL (safely under TMDB's 6-month limit).
-3. **Permanent, Portable User Data:** User profiles, libraries, episode logs, custom lists, and IMDb bulk ratings live in permanent SQLite tables strictly decoupled from cached third-party metadata.
-4. **SD Card Wear Reduction:** Persist SQLite WAL DB and WebP image cache under `/data`; mount `/tmp` as `tmpfs` (`64m`) in `docker-compose.yml`.
+3. **Permanent, Portable User Data:** User profiles, libraries, episode logs, and custom lists live in permanent SQLite tables (`data/config/tracktv.db`) strictly decoupled from re-fetchable metadata and IMDb bulk caches (`data/cache/cache.db`).
+4. **SD Card/SSD Wear & Clean Backups:** Mount `./data/config:/data/config` (critical backup volume: `tracktv.db`, `.secret_key`, `imports/`) separately from `./data/cache:/data/cache` (disposable cache volume: `cache.db`, `image_cache/`); mount `/tmp` as `tmpfs` (`64m`) in `docker-compose.yml`.
 
 ---
 
@@ -48,7 +48,8 @@ tracktv/
 │   │       ├── 0002_multi_user_admin.py
 │   │       ├── 0003_phase2_tracking.py
 │   │       ├── 0004_phase3_importers_calendar_stats.py
-│   │       └── 0005_phase5_scrobble_ecosystem.py
+│   │       ├── 0005_phase5_scrobble_ecosystem.py
+│   │       └── 0006_split_cache_db.py
 │   ├── app/
 │   │   ├── __init__.py
 │   │   ├── config.py
@@ -154,37 +155,37 @@ tracktv/
   - `TZ=Asia/Kolkata`
   - `METADATA_TTL_DAYS=175` (validated `1..175`)
   - `WATCH_PROVIDERS_TTL_DAYS=14` (`1..30`)
-  - `IMAGE_CACHE_MAX_MB=500`
+  - `IMAGE_CACHE_MAX_MB=4096` (4 GB default)
   - `IMAGE_CACHE_TTL_DAYS=175` (`1..175`)
-  - `DATA_DIR=/data`, `PORT=4567`, `SECRET_KEY=` (auto-generated 32-byte key saved in `/data/.secret_key` if omitted).
+  - `DATA_DIR=/data`, `CONFIG_DIR=/data/config`, `CACHE_DIR=/data/cache`, `PORT=4567`, `SECRET_KEY=` (auto-generated 32-byte key saved in `/data/config/.secret_key` if omitted).
 - **Container Entrypoint:** `alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 4567 --workers 1 --proxy-headers`.
 
 ---
 
-## 4. Database Schema (SQLAlchemy 2.0 + Alembic + FTS5)
+## 4. Database Schema (Dual-Engine SQLAlchemy 2.0 + Alembic + FTS5)
 
-### Permanent User Tables (Never Expire)
+### Permanent Config & User Database (`/data/config/tracktv.db` — `Base`, Managed by Alembic)
 - `users`: `id`, `username` (unique), `display_name`, `avatar_color`, `pin_hash`, `password_hash`, `role` (`admin` | `member`), `is_active` (bool), `spoiler_shield` (bool), `preferred_country`, `created_at`.
   - **Default Admin Seeded on Startup:** username `"tracktv"`, password `"tracktv"`, role `"admin"`, display_name `"TrackTV Admin"` (seeded when no admin exists).
 - `user_library`: `id`, `user_id` (FK `users.id` cascade), `tmdb_id`, `media_type` (`movie` | `tv`), `imdb_id`, `tvdb_id`, `title`, `poster_path`, `status` (`Watching` | `Up Next` | `Plan to Watch` | `On Hold` | `Dropped` | `Completed`), `rating` (half-star `0.5–5.0`), `reaction_tag`, `rewatch_count`, `current_rewatch`, `notes`, `added_at`, `updated_at`. Unique `(user_id, tmdb_id, media_type)`.
 - `episode_logs`: `id`, `user_id`, `tmdb_id`, `season_number`, `episode_number`, `watched_at`, `rewatch_number`, `rating`, `reaction_tag`, `favorite_character`, `notes`. Unique `(user_id, tmdb_id, season_number, episode_number, rewatch_number)`.
 - `rewatch_cycles`: `id`, `user_id`, `tmdb_id`, `media_type`, `cycle_number`, `started_at`, `completed_at`, `rating`, `notes`. Unique `(user_id, tmdb_id, media_type, cycle_number)`.
 - `custom_lists` & `custom_list_items`: user collections of movies/shows with ordering (`position`, `added_at`).
-- `imdb_ratings`: `tconst` (PK), `average_rating`, `num_votes`, `updated_at` (streamed nightly from `title.ratings.tsv.gz`).
-- `import_jobs`: resumable 5 req/s import queue state (`source_format`, `status`, `total_items`, `processed_items`, `imported_items`, `skipped_items`, `failed_items`, `checkpoint_index`, `payload_path`, `error_log_json`).
+- `import_jobs`: resumable 5 req/s import queue state (`source_format`, `status`, `total_items`, `processed_items`, `imported_items`, `skipped_items`, `failed_items`, `checkpoint_index`, `payload_path`, `error_log_json`) with payloads stored under `/data/config/imports`.
 - `notification_channels`: webhook alert destinations (`ntfy`, `telegram`, `discord`, `home_assistant`).
 - `user_calendar_tokens`: revocable `ics_token` per user for `/api/calendar/feed/{token}.ics`.
-- `sync_state`: last-run status and metadata for `imdb_ratings_last_sync` and `tv_changes_last_sync`.
 - `media_server_tokens`: per-user revocable webhook tokens (`jellyfin`, `plex`, `emby`).
 - `media_server_inventory`: `(user_id, tmdb_id, media_type, server_type)` powering **"In My Media Server"** badges.
 - `scrobble_events`: audit log of incoming media server scrobbles (`matched`, `ignored`, `unmatched`).
 
-### Cached Metadata Tables (Max 175-Day TTL)
+### Disposable Re-Fetchable Cache Database (`/data/cache/cache.db` — `CacheBase`, Auto-Initialized on Startup)
 - `media_cache`: PK `(tmdb_id, media_type)`, `payload_json`, `etag`, `status`, `imdb_id`, `tvdb_id`, `cached_at`, `expires_at`.
 - `season_cache`: PK `(tmdb_id, season_number)`, `media_type`, FK to `media_cache`, `payload_json`, `etag`, `cached_at`, `expires_at`.
 - `watch_providers_cache`: PK `(tmdb_id, media_type, country_code)`, `payload_json`, `cached_at`, `expires_at` (14-day TTL).
 - `person_cache`: PK `person_id`, `payload_json`, `etag`, `cached_at`, `expires_at`.
 - `image_meta`: PK `file_key`, `dominant_hex`, `muted_hex`, `width`, `height`, `size_bytes`, `cached_at`, `expires_at`.
+- `imdb_ratings`: `tconst` (PK), `average_rating`, `num_votes`, `updated_at` (streamed nightly from `title.ratings.tsv.gz`).
+- `sync_state`: last-run status and metadata for `imdb_ratings_last_sync` and `tv_changes_last_sync`.
 - `media_fts`: SQLite FTS5 virtual table (`tokenize='unicode61'`) indexing `title`, `original_title`, `overview`, `genres`, `year` with unindexed `tmdb_id`, `media_type`, `poster_path`, `vote_average`.
 
 ---
@@ -208,7 +209,7 @@ tracktv/
 
 3. **`ImageCacheService` (`backend/app/services/image_cache.py`):**
    - Whitelisted sizes (`w92`, `w154`, `w185`, `w300`, `w342`, `w500`, `w780`, `w1280`, `original`) and strict filename regex preventing path traversal.
-   - Converts/resizes via Pillow (`quality=82`, `method=4`) in `asyncio.to_thread` to `/data/image_cache/{size}_{stem}.webp`.
+   - Converts/resizes via Pillow (`quality=82`, `method=4`) in `asyncio.to_thread` to `/data/cache/image_cache/{size}_{stem}.webp`.
    - Samples vibrant `dominant_hex` & `muted_hex` cinema accents stored in `image_meta`.
    - Enforces `IMAGE_CACHE_MAX_MB` LRU eviction (by `st_atime`) and 175-day max TTL (by `st_mtime`).
 
@@ -317,3 +318,4 @@ curl -sf http://127.0.0.1:4567/api/health
 - **Phase 4 (2026-12-16):** Added pure-Python TF-IDF/cosine `RecommendationService` & `/api/recommendations*` router with positive/negative (`Dropped` / `<=2.0★`) multi-signal weighting, explainable match reasons, Tonight's Pick filters (`max_runtime`, `mood`, `language`, `min_rating`, `exclude_genres`, `from_watchlist`), Watch-Together household Blend, Taste DNA strip, and Quick-Compare modal (`RecommendationsPage.tsx`). Verified 10/10 pytest + live Docker Compose smoke checks.
 - **Phase 5 (2026-12-16):** Added Alembic `0005_phase5_scrobble_ecosystem`, Jellyfin/Plex/Emby scrobble webhook pipeline + `"In My Media Server"` inventory badges + `/integrations` hub, Franchise Watch-Order Timeline for movie collections, `"Spin the Wheel"` watchlist picker, fixed mobile bottom navigation bar with More drawer, app-grade no-zoom PWA (`manifest.webmanifest`, `sw.js`, PNG/SVG icons, `user-scalable=no`, `touch-action: manipulation`, iOS gesture/focus-zoom prevention), and `GET`/`HEAD` SPA static serving. Verified 11/11 pytest + live Docker Compose smoke checks.
 - **Port & GitHub Polish (2026-12-16):** Standardized default port to `4567` globally (`Dockerfile`, `docker-compose.yml`, `.env.example`, `vite.config.ts`), and added `README.md`, `LICENSE`, `.dockerignore`, `.github/workflows/ci.yml`, and `.github/ISSUE_TEMPLATE/*`.
+- **Storage Split & 4 GB Image Cache (2026-12-16):** Set `IMAGE_CACHE_MAX_MB=4096` (4 GB) as default across code, Compose, and `.env*`; split SQLite and storage into `./data/config` (`tracktv.db`, `.secret_key`, `imports/`) and `./data/cache` (`cache.db`, `image_cache/`) with Alembic `0006_split_cache_db` and two separate Docker Compose volume mounts so `data/cache` is safely wipeable/excludable from scheduled backups.

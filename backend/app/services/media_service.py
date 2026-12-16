@@ -201,11 +201,13 @@ class MediaService:
         tmdb_client: TMDBClient,
         image_cache: ImageCacheService,
         session_factory: async_sessionmaker[AsyncSession],
+        cache_session_factory: Optional[async_sessionmaker[AsyncSession]] = None,
     ) -> None:
         self.settings = settings
         self.tmdb_client = tmdb_client
         self.image_cache = image_cache
         self.session_factory = session_factory
+        self.cache_session_factory = cache_session_factory or session_factory
         self._bg_tasks: set[asyncio.Task[Any]] = set()
 
     def _schedule_background(self, coro) -> None:
@@ -339,8 +341,8 @@ class MediaService:
         if not self.tmdb_client.allow_background_calls():
             return
         try:
-            async with self.session_factory() as db:
-                row = await db.get(MediaCache, (tmdb_id, media_type))
+            async with self.cache_session_factory() as cache_db:
+                row = await cache_db.get(MediaCache, (tmdb_id, media_type))
                 if row is None:
                     return
                 resp = await self.tmdb_client.get_json(
@@ -354,9 +356,9 @@ class MediaService:
                     row.expires_at = now + timedelta(days=self.settings.metadata_ttl_days)
                     if resp.etag:
                         row.etag = resp.etag
-                    await db.commit()
+                    await cache_db.commit()
                 elif resp.data is not None:
-                    await self._upsert_media_cache(db, tmdb_id, media_type, resp.data, resp.etag)
+                    await self._upsert_media_cache(cache_db, tmdb_id, media_type, resp.data, resp.etag)
         except Exception as exc:
             logger.debug("Background media revalidation skipped for %s/%s: %s", media_type, tmdb_id, exc)
 
@@ -396,6 +398,7 @@ class MediaService:
     async def _compute_cast_cross_references(
         self,
         db: AsyncSession,
+        cache_db: AsyncSession,
         user_id: int,
         current_tmdb_id: int,
         current_media_type: MediaType,
@@ -406,27 +409,33 @@ class MediaService:
         if not target_ids or user_id <= 0:
             return {}
 
-        stmt = (
-            select(
-                UserLibrary.tmdb_id,
-                UserLibrary.media_type,
-                UserLibrary.title,
-                UserLibrary.status,
-                UserLibrary.poster_path,
-                MediaCache.payload_json,
+        lib_rows = (
+            await db.execute(
+                select(
+                    UserLibrary.tmdb_id,
+                    UserLibrary.media_type,
+                    UserLibrary.title,
+                    UserLibrary.status,
+                    UserLibrary.poster_path,
+                ).where(UserLibrary.user_id == user_id)
             )
-            .join(
-                MediaCache,
-                (UserLibrary.tmdb_id == MediaCache.tmdb_id)
-                & (UserLibrary.media_type == MediaCache.media_type),
-            )
-            .where(UserLibrary.user_id == user_id)
-        )
-        rows = (await db.execute(stmt)).all()
+        ).all()
+        if not lib_rows:
+            return {}
+
+        lib_tids = {r[0] for r in lib_rows}
+        mc_rows = (
+            await cache_db.execute(select(MediaCache).where(MediaCache.tmdb_id.in_(lib_tids)))
+        ).scalars().all()
+        mc_map = {(m.tmdb_id, m.media_type): m.payload_json for m in mc_rows}
+
         overlaps: dict[int, list[SharedLibraryTitle]] = {}
 
-        for lib_tmdb_id, lib_media_type, lib_title, lib_status, lib_poster, payload_json in rows:
+        for lib_tmdb_id, lib_media_type, lib_title, lib_status, lib_poster in lib_rows:
             if lib_tmdb_id == current_tmdb_id and lib_media_type == current_media_type:
+                continue
+            payload_json = mc_map.get((lib_tmdb_id, lib_media_type))
+            if not payload_json:
                 continue
             try:
                 cached = json.loads(payload_json)
@@ -469,6 +478,7 @@ class MediaService:
     async def get_media_detail(
         self,
         db: AsyncSession,
+        cache_db: AsyncSession,
         media_type: MediaType,
         tmdb_id: int,
         country: Optional[str] = None,
@@ -476,7 +486,7 @@ class MediaService:
     ) -> MediaDetailResponse:
         cc = (country or self.settings.default_country).upper()
         now = utcnow()
-        row = await db.get(MediaCache, (tmdb_id, media_type))
+        row = await cache_db.get(MediaCache, (tmdb_id, media_type))
         cache_status = "fresh"
 
         if row is not None:
@@ -495,7 +505,7 @@ class MediaService:
             )
             if resp.data is None:
                 raise ValueError("Empty TMDB detail payload")
-            row = await self._upsert_media_cache(db, tmdb_id, media_type, resp.data, resp.etag)
+            row = await self._upsert_media_cache(cache_db, tmdb_id, media_type, resp.data, resp.etag)
             cache_status = "fetched"
 
         payload: dict[str, Any] = json.loads(row.payload_json)
@@ -513,7 +523,7 @@ class MediaService:
         cast_ids = {int(c["id"]) for c in raw_cast if c.get("id")}
         crew_ids = {int(c["id"]) for c in raw_crew if c.get("id")}
         overlaps = await self._compute_cast_cross_references(
-            db, user_id, tmdb_id, media_type, cast_ids, crew_ids
+            db, cache_db, user_id, tmdb_id, media_type, cast_ids, crew_ids
         )
 
         cast_list = [
@@ -562,7 +572,7 @@ class MediaService:
         ]
 
         # Watch providers (14-day TTL)
-        watch_providers = await self._get_watch_providers(db, tmdb_id, media_type, cc, payload)
+        watch_providers = await self._get_watch_providers(cache_db, tmdb_id, media_type, cc, payload)
 
         # Recommendations
         rec_raw = (payload.get("recommendations") or {}).get("results") or []
@@ -576,7 +586,7 @@ class MediaService:
         ext = payload.get("external_ids") or {}
         imdb_id = ext.get("imdb_id") or payload.get("imdb_id")
         tvdb_id = ext.get("tvdb_id")
-        imdb_row = await db.get(ImdbRating, imdb_id) if imdb_id else None
+        imdb_row = await cache_db.get(ImdbRating, imdb_id) if imdb_id else None
 
         # Library entry & Media Server inventory
         lib_entry = None
@@ -602,7 +612,7 @@ class MediaService:
 
         # Adaptive accent colors from cached backdrop
         dominant_hex, muted_hex = await self.image_cache.get_accent_for_path(
-            db, payload.get("backdrop_path") or payload.get("poster_path")
+            cache_db, payload.get("backdrop_path") or payload.get("poster_path")
         )
 
         release_date = payload.get("release_date") or payload.get("first_air_date")
@@ -652,8 +662,8 @@ class MediaService:
         if not self.tmdb_client.allow_background_calls():
             return
         try:
-            async with self.session_factory() as db:
-                row = await db.get(SeasonCache, (tmdb_id, season_number))
+            async with self.cache_session_factory() as cache_db:
+                row = await cache_db.get(SeasonCache, (tmdb_id, season_number))
                 if row is None:
                     return
                 resp = await self.tmdb_client.get_json(
@@ -666,26 +676,26 @@ class MediaService:
                     row.expires_at = now + timedelta(days=self.settings.metadata_ttl_days)
                     if resp.etag:
                         row.etag = resp.etag
-                    await db.commit()
+                    await cache_db.commit()
                 elif resp.data is not None:
                     row.payload_json = json.dumps(resp.data)
                     row.etag = resp.etag
                     row.cached_at = now
                     row.expires_at = now + timedelta(days=self.settings.metadata_ttl_days)
-                    await db.commit()
+                    await cache_db.commit()
         except Exception as exc:
             logger.debug("Background season revalidation skipped: %s", exc)
 
     async def get_season_detail(
-        self, db: AsyncSession, tmdb_id: int, season_number: int
+        self, db: AsyncSession, cache_db: AsyncSession, tmdb_id: int, season_number: int
     ) -> SeasonDetailResponse:
         now = utcnow()
         # Ensure parent media_cache exists for FK integrity
-        parent = await db.get(MediaCache, (tmdb_id, "tv"))
+        parent = await cache_db.get(MediaCache, (tmdb_id, "tv"))
         if parent is None:
-            await self.get_media_detail(db, "tv", tmdb_id)
+            await self.get_media_detail(db, cache_db, "tv", tmdb_id)
 
-        row = await db.get(SeasonCache, (tmdb_id, season_number))
+        row = await cache_db.get(SeasonCache, (tmdb_id, season_number))
         cache_status = "fresh"
 
         if row is not None:
@@ -711,8 +721,8 @@ class MediaService:
                 cached_at=now,
                 expires_at=expires_at,
             )
-            db.add(row)
-            await db.commit()
+            cache_db.add(row)
+            await cache_db.commit()
             cache_status = "fetched"
 
         payload = json.loads(row.payload_json)
@@ -743,10 +753,10 @@ class MediaService:
         )
 
     async def get_person_detail(
-        self, db: AsyncSession, person_id: int, user_id: int = 0
+        self, db: AsyncSession, cache_db: AsyncSession, person_id: int, user_id: int = 0
     ) -> PersonDetailResponse:
         now = utcnow()
-        row = await db.get(PersonCache, person_id)
+        row = await cache_db.get(PersonCache, person_id)
         cache_status = "fresh"
 
         if row is not None:
@@ -772,8 +782,8 @@ class MediaService:
                 cached_at=now,
                 expires_at=expires_at,
             )
-            db.add(row)
-            await db.commit()
+            cache_db.add(row)
+            await cache_db.commit()
             cache_status = "fetched"
 
         payload = json.loads(row.payload_json)
@@ -827,7 +837,7 @@ class MediaService:
         )
 
     async def search_local_fts(
-        self, db: AsyncSession, query: str, user_id: int = 0, limit: int = 12
+        self, db: AsyncSession, cache_db: AsyncSession, query: str, user_id: int = 0, limit: int = 12
     ) -> list[MediaSummary]:
         tokens = ["".join(ch for ch in tok if ch.isalnum()) for tok in query.strip().split()]
         tokens = [t for t in tokens if t]
@@ -837,7 +847,7 @@ class MediaService:
         lib_map = await self._library_status_map(db, user_id)
 
         rows = (
-            await db.execute(
+            await cache_db.execute(
                 text(
                     """
                     SELECT tmdb_id, media_type, title, original_title, overview, genres, year, poster_path, vote_average
@@ -876,12 +886,13 @@ class MediaService:
     async def search_media(
         self,
         db: AsyncSession,
+        cache_db: AsyncSession,
         query: str,
         page: int = 1,
         local_only: bool = False,
         user_id: int = 0,
     ) -> SearchResponse:
-        local_results = await self.search_local_fts(db, query, user_id=user_id)
+        local_results = await self.search_local_fts(db, cache_db, query, user_id=user_id)
         remote_results: list[MediaSummary] = []
         notice: Optional[str] = None
 
@@ -913,7 +924,12 @@ class MediaService:
         )
 
     async def get_trending(
-        self, db: AsyncSession, media_type: str = "all", time_window: str = "week", user_id: int = 0
+        self,
+        db: AsyncSession,
+        cache_db: AsyncSession,
+        media_type: str = "all",
+        time_window: str = "week",
+        user_id: int = 0,
     ) -> TrendingResponse:
         lib_map = await self._library_status_map(db, user_id)
 
@@ -938,7 +954,7 @@ class MediaService:
 
         # Fallback: recently cached items in SQLite (zero external calls)
         rows = (
-            await db.execute(
+            await cache_db.execute(
                 select(MediaCache).order_by(MediaCache.cached_at.desc()).limit(24)
             )
         ).scalars().all()

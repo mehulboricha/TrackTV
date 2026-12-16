@@ -1,5 +1,6 @@
 from functools import lru_cache
 from pathlib import Path
+from typing import Optional
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -27,10 +28,12 @@ class Settings(BaseSettings):
     # Strict <= 175-day cap to comply with TMDB's 6-month caching rule
     metadata_ttl_days: int = Field(default=175, ge=1, le=175)
     watch_providers_ttl_days: int = Field(default=14, ge=1, le=30)
-    image_cache_max_mb: int = Field(default=500, ge=32, le=10000)
+    image_cache_max_mb: int = Field(default=4096, ge=32, le=10000)
     image_cache_ttl_days: int = Field(default=175, ge=1, le=175)
 
     data_dir: Path = Path("/data")
+    config_dir: Optional[Path] = None
+    cache_dir: Optional[Path] = None
     static_dir: Path = Path("/app/static")
     secret_key: str = ""
     session_ttl_days: int = Field(default=30, ge=1, le=365)
@@ -42,12 +45,32 @@ class Settings(BaseSettings):
         return v.strip().upper()
 
     @property
+    def resolved_config_dir(self) -> Path:
+        return self.config_dir or (self.data_dir / "config")
+
+    @property
+    def resolved_cache_dir(self) -> Path:
+        return self.cache_dir or (self.data_dir / "cache")
+
+    @property
     def db_path(self) -> Path:
-        return self.data_dir / "tracktv.db"
+        return self.resolved_config_dir / "tracktv.db"
+
+    @property
+    def cache_db_path(self) -> Path:
+        return self.resolved_cache_dir / "cache.db"
 
     @property
     def image_cache_dir(self) -> Path:
-        return self.data_dir / "image_cache"
+        return self.resolved_cache_dir / "image_cache"
+
+    @property
+    def imports_dir(self) -> Path:
+        return self.resolved_config_dir / "imports"
+
+    @property
+    def secret_key_path(self) -> Path:
+        return self.resolved_config_dir / ".secret_key"
 
     @property
     def tmdb_configured(self) -> bool:

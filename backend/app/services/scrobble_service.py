@@ -278,13 +278,15 @@ class ScrobbleService:
         ).scalars().all()
         return [ScrobbleEventResponse.model_validate(r, from_attributes=True) for r in rows]
 
-    async def _resolve_media(self, db: AsyncSession, parsed: ParsedScrobble) -> tuple[Optional[int], Optional[MediaType]]:
+    async def _resolve_media(
+        self, db: AsyncSession, cache_db: AsyncSession, parsed: ParsedScrobble
+    ) -> tuple[Optional[int], Optional[MediaType]]:
         if parsed.tmdb_id and parsed.media_type:
             return parsed.tmdb_id, parsed.media_type
 
         if parsed.imdb_id:
             mc = (
-                await db.execute(select(MediaCache).where(MediaCache.imdb_id == parsed.imdb_id).limit(1))
+                await cache_db.execute(select(MediaCache).where(MediaCache.imdb_id == parsed.imdb_id).limit(1))
             ).scalar_one_or_none()
             if mc:
                 return mc.tmdb_id, mc.media_type  # type: ignore[return-value]
@@ -299,7 +301,7 @@ class ScrobbleService:
 
         if parsed.tvdb_id:
             mc = (
-                await db.execute(select(MediaCache).where(MediaCache.tvdb_id == parsed.tvdb_id).limit(1))
+                await cache_db.execute(select(MediaCache).where(MediaCache.tvdb_id == parsed.tvdb_id).limit(1))
             ).scalar_one_or_none()
             if mc:
                 return mc.tmdb_id, mc.media_type  # type: ignore[return-value]
@@ -312,12 +314,12 @@ class ScrobbleService:
                     return int(hits[0]["id"]), "tv"
 
         if parsed.title:
-            local = await self.media_service.search_local_fts(db, parsed.title, limit=3)
+            local = await self.media_service.search_local_fts(db, cache_db, parsed.title, limit=3)
             for hit in local:
                 if parsed.media_type is None or hit.media_type == parsed.media_type:
                     return hit.tmdb_id, hit.media_type
             if self.media_service.settings.tmdb_configured:
-                sr = await self.media_service.search_media(db, parsed.title, local_only=False)
+                sr = await self.media_service.search_media(db, cache_db, parsed.title, local_only=False)
                 for hit in sr.remote_results:
                     if parsed.media_type is None or hit.media_type == parsed.media_type:
                         return hit.tmdb_id, hit.media_type
@@ -325,7 +327,7 @@ class ScrobbleService:
         return None, None
 
     async def process_webhook(
-        self, db: AsyncSession, token_row: MediaServerToken, raw_payload: dict[str, Any]
+        self, db: AsyncSession, cache_db: AsyncSession, token_row: MediaServerToken, raw_payload: dict[str, Any]
     ) -> ScrobbleResultResponse:
         parsed = parse_scrobble_payload(token_row.server_type, raw_payload)  # type: ignore[arg-type]
         now = utcnow()
@@ -345,7 +347,7 @@ class ScrobbleService:
             await db.commit()
             return ScrobbleResultResponse(status="ignored", event_name=parsed.event_name, title=parsed.title)
 
-        tid, mtype = await self._resolve_media(db, parsed)
+        tid, mtype = await self._resolve_media(db, cache_db, parsed)
         if not tid or not mtype:
             db.add(
                 ScrobbleEvent(
@@ -389,6 +391,7 @@ class ScrobbleService:
             if mtype == "tv" and parsed.season_number is not None and parsed.episode_number is not None:
                 await self.tracking_service.watch_episode(
                     db,
+                    cache_db,
                     token_row.user_id,
                     EpisodeWatchRequest(
                         tmdb_id=tid,
@@ -398,7 +401,7 @@ class ScrobbleService:
                 )
             elif mtype == "movie":
                 await self.tracking_service.complete_watch_cycle(
-                    db, token_row.user_id, "movie", tid, RewatchCompleteRequest()
+                    db, cache_db, token_row.user_id, "movie", tid, RewatchCompleteRequest()
                 )
 
         db.add(
@@ -427,9 +430,9 @@ class ScrobbleService:
         )
 
     async def get_movie_collection(
-        self, db: AsyncSession, tmdb_id: int, user_id: int
+        self, db: AsyncSession, cache_db: AsyncSession, tmdb_id: int, user_id: int
     ) -> Optional[MovieCollectionResponse]:
-        mc = await db.get(MediaCache, (tmdb_id, "movie"))
+        mc = await cache_db.get(MediaCache, (tmdb_id, "movie"))
         if mc is None:
             return None
         payload = json.loads(mc.payload_json)

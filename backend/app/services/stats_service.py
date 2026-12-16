@@ -32,6 +32,7 @@ def _compute_longest_streak(dates: set[date]) -> int:
 
 async def compute_stats_overview(
     db: AsyncSession,
+    cache_db: AsyncSession,
     user_id: int,
     year: Optional[int] = None,
     tz_name: str = "Asia/Kolkata",
@@ -54,7 +55,7 @@ async def compute_stats_overview(
     # Load MediaCache map for all library + logged items
     all_tids = {l.tmdb_id for l in libs} | {e.tmdb_id for e in logs}
     mc_rows = (
-        await db.execute(select(MediaCache).where(MediaCache.tmdb_id.in_(all_tids)))
+        await cache_db.execute(select(MediaCache).where(MediaCache.tmdb_id.in_(all_tids)))
     ).scalars().all() if all_tids else []
     mc_map = {(m.tmdb_id, m.media_type): json.loads(m.payload_json) for m in mc_rows}
 

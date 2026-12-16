@@ -8,8 +8,9 @@
 
 - **Single-Container ARM64 Architecture:** Multi-stage Docker build compiles the React + Vite + Tailwind frontend and serves both `/api/*` and static SPA/PWA assets from a single Python 3.12 + FastAPI + Uvicorn worker (`SQLite` in `WAL` mode, `/tmp` on `tmpfs` to reduce SD card wear).
 - **Strict 175-Day TMDB Caching & Rate-Limiting:**
-  - Permanent user tables (`users`, `user_library`, `episode_logs`, `rewatch_cycles`, `custom_lists`, `imdb_ratings`) are strictly decoupled from cached metadata (`media_cache`, `season_cache`, `watch_providers_cache`, `person_cache`).
-  - Single-call enrichment (`append_to_response=credits,keywords,external_ids,recommendations,watch/providers`), conditional `ETag` `304` Stale-While-Revalidate, singleflight request coalescing, token-bucket rate limiter (`10 req/s` default), `429` `Retry-After` backoff + circuit breaker, SQLite FTS5 instant local search, and a 500 MB LRU WebP image proxy with adaptive cinema backdrop accent sampling.
+  - Permanent user tables (`users`, `user_library`, `episode_logs`, `rewatch_cycles`, `custom_lists`, `notification_channels`, `media_server_tokens`, `import_jobs`, etc.) live in `/data/config/tracktv.db` and are strictly decoupled from re-fetchable cache tables (`media_cache`, `season_cache`, `watch_providers_cache`, `person_cache`, `image_meta`, `imdb_ratings`, `sync_state`, `media_fts`), which live in `/data/cache/cache.db`.
+  - Two separate Docker volume mounts keep critical data ready for scheduled backups (`./data/config:/data/config`) while disposable caches (`./data/cache:/data/cache`) can be cleared at any time without data loss.
+  - Single-call enrichment (`append_to_response=credits,keywords,external_ids,recommendations,watch/providers`), conditional `ETag` `304` Stale-While-Revalidate, singleflight request coalescing, token-bucket rate limiter (`10 req/s` default), `429` `Retry-After` backoff + circuit breaker, SQLite FTS5 instant local search, and a **4 GB (`4096 MB`)** LRU WebP image proxy with adaptive cinema backdrop accent sampling.
 - **Multi-User Household Profiles & Admin Console:**
   - Scrypt-hashed passwords/PINs, HMAC-SHA256 `HttpOnly` cookies, household profile switcher, Admin User Management (create, edit, reset credentials, suspend, delete), and **one-click Admin Impersonation** with instant *Return to Admin*.
 - **TV Time-Inspired Tracking UX:**
@@ -52,6 +53,15 @@ Open **`http://localhost:4567`** (or `http://<raspberry-pi-ip>:4567`).
 
 ---
 
+## Storage & Backups
+
+TrackTV separates permanent user state from re-fetchable caches across two volume mounts:
+
+- `./data/config:/data/config` — **Back this up!** Contains `tracktv.db` (users, libraries, episode logs, rewatches, custom lists, webhook tokens, import jobs), `.secret_key`, and `imports/`.
+- `./data/cache:/data/cache` — **Safe to exclude from backups or wipe anytime.** Contains `cache.db` (TMDB metadata cache, FTS5 search index, IMDb bulk ratings, sync state) and `image_cache/` (4 GB WebP cache). Deleted cache files are automatically recreated/re-fetched on demand.
+
+---
+
 ## Environment Variables
 
 | Variable | Default | Description |
@@ -63,9 +73,11 @@ Open **`http://localhost:4567`** (or `http://<raspberry-pi-ip>:4567`).
 | `TZ` | `Asia/Kolkata` | Local timezone for release calendar, `.ics`, and nightly cron jobs |
 | `METADATA_TTL_DAYS` | `175` | Max metadata cache TTL (capped at 175 days) |
 | `WATCH_PROVIDERS_TTL_DAYS` | `14` | Watch providers TTL (`1–30` days) |
-| `IMAGE_CACHE_MAX_MB` | `500` | Max WebP image cache disk cap (LRU eviction) |
+| `IMAGE_CACHE_MAX_MB` | `4096` | Max WebP image cache disk cap in MB (4 GB default, LRU eviction) |
 | `IMAGE_CACHE_TTL_DAYS` | `175` | Max image cache TTL (capped at 175 days) |
-| `SECRET_KEY` | *(auto)* | Session signing key (auto-persisted to `/data/.secret_key` if empty) |
+| `CONFIG_DIR` | `/data/config` | Critical database, `.secret_key`, and imports directory |
+| `CACHE_DIR` | `/data/cache` | Re-fetchable SQLite cache DB and WebP image cache directory |
+| `SECRET_KEY` | *(auto)* | Session signing key (auto-persisted to `/data/config/.secret_key` if empty) |
 
 ---
 

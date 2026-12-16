@@ -17,7 +17,9 @@ FROM python:3.12-slim AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
-    DATA_DIR=/data
+    DATA_DIR=/data \
+    CONFIG_DIR=/data/config \
+    CACHE_DIR=/data/cache
 
 WORKDIR /app
 
@@ -33,8 +35,8 @@ COPY backend/app ./app
 # Copy compiled frontend static bundle from Stage 1
 COPY --from=frontend-builder /build/frontend/dist ./static
 
-# Prepare persistent data mount directory
-RUN mkdir -p /data/image_cache
+# Prepare persistent config and disposable cache mount directories
+RUN mkdir -p /data/config /data/cache/image_cache
 
 EXPOSE 4567
 

@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import MediaCache, User, UserLibrary, utcnow
-from app.db.session import get_db
+from app.db.session import get_cache_db, get_db
 from app.schemas.media import (
     LibraryEntryResponse,
     LibraryUpsertRequest,
@@ -47,11 +47,12 @@ async def search_titles(
     local_only: bool = Query(default=False),
     current_user: Optional[User] = Depends(get_optional_user),
     db: AsyncSession = Depends(get_db),
+    cache_db: AsyncSession = Depends(get_cache_db),
 ) -> SearchResponse:
     service = request.app.state.media_service
     uid = current_user.id if current_user else 0
     try:
-        return await service.search_media(db, query=q, page=page, local_only=local_only, user_id=uid)
+        return await service.search_media(db, cache_db, query=q, page=page, local_only=local_only, user_id=uid)
     except (TMDBCircuitOpenError, TMDBUpstreamError) as exc:
         raise _handle_tmdb_error(exc) from exc
 
@@ -63,10 +64,11 @@ async def get_trending(
     time_window: str = Query(default="week", pattern="^(day|week)$"),
     current_user: Optional[User] = Depends(get_optional_user),
     db: AsyncSession = Depends(get_db),
+    cache_db: AsyncSession = Depends(get_cache_db),
 ) -> TrendingResponse:
     service = request.app.state.media_service
     uid = current_user.id if current_user else 0
-    return await service.get_trending(db, media_type=media_type, time_window=time_window, user_id=uid)
+    return await service.get_trending(db, cache_db, media_type=media_type, time_window=time_window, user_id=uid)
 
 
 @router.get("/media/{media_type}/{tmdb_id}", response_model=MediaDetailResponse)
@@ -77,13 +79,14 @@ async def get_media_detail(
     country: str | None = Query(default=None, min_length=2, max_length=2),
     current_user: Optional[User] = Depends(get_optional_user),
     db: AsyncSession = Depends(get_db),
+    cache_db: AsyncSession = Depends(get_cache_db),
 ) -> MediaDetailResponse:
     service = request.app.state.media_service
     uid = current_user.id if current_user else 0
     effective_country = country or (current_user.preferred_country if current_user else None)
     try:
         return await service.get_media_detail(
-            db, media_type=media_type, tmdb_id=tmdb_id, country=effective_country, user_id=uid
+            db, cache_db, media_type=media_type, tmdb_id=tmdb_id, country=effective_country, user_id=uid
         )
     except (TMDBNotConfiguredError, TMDBCircuitOpenError, TMDBUpstreamError) as exc:
         raise _handle_tmdb_error(exc) from exc
@@ -95,10 +98,11 @@ async def get_season_detail(
     tmdb_id: int,
     season_number: int,
     db: AsyncSession = Depends(get_db),
+    cache_db: AsyncSession = Depends(get_cache_db),
 ) -> SeasonDetailResponse:
     service = request.app.state.media_service
     try:
-        return await service.get_season_detail(db, tmdb_id=tmdb_id, season_number=season_number)
+        return await service.get_season_detail(db, cache_db, tmdb_id=tmdb_id, season_number=season_number)
     except (TMDBNotConfiguredError, TMDBCircuitOpenError, TMDBUpstreamError) as exc:
         raise _handle_tmdb_error(exc) from exc
 
@@ -109,11 +113,12 @@ async def get_person_detail(
     person_id: int,
     current_user: Optional[User] = Depends(get_optional_user),
     db: AsyncSession = Depends(get_db),
+    cache_db: AsyncSession = Depends(get_cache_db),
 ) -> PersonDetailResponse:
     service = request.app.state.media_service
     uid = current_user.id if current_user else 0
     try:
-        return await service.get_person_detail(db, person_id=person_id, user_id=uid)
+        return await service.get_person_detail(db, cache_db, person_id=person_id, user_id=uid)
     except (TMDBNotConfiguredError, TMDBCircuitOpenError, TMDBUpstreamError) as exc:
         raise _handle_tmdb_error(exc) from exc
 
@@ -138,8 +143,9 @@ async def upsert_library_entry(
     body: LibraryUpsertRequest,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    cache_db: AsyncSession = Depends(get_cache_db),
 ) -> LibraryEntryResponse:
-    cached = await db.get(MediaCache, (body.tmdb_id, body.media_type))
+    cached = await cache_db.get(MediaCache, (body.tmdb_id, body.media_type))
     stmt = select(UserLibrary).where(
         UserLibrary.user_id == current_user.id,
         UserLibrary.tmdb_id == body.tmdb_id,

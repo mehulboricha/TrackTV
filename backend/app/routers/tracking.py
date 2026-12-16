@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import User
-from app.db.session import get_db
+from app.db.session import get_cache_db, get_db
 from app.schemas.media import MediaType
 from app.schemas.tracking import (
     BulkSeasonWatchRequest,
@@ -30,9 +30,10 @@ async def get_up_next(
     request: Request,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    cache_db: AsyncSession = Depends(get_cache_db),
 ) -> UpNextQueueResponse:
     service = request.app.state.tracking_service
-    return await service.get_up_next_queue(db, current_user)
+    return await service.get_up_next_queue(db, cache_db, current_user)
 
 
 @router.get("/tracking/shows/{tmdb_id}/progress", response_model=ShowProgressResponse)
@@ -41,9 +42,10 @@ async def get_show_progress(
     request: Request,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    cache_db: AsyncSession = Depends(get_cache_db),
 ) -> ShowProgressResponse:
     service = request.app.state.tracking_service
-    return await service.get_show_progress(db, current_user.id, tmdb_id)
+    return await service.get_show_progress(db, cache_db, current_user.id, tmdb_id)
 
 
 @router.post("/tracking/episodes/watch", response_model=ShowProgressResponse)
@@ -52,9 +54,10 @@ async def watch_episode(
     request: Request,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    cache_db: AsyncSession = Depends(get_cache_db),
 ) -> ShowProgressResponse:
     service = request.app.state.tracking_service
-    return await service.watch_episode(db, current_user.id, body)
+    return await service.watch_episode(db, cache_db, current_user.id, body)
 
 
 @router.delete(
@@ -68,9 +71,10 @@ async def unwatch_episode(
     request: Request,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    cache_db: AsyncSession = Depends(get_cache_db),
 ) -> ShowProgressResponse:
     service = request.app.state.tracking_service
-    return await service.unwatch_episode(db, current_user.id, tmdb_id, season_number, episode_number)
+    return await service.unwatch_episode(db, cache_db, current_user.id, tmdb_id, season_number, episode_number)
 
 
 @router.patch("/tracking/episodes/log", response_model=EpisodeLogResponse)
@@ -79,9 +83,10 @@ async def update_episode_log(
     request: Request,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    cache_db: AsyncSession = Depends(get_cache_db),
 ) -> EpisodeLogResponse:
     service = request.app.state.tracking_service
-    return await service.update_episode_log(db, current_user.id, body)
+    return await service.update_episode_log(db, cache_db, current_user.id, body)
 
 
 @router.post("/tracking/episodes/mark-season", response_model=ShowProgressResponse)
@@ -90,9 +95,10 @@ async def mark_season(
     request: Request,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    cache_db: AsyncSession = Depends(get_cache_db),
 ) -> ShowProgressResponse:
     service = request.app.state.tracking_service
-    return await service.mark_season(db, current_user.id, body)
+    return await service.mark_season(db, cache_db, current_user.id, body)
 
 
 @router.post("/tracking/episodes/mark-up-to", response_model=ShowProgressResponse)
@@ -101,9 +107,10 @@ async def mark_up_to_here(
     request: Request,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    cache_db: AsyncSession = Depends(get_cache_db),
 ) -> ShowProgressResponse:
     service = request.app.state.tracking_service
-    return await service.mark_up_to_here(db, current_user.id, body)
+    return await service.mark_up_to_here(db, cache_db, current_user.id, body)
 
 
 @router.get("/tracking/rewatch/{media_type}/{tmdb_id}", response_model=list[RewatchCycleResponse])
@@ -125,9 +132,10 @@ async def start_rewatch(
     request: Request,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    cache_db: AsyncSession = Depends(get_cache_db),
 ) -> list[RewatchCycleResponse]:
     service = request.app.state.tracking_service
-    return await service.start_rewatch(db, current_user.id, media_type, tmdb_id)
+    return await service.start_rewatch(db, cache_db, current_user.id, media_type, tmdb_id)
 
 
 @router.post("/tracking/rewatch/{media_type}/{tmdb_id}/complete", response_model=list[RewatchCycleResponse])
@@ -138,9 +146,10 @@ async def complete_rewatch(
     request: Request,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    cache_db: AsyncSession = Depends(get_cache_db),
 ) -> list[RewatchCycleResponse]:
     service = request.app.state.tracking_service
-    return await service.complete_watch_cycle(db, current_user.id, media_type, tmdb_id, body)
+    return await service.complete_watch_cycle(db, cache_db, current_user.id, media_type, tmdb_id, body)
 
 
 # =============================================================================
@@ -153,9 +162,10 @@ async def list_custom_lists(
     request: Request,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    cache_db: AsyncSession = Depends(get_cache_db),
 ) -> list[CustomListResponse]:
     service = request.app.state.tracking_service
-    return await service.list_custom_lists(db, current_user.id)
+    return await service.list_custom_lists(db, cache_db, current_user.id)
 
 
 @router.post("/lists", response_model=CustomListResponse, status_code=status.HTTP_201_CREATED)
@@ -175,9 +185,10 @@ async def get_custom_list(
     request: Request,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    cache_db: AsyncSession = Depends(get_cache_db),
 ) -> CustomListDetailResponse:
     service = request.app.state.tracking_service
-    detail = await service.get_custom_list_detail(db, current_user.id, list_id)
+    detail = await service.get_custom_list_detail(db, cache_db, current_user.id, list_id)
     if detail is None:
         raise HTTPException(status_code=404, detail="Custom list not found")
     return detail
@@ -190,9 +201,10 @@ async def update_custom_list(
     request: Request,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    cache_db: AsyncSession = Depends(get_cache_db),
 ) -> CustomListResponse:
     service = request.app.state.tracking_service
-    updated = await service.update_custom_list(db, current_user.id, list_id, body)
+    updated = await service.update_custom_list(db, cache_db, current_user.id, list_id, body)
     if updated is None:
         raise HTTPException(status_code=404, detail="Custom list not found")
     return updated
@@ -219,9 +231,10 @@ async def add_custom_list_item(
     request: Request,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    cache_db: AsyncSession = Depends(get_cache_db),
 ) -> CustomListDetailResponse:
     service = request.app.state.tracking_service
-    detail = await service.add_item_to_list(db, current_user.id, list_id, body.media_type, body.tmdb_id)
+    detail = await service.add_item_to_list(db, cache_db, current_user.id, list_id, body.media_type, body.tmdb_id)
     if detail is None:
         raise HTTPException(status_code=404, detail="Custom list not found")
     return detail
@@ -235,9 +248,10 @@ async def remove_custom_list_item(
     request: Request,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    cache_db: AsyncSession = Depends(get_cache_db),
 ) -> CustomListDetailResponse:
     service = request.app.state.tracking_service
-    detail = await service.remove_item_from_list(db, current_user.id, list_id, media_type, tmdb_id)
+    detail = await service.remove_item_from_list(db, cache_db, current_user.id, list_id, media_type, tmdb_id)
     if detail is None:
         raise HTTPException(status_code=404, detail="Custom list not found")
     return detail

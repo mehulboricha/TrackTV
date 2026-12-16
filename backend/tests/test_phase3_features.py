@@ -21,8 +21,14 @@ from app.services.importer_service import parse_import_payload
 
 
 def _setup_phase3_app(tmp_path: Path):
-    db_path = tmp_path / "tracktv.db"
+    cfg_dir = tmp_path / "config"
+    cache_dir = tmp_path / "cache"
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    db_path = cfg_dir / "tracktv.db"
+    cache_db_path = cache_dir / "cache.db"
     engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}", future=True)
+    cache_engine = create_async_engine(f"sqlite+aiosqlite:///{cache_db_path}", future=True)
 
     @event.listens_for(engine.sync_engine, "connect")
     def _pragmas(dbapi_conn, _):
@@ -31,42 +37,40 @@ def _setup_phase3_app(tmp_path: Path):
         cur.execute("PRAGMA foreign_keys=ON;")
         cur.close()
 
+    @event.listens_for(cache_engine.sync_engine, "connect")
+    def _cache_pragmas(dbapi_conn, _):
+        cur = dbapi_conn.cursor()
+        cur.execute("PRAGMA journal_mode=WAL;")
+        cur.close()
+
     async def _init():
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
-            await conn.execute(
-                text(
-                    """
-                    CREATE VIRTUAL TABLE IF NOT EXISTS media_fts USING fts5(
-                        tmdb_id UNINDEXED,
-                        media_type UNINDEXED,
-                        title,
-                        original_title,
-                        overview,
-                        genres,
-                        year,
-                        poster_path UNINDEXED,
-                        vote_average UNINDEXED,
-                        tokenize='unicode61'
-                    );
-                    """
-                )
-            )
+        await session_mod.init_cache_schema(cache_engine)
 
     asyncio.run(_init())
     test_session = async_sessionmaker(bind=engine, class_=AsyncSession, expire_on_commit=False)
+    test_cache_session = async_sessionmaker(bind=cache_engine, class_=AsyncSession, expire_on_commit=False)
     session_mod.AsyncSessionLocal = test_session
+    session_mod.CacheSessionLocal = test_cache_session
+    session_mod.cache_engine = cache_engine
     main_mod.AsyncSessionLocal = test_session
+    main_mod.CacheSessionLocal = test_cache_session
+    main_mod.cache_engine = cache_engine
 
     async def override_get_db():
         async with test_session() as s:
+            yield s
+
+    async def override_get_cache_db():
+        async with test_cache_session() as s:
             yield s
 
     today_str = date.today().isoformat()
     tomorrow_str = (date.today() + timedelta(days=1)).isoformat()
 
     async def _seed():
-        async with test_session() as db:
+        async with test_cache_session() as db:
             now = utcnow()
             exp = now + timedelta(days=100)
             db.add(
@@ -156,10 +160,11 @@ def _setup_phase3_app(tmp_path: Path):
             await db.commit()
 
     asyncio.run(_seed())
-    settings = Settings(data_dir=tmp_path, tmdb_api_key="", default_country="IN")
+    settings = Settings(config_dir=cfg_dir, cache_dir=cache_dir, tmdb_api_key="", default_country="IN")
     app = main_mod.create_app(custom_settings=settings)
     app.dependency_overrides[session_mod.get_db] = override_get_db
-    return app, engine, test_session, settings
+    app.dependency_overrides[session_mod.get_cache_db] = override_get_cache_db
+    return app, engine, cache_engine, test_cache_session, settings
 
 
 def test_multi_format_parsers():
@@ -209,7 +214,7 @@ def test_multi_format_parsers():
 
 
 def test_phase3_import_backup_imdb_calendar_webhooks_and_stats(tmp_path: Path):
-    app, engine, test_session, settings = _setup_phase3_app(tmp_path)
+    app, engine, cache_engine, test_cache_session, settings = _setup_phase3_app(tmp_path)
     webhook_hits: list[str] = []
 
     async def mock_webhook_handler(request: httpx.Request) -> httpx.Response:
@@ -254,7 +259,7 @@ def test_phase3_import_backup_imdb_calendar_webhooks_and_stats(tmp_path: Path):
 
             # 2) Nightly IMDb bulk TSV sync -> populates imdb_ratings & shows up in MediaDetail
             tsv_gz = gzip.compress(b"tconst\taverageRating\tnumVotes\ntt0903747\t9.5\t2200000\ntt0137523\t8.8\t2400000\n")
-            loaded = asyncio.run(run_imdb_bulk_sync(settings, test_session, raw_gz_bytes=tsv_gz))
+            loaded = asyncio.run(run_imdb_bulk_sync(settings, test_cache_session, raw_gz_bytes=tsv_gz))
             assert loaded == 2
             sync_stat = client.get("/api/admin/sync/status").json()
             assert sync_stat["imdb_ratings_count"] == 2
@@ -302,4 +307,5 @@ def test_phase3_import_backup_imdb_calendar_webhooks_and_stats(tmp_path: Path):
             assert len(st["heatmap"]) >= 365
             assert len(st["genres"]) >= 1
     finally:
+        asyncio.run(cache_engine.dispose())
         asyncio.run(engine.dispose())

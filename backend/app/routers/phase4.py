@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import User
-from app.db.session import get_db
+from app.db.session import get_cache_db, get_db
 from app.schemas.phase4 import RecommendationsResponse
 from app.services.auth import get_current_user
 
@@ -25,11 +25,13 @@ async def get_recommendations(
     limit: int = Query(default=24, ge=1, le=50),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    cache_db: AsyncSession = Depends(get_cache_db),
 ) -> RecommendationsResponse:
     rec_service = request.app.state.recommendation_service
     excl = [g.strip() for g in exclude_genres.split(",")] if exclude_genres else None
     return await rec_service.get_recommendations(
         db=db,
+        cache_db=cache_db,
         user_id=current_user.id,
         mode=mode,
         media_type_filter=media_type,
@@ -52,11 +54,13 @@ async def get_watch_together_blend(
     limit: int = Query(default=24, ge=1, le=50),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    cache_db: AsyncSession = Depends(get_cache_db),
 ) -> RecommendationsResponse:
     rec_service = request.app.state.recommendation_service
     try:
         return await rec_service.get_watch_together_blend(
             db=db,
+            cache_db=cache_db,
             user_id=current_user.id,
             partner_user_id=partner_user_id,
             media_type_filter=media_type,

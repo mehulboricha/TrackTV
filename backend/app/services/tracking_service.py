@@ -48,7 +48,13 @@ class TrackingService:
         self.media_service = media_service
 
     async def _get_or_create_library_entry(
-        self, db: AsyncSession, user_id: int, media_type: MediaType, tmdb_id: int, default_status: str = "Watching"
+        self,
+        db: AsyncSession,
+        cache_db: AsyncSession,
+        user_id: int,
+        media_type: MediaType,
+        tmdb_id: int,
+        default_status: str = "Watching",
     ) -> UserLibrary:
         stmt = select(UserLibrary).where(
             UserLibrary.user_id == user_id,
@@ -59,10 +65,10 @@ class TrackingService:
         if lib is not None:
             return lib
 
-        cached = await db.get(MediaCache, (tmdb_id, media_type))
+        cached = await cache_db.get(MediaCache, (tmdb_id, media_type))
         if cached is None and self.media_service.tmdb_client.settings.tmdb_configured:
-            await self.media_service.get_media_detail(db, media_type, tmdb_id, user_id=user_id)
-            cached = await db.get(MediaCache, (tmdb_id, media_type))
+            await self.media_service.get_media_detail(db, cache_db, media_type, tmdb_id, user_id=user_id)
+            cached = await cache_db.get(MediaCache, (tmdb_id, media_type))
 
         title = "Untitled"
         poster_path = None
@@ -111,14 +117,14 @@ class TrackingService:
         return cycle
 
     async def _regular_seasons_from_cache(
-        self, db: AsyncSession, tmdb_id: int
+        self, db: AsyncSession, cache_db: AsyncSession, tmdb_id: int
     ) -> tuple[Optional[dict], list[dict]]:
-        mc = await db.get(MediaCache, (tmdb_id, "tv"))
+        mc = await cache_db.get(MediaCache, (tmdb_id, "tv"))
         if mc is None:
             if not self.media_service.tmdb_client.settings.tmdb_configured:
                 return None, []
-            await self.media_service.get_media_detail(db, "tv", tmdb_id)
-            mc = await db.get(MediaCache, (tmdb_id, "tv"))
+            await self.media_service.get_media_detail(db, cache_db, "tv", tmdb_id)
+            mc = await cache_db.get(MediaCache, (tmdb_id, "tv"))
             if mc is None:
                 return None, []
 
@@ -132,13 +138,13 @@ class TrackingService:
         return payload, seasons
 
     async def _season_episodes(
-        self, db: AsyncSession, tmdb_id: int, season_number: int, fallback_count: int = 0
+        self, db: AsyncSession, cache_db: AsyncSession, tmdb_id: int, season_number: int, fallback_count: int = 0
     ) -> list[dict]:
-        sc = await db.get(SeasonCache, (tmdb_id, season_number))
+        sc = await cache_db.get(SeasonCache, (tmdb_id, season_number))
         if sc is None and self.media_service.tmdb_client.settings.tmdb_configured:
             try:
-                await self.media_service.get_season_detail(db, tmdb_id, season_number)
-                sc = await db.get(SeasonCache, (tmdb_id, season_number))
+                await self.media_service.get_season_detail(db, cache_db, tmdb_id, season_number)
+                sc = await cache_db.get(SeasonCache, (tmdb_id, season_number))
             except Exception as exc:
                 logger.debug("Season %s/%s fetch skipped: %s", tmdb_id, season_number, exc)
 
@@ -161,8 +167,10 @@ class TrackingService:
             for idx in range(1, fallback_count + 1)
         ]
 
-    async def _reconcile_tv_completion(self, db: AsyncSession, lib: UserLibrary) -> None:
-        payload, seasons = await self._regular_seasons_from_cache(db, lib.tmdb_id)
+    async def _reconcile_tv_completion(
+        self, db: AsyncSession, cache_db: AsyncSession, lib: UserLibrary
+    ) -> None:
+        payload, seasons = await self._regular_seasons_from_cache(db, cache_db, lib.tmdb_id)
         if not seasons:
             return
         total_regular = sum(int(s.get("episode_count") or 0) for s in seasons)
@@ -189,7 +197,9 @@ class TrackingService:
             lib.status = "Watching"
         lib.updated_at = utcnow()
 
-    async def get_show_progress(self, db: AsyncSession, user_id: int, tmdb_id: int) -> ShowProgressResponse:
+    async def get_show_progress(
+        self, db: AsyncSession, cache_db: AsyncSession, user_id: int, tmdb_id: int
+    ) -> ShowProgressResponse:
         lib = (
             await db.execute(
                 select(UserLibrary).where(
@@ -227,7 +237,7 @@ class TrackingService:
             )
         ).scalars().all()
 
-        _, seasons = await self._regular_seasons_from_cache(db, tmdb_id)
+        _, seasons = await self._regular_seasons_from_cache(db, cache_db, tmdb_id)
         watched_by_season: dict[int, int] = {}
         watched_regular = 0
         for log in logs:
@@ -256,8 +266,10 @@ class TrackingService:
             watched_regular_count=watched_regular,
         )
 
-    async def watch_episode(self, db: AsyncSession, user_id: int, req: EpisodeWatchRequest) -> ShowProgressResponse:
-        lib = await self._get_or_create_library_entry(db, user_id, "tv", req.tmdb_id, default_status="Watching")
+    async def watch_episode(
+        self, db: AsyncSession, cache_db: AsyncSession, user_id: int, req: EpisodeWatchRequest
+    ) -> ShowProgressResponse:
+        lib = await self._get_or_create_library_entry(db, cache_db, user_id, "tv", req.tmdb_id, default_status="Watching")
         rewatch_num = req.rewatch_number if req.rewatch_number is not None else lib.current_rewatch
         await self._ensure_cycle(db, user_id, "tv", req.tmdb_id, rewatch_num)
 
@@ -294,12 +306,18 @@ class TrackingService:
                 log.notes = req.notes
 
         await db.flush()
-        await self._reconcile_tv_completion(db, lib)
+        await self._reconcile_tv_completion(db, cache_db, lib)
         await db.commit()
-        return await self.get_show_progress(db, user_id, req.tmdb_id)
+        return await self.get_show_progress(db, cache_db, user_id, req.tmdb_id)
 
     async def unwatch_episode(
-        self, db: AsyncSession, user_id: int, tmdb_id: int, season_number: int, episode_number: int
+        self,
+        db: AsyncSession,
+        cache_db: AsyncSession,
+        user_id: int,
+        tmdb_id: int,
+        season_number: int,
+        episode_number: int,
     ) -> ShowProgressResponse:
         lib = (
             await db.execute(
@@ -322,14 +340,14 @@ class TrackingService:
             )
         )
         if lib is not None:
-            await self._reconcile_tv_completion(db, lib)
+            await self._reconcile_tv_completion(db, cache_db, lib)
         await db.commit()
-        return await self.get_show_progress(db, user_id, tmdb_id)
+        return await self.get_show_progress(db, cache_db, user_id, tmdb_id)
 
     async def update_episode_log(
-        self, db: AsyncSession, user_id: int, req: EpisodeLogUpdateRequest
+        self, db: AsyncSession, cache_db: AsyncSession, user_id: int, req: EpisodeLogUpdateRequest
     ) -> EpisodeLogResponse:
-        lib = await self._get_or_create_library_entry(db, user_id, "tv", req.tmdb_id, default_status="Watching")
+        lib = await self._get_or_create_library_entry(db, cache_db, user_id, "tv", req.tmdb_id, default_status="Watching")
         rewatch_num = req.rewatch_number if req.rewatch_number is not None else lib.current_rewatch
         await self._ensure_cycle(db, user_id, "tv", req.tmdb_id, rewatch_num)
 
@@ -368,15 +386,15 @@ class TrackingService:
             log.notes = req.notes.strip() or None
 
         await db.flush()
-        await self._reconcile_tv_completion(db, lib)
+        await self._reconcile_tv_completion(db, cache_db, lib)
         await db.commit()
         await db.refresh(log)
         return EpisodeLogResponse.model_validate(log, from_attributes=True)
 
     async def mark_season(
-        self, db: AsyncSession, user_id: int, req: BulkSeasonWatchRequest
+        self, db: AsyncSession, cache_db: AsyncSession, user_id: int, req: BulkSeasonWatchRequest
     ) -> ShowProgressResponse:
-        lib = await self._get_or_create_library_entry(db, user_id, "tv", req.tmdb_id, default_status="Watching")
+        lib = await self._get_or_create_library_entry(db, cache_db, user_id, "tv", req.tmdb_id, default_status="Watching")
         rewatch_num = lib.current_rewatch
         await self._ensure_cycle(db, user_id, "tv", req.tmdb_id, rewatch_num)
 
@@ -389,14 +407,14 @@ class TrackingService:
                     EpisodeLog.rewatch_number == rewatch_num,
                 )
             )
-            await self._reconcile_tv_completion(db, lib)
+            await self._reconcile_tv_completion(db, cache_db, lib)
             await db.commit()
-            return await self.get_show_progress(db, user_id, req.tmdb_id)
+            return await self.get_show_progress(db, cache_db, user_id, req.tmdb_id)
 
-        _, seasons = await self._regular_seasons_from_cache(db, req.tmdb_id)
+        _, seasons = await self._regular_seasons_from_cache(db, cache_db, req.tmdb_id)
         season_meta = next((s for s in seasons if int(s["season_number"]) == req.season_number), None)
         fallback_count = int(season_meta.get("episode_count") or 0) if season_meta else 0
-        episodes = await self._season_episodes(db, req.tmdb_id, req.season_number, fallback_count)
+        episodes = await self._season_episodes(db, cache_db, req.tmdb_id, req.season_number, fallback_count)
 
         existing_eps = set(
             (
@@ -426,18 +444,18 @@ class TrackingService:
                 )
 
         await db.flush()
-        await self._reconcile_tv_completion(db, lib)
+        await self._reconcile_tv_completion(db, cache_db, lib)
         await db.commit()
-        return await self.get_show_progress(db, user_id, req.tmdb_id)
+        return await self.get_show_progress(db, cache_db, user_id, req.tmdb_id)
 
     async def mark_up_to_here(
-        self, db: AsyncSession, user_id: int, req: MarkUpToHereRequest
+        self, db: AsyncSession, cache_db: AsyncSession, user_id: int, req: MarkUpToHereRequest
     ) -> ShowProgressResponse:
-        lib = await self._get_or_create_library_entry(db, user_id, "tv", req.tmdb_id, default_status="Watching")
+        lib = await self._get_or_create_library_entry(db, cache_db, user_id, "tv", req.tmdb_id, default_status="Watching")
         rewatch_num = lib.current_rewatch
         await self._ensure_cycle(db, user_id, "tv", req.tmdb_id, rewatch_num)
 
-        _, seasons = await self._regular_seasons_from_cache(db, req.tmdb_id)
+        _, seasons = await self._regular_seasons_from_cache(db, cache_db, req.tmdb_id)
         existing_rows = (
             await db.execute(
                 select(EpisodeLog.season_number, EpisodeLog.episode_number).where(
@@ -455,7 +473,7 @@ class TrackingService:
             if s_num > req.season_number:
                 break
             fallback_count = int(s.get("episode_count") or 0)
-            episodes = await self._season_episodes(db, req.tmdb_id, s_num, fallback_count)
+            episodes = await self._season_episodes(db, cache_db, req.tmdb_id, s_num, fallback_count)
             for ep in episodes:
                 ep_num = int(ep["episode_number"])
                 if s_num == req.season_number and ep_num > req.episode_number:
@@ -474,14 +492,14 @@ class TrackingService:
                     )
 
         await db.flush()
-        await self._reconcile_tv_completion(db, lib)
+        await self._reconcile_tv_completion(db, cache_db, lib)
         await db.commit()
-        return await self.get_show_progress(db, user_id, req.tmdb_id)
+        return await self.get_show_progress(db, cache_db, user_id, req.tmdb_id)
 
     async def start_rewatch(
-        self, db: AsyncSession, user_id: int, media_type: MediaType, tmdb_id: int
+        self, db: AsyncSession, cache_db: AsyncSession, user_id: int, media_type: MediaType, tmdb_id: int
     ) -> list[RewatchCycleResponse]:
-        lib = await self._get_or_create_library_entry(db, user_id, media_type, tmdb_id, default_status="Watching")
+        lib = await self._get_or_create_library_entry(db, cache_db, user_id, media_type, tmdb_id, default_status="Watching")
         # Ensure cycle 0 exists if user had previously watched without an explicit cycle row
         await self._ensure_cycle(db, user_id, media_type, tmdb_id, lib.current_rewatch)
         lib.current_rewatch += 1
@@ -494,12 +512,13 @@ class TrackingService:
     async def complete_watch_cycle(
         self,
         db: AsyncSession,
+        cache_db: AsyncSession,
         user_id: int,
         media_type: MediaType,
         tmdb_id: int,
         req: RewatchCompleteRequest,
     ) -> list[RewatchCycleResponse]:
-        lib = await self._get_or_create_library_entry(db, user_id, media_type, tmdb_id, default_status="Completed")
+        lib = await self._get_or_create_library_entry(db, cache_db, user_id, media_type, tmdb_id, default_status="Completed")
         cycle = await self._ensure_cycle(db, user_id, media_type, tmdb_id, lib.current_rewatch)
         cycle.completed_at = utcnow()
         if req.rating is not None:
@@ -529,7 +548,9 @@ class TrackingService:
         ).scalars().all()
         return [RewatchCycleResponse.model_validate(c, from_attributes=True) for c in cycles]
 
-    async def get_up_next_queue(self, db: AsyncSession, user: User) -> UpNextQueueResponse:
+    async def get_up_next_queue(
+        self, db: AsyncSession, cache_db: AsyncSession, user: User
+    ) -> UpNextQueueResponse:
         libs = (
             await db.execute(
                 select(UserLibrary)
@@ -546,7 +567,7 @@ class TrackingService:
         items: list[UpNextItem] = []
 
         for lib in libs:
-            payload, seasons = await self._regular_seasons_from_cache(db, lib.tmdb_id)
+            payload, seasons = await self._regular_seasons_from_cache(db, cache_db, lib.tmdb_id)
             if not payload or not seasons:
                 continue
 
@@ -576,7 +597,7 @@ class TrackingService:
                 if watched_in_season >= s_count:
                     continue
 
-                episodes = await self._season_episodes(db, lib.tmdb_id, s_num, s_count)
+                episodes = await self._season_episodes(db, cache_db, lib.tmdb_id, s_num, s_count)
                 for ep in episodes:
                     ep_num = int(ep["episode_number"])
                     if (s_num, ep_num) in watched_set:
@@ -626,7 +647,9 @@ class TrackingService:
     # CUSTOM LISTS
     # =========================================================================
 
-    async def list_custom_lists(self, db: AsyncSession, user_id: int) -> list[CustomListResponse]:
+    async def list_custom_lists(
+        self, db: AsyncSession, cache_db: AsyncSession, user_id: int
+    ) -> list[CustomListResponse]:
         lists = (
             await db.execute(
                 select(CustomList).where(CustomList.user_id == user_id).order_by(CustomList.created_at.desc())
@@ -644,7 +667,7 @@ class TrackingService:
             ).scalars().all()
             posters: list[str] = []
             for item in items[:4]:
-                mc = await db.get(MediaCache, (item.tmdb_id, item.media_type))
+                mc = await cache_db.get(MediaCache, (item.tmdb_id, item.media_type))
                 if mc:
                     parsed = json.loads(mc.payload_json)
                     if parsed.get("poster_path"):
@@ -683,7 +706,7 @@ class TrackingService:
         )
 
     async def get_custom_list_detail(
-        self, db: AsyncSession, user_id: int, list_id: int
+        self, db: AsyncSession, cache_db: AsyncSession, user_id: int, list_id: int
     ) -> Optional[CustomListDetailResponse]:
         lst = (
             await db.execute(
@@ -712,7 +735,7 @@ class TrackingService:
 
         views: list[CustomListItemView] = []
         for item in raw_items:
-            mc = await db.get(MediaCache, (item.tmdb_id, item.media_type))
+            mc = await cache_db.get(MediaCache, (item.tmdb_id, item.media_type))
             title = f"TMDB #{item.tmdb_id}"
             poster_path = None
             year = None
@@ -748,7 +771,12 @@ class TrackingService:
         )
 
     async def update_custom_list(
-        self, db: AsyncSession, user_id: int, list_id: int, req: CustomListUpdateRequest
+        self,
+        db: AsyncSession,
+        cache_db: AsyncSession,
+        user_id: int,
+        list_id: int,
+        req: CustomListUpdateRequest,
     ) -> Optional[CustomListResponse]:
         lst = (
             await db.execute(
@@ -762,7 +790,7 @@ class TrackingService:
         if req.description is not None:
             lst.description = req.description.strip() or None
         await db.commit()
-        lists = await self.list_custom_lists(db, user_id)
+        lists = await self.list_custom_lists(db, cache_db, user_id)
         return next((x for x in lists if x.id == list_id), None)
 
     async def delete_custom_list(self, db: AsyncSession, user_id: int, list_id: int) -> bool:
@@ -778,7 +806,13 @@ class TrackingService:
         return True
 
     async def add_item_to_list(
-        self, db: AsyncSession, user_id: int, list_id: int, media_type: MediaType, tmdb_id: int
+        self,
+        db: AsyncSession,
+        cache_db: AsyncSession,
+        user_id: int,
+        list_id: int,
+        media_type: MediaType,
+        tmdb_id: int,
     ) -> Optional[CustomListDetailResponse]:
         lst = (
             await db.execute(
@@ -798,9 +832,9 @@ class TrackingService:
             )
         ).scalar_one_or_none()
         if existing is None:
-            mc = await db.get(MediaCache, (tmdb_id, media_type))
+            mc = await cache_db.get(MediaCache, (tmdb_id, media_type))
             if mc is None and self.media_service.tmdb_client.settings.tmdb_configured:
-                await self.media_service.get_media_detail(db, media_type, tmdb_id, user_id=user_id)
+                await self.media_service.get_media_detail(db, cache_db, media_type, tmdb_id, user_id=user_id)
             count = len(
                 (await db.execute(select(CustomListItem.id).where(CustomListItem.list_id == list_id))).all()
             )
@@ -814,10 +848,16 @@ class TrackingService:
                 )
             )
             await db.commit()
-        return await self.get_custom_list_detail(db, user_id, list_id)
+        return await self.get_custom_list_detail(db, cache_db, user_id, list_id)
 
     async def remove_item_from_list(
-        self, db: AsyncSession, user_id: int, list_id: int, media_type: MediaType, tmdb_id: int
+        self,
+        db: AsyncSession,
+        cache_db: AsyncSession,
+        user_id: int,
+        list_id: int,
+        media_type: MediaType,
+        tmdb_id: int,
     ) -> Optional[CustomListDetailResponse]:
         lst = (
             await db.execute(
@@ -834,4 +874,4 @@ class TrackingService:
             )
         )
         await db.commit()
-        return await self.get_custom_list_detail(db, user_id, list_id)
+        return await self.get_custom_list_detail(db, cache_db, user_id, list_id)

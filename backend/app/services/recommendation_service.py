@@ -163,7 +163,9 @@ class RecommendationService:
         self.settings = settings
         self.media_service = media_service
 
-    async def _build_user_profile(self, db: AsyncSession, user_id: int) -> dict[str, Any]:
+    async def _build_user_profile(
+        self, db: AsyncSession, cache_db: AsyncSession, user_id: int
+    ) -> dict[str, Any]:
         libs = (
             await db.execute(select(UserLibrary).where(UserLibrary.user_id == user_id))
         ).scalars().all()
@@ -178,7 +180,7 @@ class RecommendationService:
 
         all_keys = {(l.tmdb_id, l.media_type) for l in libs}
         mc_rows = (
-            await db.execute(
+            await cache_db.execute(
                 select(MediaCache).where(MediaCache.tmdb_id.in_({k[0] for k in all_keys}))
             )
         ).scalars().all() if all_keys else []
@@ -293,7 +295,7 @@ class RecommendationService:
 
     async def _gather_candidates(
         self,
-        db: AsyncSession,
+        cache_db: AsyncSession,
         library_keys: set[tuple[int, str]],
         watchlist_keys: set[tuple[int, str]],
         mc_map: dict[tuple[int, str], dict],
@@ -309,7 +311,7 @@ class RecommendationService:
             return candidates
 
         # 1) All locally cached media_cache rows not already in user's library (except Plan to Watch)
-        cached_rows = (await db.execute(select(MediaCache).limit(400))).scalars().all()
+        cached_rows = (await cache_db.execute(select(MediaCache).limit(400))).scalars().all()
         for row in cached_rows:
             key = (row.tmdb_id, row.media_type)
             if key in library_keys and key not in watchlist_keys:
@@ -459,6 +461,7 @@ class RecommendationService:
     async def get_recommendations(
         self,
         db: AsyncSession,
+        cache_db: AsyncSession,
         user_id: int,
         mode: str = "for_you",
         media_type_filter: str = "all",
@@ -470,9 +473,9 @@ class RecommendationService:
         from_watchlist: bool = False,
         limit: int = 24,
     ) -> RecommendationsResponse:
-        profile = await self._build_user_profile(db, user_id)
+        profile = await self._build_user_profile(db, cache_db, user_id)
         candidates = await self._gather_candidates(
-            db,
+            cache_db,
             library_keys=profile["library_keys"],
             watchlist_keys=profile["watchlist_keys"],
             mc_map=profile["mc_map"],
@@ -503,7 +506,7 @@ class RecommendationService:
         imdb_map: dict[str, float] = {}
         if imdb_ids:
             rows = (
-                await db.execute(select(ImdbRating).where(ImdbRating.tconst.in_(imdb_ids)))
+                await cache_db.execute(select(ImdbRating).where(ImdbRating.tconst.in_(imdb_ids)))
             ).scalars().all()
             imdb_map = {r.tconst: r.average_rating for r in rows}
 
@@ -579,6 +582,7 @@ class RecommendationService:
     async def get_watch_together_blend(
         self,
         db: AsyncSession,
+        cache_db: AsyncSession,
         user_id: int,
         partner_user_id: int,
         media_type_filter: str = "all",
@@ -589,8 +593,8 @@ class RecommendationService:
         if partner is None:
             raise ValueError("Partner profile not found")
 
-        prof_a = await self._build_user_profile(db, user_id)
-        prof_b = await self._build_user_profile(db, partner_user_id)
+        prof_a = await self._build_user_profile(db, cache_db, user_id)
+        prof_b = await self._build_user_profile(db, cache_db, partner_user_id)
 
         norm_pos_a = _normalize_vec(prof_a["pos_vec"])
         norm_pos_b = _normalize_vec(prof_b["pos_vec"])
@@ -612,7 +616,7 @@ class RecommendationService:
             prof_b["library_keys"] - prof_b["watchlist_keys"]
         )
         candidates = await self._gather_candidates(
-            db,
+            cache_db,
             library_keys=completed_or_dropped_either,
             watchlist_keys=prof_a["watchlist_keys"] | prof_b["watchlist_keys"],
             mc_map=all_mc,

@@ -117,7 +117,7 @@ class ImageCacheService:
         return self.cache_dir / file_key
 
     async def get_or_fetch_webp(
-        self, db: AsyncSession, size: str, filename: str
+        self, cache_db: AsyncSession, size: str, filename: str
     ) -> tuple[bytes, str, Optional[str], Optional[str]]:
         size, clean_name = self.validate_request(size, filename)
         file_key = self._file_key(size, clean_name)
@@ -132,7 +132,7 @@ class ImageCacheService:
                 # Touch access time for LRU
                 os.utime(disk_path, None)
                 data = await asyncio.to_thread(disk_path.read_bytes)
-                meta = await db.get(ImageMeta, file_key)
+                meta = await cache_db.get(ImageMeta, file_key)
                 return (
                     data,
                     file_key,
@@ -153,9 +153,9 @@ class ImageCacheService:
         await asyncio.to_thread(tmp_path.replace, disk_path)
 
         expires_at = now + ttl_delta
-        existing_meta = await db.get(ImageMeta, file_key)
+        existing_meta = await cache_db.get(ImageMeta, file_key)
         if existing_meta is None:
-            db.add(
+            cache_db.add(
                 ImageMeta(
                     file_key=file_key,
                     dominant_hex=dominant_hex,
@@ -175,13 +175,13 @@ class ImageCacheService:
             existing_meta.size_bytes = len(webp_bytes)
             existing_meta.cached_at = now
             existing_meta.expires_at = expires_at
-        await db.commit()
+        await cache_db.commit()
 
-        await self.enforce_lru_and_ttl(db)
+        await self.enforce_lru_and_ttl(cache_db)
         return webp_bytes, file_key, dominant_hex, muted_hex
 
     async def get_accent_for_path(
-        self, db: AsyncSession, backdrop_path: Optional[str], size: str = "w780"
+        self, cache_db: AsyncSession, backdrop_path: Optional[str], size: str = "w780"
     ) -> tuple[str, str]:
         if not backdrop_path:
             return "#F59E0B", "#1E293B"
@@ -189,14 +189,14 @@ class ImageCacheService:
         if not SAFE_FILENAME_RE.match(clean_name):
             return "#F59E0B", "#1E293B"
         file_key = self._file_key(size, clean_name)
-        meta = await db.get(ImageMeta, file_key)
+        meta = await cache_db.get(ImageMeta, file_key)
         if meta and meta.dominant_hex and meta.muted_hex:
             exp = ensure_utc(meta.expires_at)
             if exp and exp > utcnow():
                 return meta.dominant_hex, meta.muted_hex
         # Also check any cached size for same stem
         stem = Path(clean_name).stem
-        result = await db.execute(
+        result = await cache_db.execute(
             select(ImageMeta).where(ImageMeta.file_key.like(f"%_{stem}.webp")).limit(1)
         )
         alt = result.scalar_one_or_none()
@@ -204,7 +204,7 @@ class ImageCacheService:
             return alt.dominant_hex, alt.muted_hex
         return "#F59E0B", "#1E293B"
 
-    async def enforce_lru_and_ttl(self, db: Optional[AsyncSession] = None) -> int:
+    async def enforce_lru_and_ttl(self, cache_db: Optional[AsyncSession] = None) -> int:
         """Evict expired (>175d) or least-recently-used WebP files when exceeding max MB."""
         async with self._prune_lock:
             max_bytes = self.settings.image_cache_max_mb * 1024 * 1024
@@ -250,12 +250,12 @@ class ImageCacheService:
                     except OSError:
                         continue
 
-            if evicted_keys and db is not None:
+            if evicted_keys and cache_db is not None:
                 for key in evicted_keys:
-                    meta = await db.get(ImageMeta, key)
+                    meta = await cache_db.get(ImageMeta, key)
                     if meta:
-                        await db.delete(meta)
-                await db.commit()
+                        await cache_db.delete(meta)
+                await cache_db.commit()
 
             return len(evicted_keys)
 

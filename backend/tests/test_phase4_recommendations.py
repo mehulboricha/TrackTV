@@ -14,8 +14,14 @@ import app.main as main_mod
 
 
 def _setup_phase4_app(tmp_path: Path):
-    db_path = tmp_path / "tracktv.db"
+    cfg_dir = tmp_path / "config"
+    cache_dir = tmp_path / "cache"
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    db_path = cfg_dir / "tracktv.db"
+    cache_db_path = cache_dir / "cache.db"
     engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}", future=True)
+    cache_engine = create_async_engine(f"sqlite+aiosqlite:///{cache_db_path}", future=True)
 
     @event.listens_for(engine.sync_engine, "connect")
     def _pragmas(dbapi_conn, _):
@@ -24,39 +30,37 @@ def _setup_phase4_app(tmp_path: Path):
         cur.execute("PRAGMA foreign_keys=ON;")
         cur.close()
 
+    @event.listens_for(cache_engine.sync_engine, "connect")
+    def _cache_pragmas(dbapi_conn, _):
+        cur = dbapi_conn.cursor()
+        cur.execute("PRAGMA journal_mode=WAL;")
+        cur.close()
+
     async def _init():
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
-            await conn.execute(
-                text(
-                    """
-                    CREATE VIRTUAL TABLE IF NOT EXISTS media_fts USING fts5(
-                        tmdb_id UNINDEXED,
-                        media_type UNINDEXED,
-                        title,
-                        original_title,
-                        overview,
-                        genres,
-                        year,
-                        poster_path UNINDEXED,
-                        vote_average UNINDEXED,
-                        tokenize='unicode61'
-                    );
-                    """
-                )
-            )
+        await session_mod.init_cache_schema(cache_engine)
 
     asyncio.run(_init())
     test_session = async_sessionmaker(bind=engine, class_=AsyncSession, expire_on_commit=False)
+    test_cache_session = async_sessionmaker(bind=cache_engine, class_=AsyncSession, expire_on_commit=False)
     session_mod.AsyncSessionLocal = test_session
+    session_mod.CacheSessionLocal = test_cache_session
+    session_mod.cache_engine = cache_engine
     main_mod.AsyncSessionLocal = test_session
+    main_mod.CacheSessionLocal = test_cache_session
+    main_mod.cache_engine = cache_engine
 
     async def override_get_db():
         async with test_session() as s:
             yield s
 
+    async def override_get_cache_db():
+        async with test_cache_session() as s:
+            yield s
+
     async def _seed():
-        async with test_session() as db:
+        async with test_cache_session() as db:
             now = utcnow()
             exp = now + timedelta(days=100)
             titles = [
@@ -165,14 +169,15 @@ def _setup_phase4_app(tmp_path: Path):
             await db.commit()
 
     asyncio.run(_seed())
-    settings = Settings(data_dir=tmp_path, tmdb_api_key="", default_country="IN")
+    settings = Settings(config_dir=cfg_dir, cache_dir=cache_dir, tmdb_api_key="", default_country="IN")
     app = main_mod.create_app(custom_settings=settings)
     app.dependency_overrides[session_mod.get_db] = override_get_db
-    return app, engine
+    app.dependency_overrides[session_mod.get_cache_db] = override_get_cache_db
+    return app, engine, cache_engine
 
 
 def test_recommendations_signals_tonight_filters_and_blend(tmp_path: Path):
-    app, engine = _setup_phase4_app(tmp_path)
+    app, engine, cache_engine = _setup_phase4_app(tmp_path)
     try:
         with TestClient(app) as client:
             assert client.post("/api/auth/login", json={"username": "tracktv", "password": "tracktv"}).status_code == 200
@@ -247,4 +252,5 @@ def test_recommendations_signals_tonight_filters_and_blend(tmp_path: Path):
             assert blend["results"][0]["partner_in_watchlist"] is True
             assert "On BOTH watchlists!" in blend["results"][0]["match_reasons"]
     finally:
+        asyncio.run(cache_engine.dispose())
         asyncio.run(engine.dispose())

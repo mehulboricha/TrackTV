@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import MediaServerToken, User
-from app.db.session import get_db
+from app.db.session import get_cache_db, get_db
 from app.schemas.phase5 import (
     MediaServerTokenCreateRequest,
     MediaServerTokenResponse,
@@ -26,6 +26,7 @@ async def receive_scrobble(
     token: str,
     request: Request,
     db: AsyncSession = Depends(get_db),
+    cache_db: AsyncSession = Depends(get_cache_db),
 ) -> ScrobbleResultResponse:
     token_row = (
         await db.execute(
@@ -57,7 +58,7 @@ async def receive_scrobble(
                 raise HTTPException(status_code=400, detail=f"Invalid JSON payload: {exc}") from exc
 
     scrobble_svc = request.app.state.scrobble_service
-    return await scrobble_svc.process_webhook(db, token_row, raw_payload)
+    return await scrobble_svc.process_webhook(db, cache_db, token_row, raw_payload)
 
 
 @router.get("/integrations/tokens", response_model=list[MediaServerTokenResponse])
@@ -113,5 +114,8 @@ async def get_movie_collection(
     request: Request,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
+    cache_db: AsyncSession = Depends(get_cache_db),
 ) -> Optional[MovieCollectionResponse]:
-    return await request.app.state.scrobble_service.get_movie_collection(db, tmdb_id, current_user.id)
+    return await request.app.state.scrobble_service.get_movie_collection(
+        db, cache_db, tmdb_id, current_user.id
+    )

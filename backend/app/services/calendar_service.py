@@ -55,6 +55,7 @@ class CalendarService:
     async def get_calendar(
         self,
         db: AsyncSession,
+        cache_db: AsyncSession,
         user_id: int,
         start_date: Optional[str] = None,
         end_date: Optional[str] = None,
@@ -78,7 +79,7 @@ class CalendarService:
         seen_keys: set[tuple] = set()
 
         for lib in libs:
-            mc = await db.get(MediaCache, (lib.tmdb_id, lib.media_type))
+            mc = await cache_db.get(MediaCache, (lib.tmdb_id, lib.media_type))
             if mc is None:
                 continue
             payload = json.loads(mc.payload_json)
@@ -108,7 +109,7 @@ class CalendarService:
 
             # TV: collect from cached seasons + next_episode_to_air
             season_rows = (
-                await db.execute(select(SeasonCache).where(SeasonCache.tmdb_id == lib.tmdb_id))
+                await cache_db.execute(select(SeasonCache).where(SeasonCache.tmdb_id == lib.tmdb_id))
             ).scalars().all()
             for sc in season_rows:
                 s_data = json.loads(sc.payload_json)
@@ -189,7 +190,7 @@ class CalendarService:
             await db.commit()
         return row.ics_token
 
-    async def build_ics_by_token(self, db: AsyncSession, token: str) -> Optional[str]:
+    async def build_ics_by_token(self, db: AsyncSession, cache_db: AsyncSession, token: str) -> Optional[str]:
         row = (
             await db.execute(select(UserCalendarToken).where(UserCalendarToken.ics_token == token))
         ).scalar_one_or_none()
@@ -199,6 +200,7 @@ class CalendarService:
         today = _local_today(self.settings.tz)
         cal = await self.get_calendar(
             db,
+            cache_db,
             row.user_id,
             start_date=(today - timedelta(days=14)).isoformat(),
             end_date=(today + timedelta(days=90)).isoformat(),
