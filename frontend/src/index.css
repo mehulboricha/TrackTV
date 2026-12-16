@@ -7,16 +7,19 @@
     --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
   }
 
-  html,
-  body {
+  html {
     font-family: var(--font-sans);
     background-color: #090a0f;
     color: #f4f4f5;
-    overflow-x: hidden;
     touch-action: manipulation;
-    overscroll-behavior: none;
+    overscroll-behavior-y: none;
     -webkit-tap-highlight-color: transparent;
     -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    overflow-x: clip;
+    touch-action: manipulation;
   }
 
   /* Prevent iOS Safari auto-zoom on input focus (<16px triggers zoom) */
