@@ -2,7 +2,7 @@
 
 > **Purpose:** If the `tracktv` repository or local workspace is ever lost, feed this entire document to an AI coding agent (or follow it directly) to regenerate **TrackTV** cleanly from scratch up to its latest verified state.
 >
-> **Current Milestone:** Phase 1 Complete (Foundation, TMDB Proxy, Multi-User Auth, Admin Controls & Impersonation, Bespoke Cinema UI)
+> **Current Milestone:** Phase 2 Complete (TV Time Tracking UX, Smart "Up Next" Queue, Spoiler Shield, Rewatch Engine, Reactions & Custom Lists)
 > **Last Updated:** 2026-12-16
 
 ---
@@ -36,7 +36,8 @@ tracktv/
 │   │   ├── env.py
 │   │   └── versions/
 │   │       ├── 0001_initial_schema.py
-│   │       └── 0002_multi_user_admin.py
+│   │       ├── 0002_multi_user_admin.py
+│   │       └── 0003_phase2_tracking.py
 │   ├── app/
 │   │   ├── __init__.py
 │   │   ├── config.py
@@ -46,20 +47,24 @@ tracktv/
 │   │   │   └── session.py
 │   │   ├── schemas/
 │   │   │   ├── auth.py
-│   │   │   └── media.py
+│   │   │   ├── media.py
+│   │   │   └── tracking.py
 │   │   ├── services/
 │   │   │   ├── auth.py
 │   │   │   ├── image_cache.py
 │   │   │   ├── media_service.py
-│   │   │   └── tmdb_client.py
+│   │   │   ├── tmdb_client.py
+│   │   │   └── tracking_service.py
 │   │   └── routers/
 │   │       ├── admin.py
 │   │       ├── auth.py
 │   │       ├── health.py
 │   │       ├── images.py
-│   │       └── media.py
+│   │       ├── media.py
+│   │       └── tracking.py
 │   └── tests/
 │       ├── test_auth_and_admin.py
+│       ├── test_phase2_tracking.py
 │       └── test_tmdb_and_cache.py
 └── frontend/
     ├── index.html
@@ -76,15 +81,19 @@ tracktv/
             ├── AdminPage.tsx
             ├── CacheStatsPage.tsx
             ├── DetailPage.tsx
+            ├── EpisodeJournalModal.tsx
             ├── HomePage.tsx
             ├── LibraryPage.tsx
+            ├── ListsPage.tsx
             ├── LoginPage.tsx
             ├── Logo.tsx
             ├── MediaCard.tsx
             ├── Navbar.tsx
             ├── PersonModal.tsx
             ├── ProfilePage.tsx
-            └── ShortcutModal.tsx
+            ├── ShortcutModal.tsx
+            ├── StarRating.tsx
+            └── UpNextPage.tsx
 ```
 
 ---
@@ -119,9 +128,10 @@ tracktv/
 ### Permanent User Tables (Never Expire)
 - `users`: `id`, `username` (unique), `display_name`, `avatar_color`, `pin_hash`, `password_hash`, `role` (`admin` | `member`), `is_active` (bool), `spoiler_shield` (bool), `preferred_country`, `created_at`.
   - **Default Admin Seeded on Startup:** username `"tracktv"`, password `"tracktv"`, role `"admin"`, display_name `"TrackTV Admin"` (seeded when no admin exists).
-- `user_library`: `id`, `user_id` (FK `users.id` cascade), `tmdb_id`, `media_type` (`movie` | `tv`), `imdb_id`, `tvdb_id`, `title`, `poster_path`, `status` (`Watching` | `Up Next` | `Plan to Watch` | `On Hold` | `Dropped` | `Completed`), `rating`, `rewatch_count`, `notes`, `added_at`, `updated_at`. Unique `(user_id, tmdb_id, media_type)`.
+- `user_library`: `id`, `user_id` (FK `users.id` cascade), `tmdb_id`, `media_type` (`movie` | `tv`), `imdb_id`, `tvdb_id`, `title`, `poster_path`, `status` (`Watching` | `Up Next` | `Plan to Watch` | `On Hold` | `Dropped` | `Completed`), `rating` (half-star `0.5–5.0`), `reaction_tag`, `rewatch_count`, `current_rewatch`, `notes`, `added_at`, `updated_at`. Unique `(user_id, tmdb_id, media_type)`.
 - `episode_logs`: `id`, `user_id`, `tmdb_id`, `season_number`, `episode_number`, `watched_at`, `rewatch_number`, `rating`, `reaction_tag`, `favorite_character`, `notes`. Unique `(user_id, tmdb_id, season_number, episode_number, rewatch_number)`.
-- `custom_lists` & `custom_list_items`: prepared for user lists.
+- `rewatch_cycles`: `id`, `user_id`, `tmdb_id`, `media_type`, `cycle_number`, `started_at`, `completed_at`, `rating`, `notes`. Unique `(user_id, tmdb_id, media_type, cycle_number)`.
+- `custom_lists` & `custom_list_items`: user collections of movies/shows with ordering (`position`, `added_at`).
 - `imdb_ratings`: `tconst` (PK), `average_rating`, `num_votes`, `updated_at`.
 
 ### Cached Metadata Tables (Max 175-Day TTL)
@@ -174,6 +184,15 @@ tracktv/
      - `GET /api/admin/cache-stats` (admin-only telemetry)
    - Public health endpoint: `GET /api/health`.
 
+5. **Phase 2 Tracking, Up Next, Rewatches & Custom Lists (`backend/app/services/tracking_service.py`, `routers/tracking.py`):**
+   - `GET /api/tracking/up-next`: Smart queue finding the next aired unwatched regular episode per active (`Watching` / `Up Next`) TV show, returning progress %, remaining minutes, and user's `spoiler_shield` preference.
+   - `GET /api/tracking/shows/{tmdb_id}/progress`: Watched logs for active `current_rewatch`, per-season progress counts, and all `rewatch_cycles`.
+   - `POST /api/tracking/episodes/watch` & `DELETE /api/tracking/episodes/watch/{tmdb_id}/{season}/{ep}`: One-tap episode logging & auto-completion check.
+   - `PATCH /api/tracking/episodes/log`: Half-star rating (`0.5–5.0`), mood reaction (`Mind-Blown`, `Cozy`, `Cried`, `Tense`, `Hilarious`, `Slow Burn`), `favorite_character`, and private notes.
+   - `POST /api/tracking/episodes/mark-season` & `POST /api/tracking/episodes/mark-up-to`: Bulk season toggle and mark-up-to-episode from `S01E01`.
+   - `GET/POST /api/tracking/rewatch/{media_type}/{tmdb_id}[/start|/complete]`: Multi-watch cycle tracking with separate completion dates.
+   - `GET/POST/PATCH/DELETE /api/lists*`: Custom list management and item membership.
+
 ---
 
 ## 6. Frontend UX & Visual System
@@ -187,6 +206,9 @@ tracktv/
   - `DetailPage.tsx`: Adaptive backdrop glow, OTT streaming badges by country, Binge-Time Calculator, Cast Cross-Reference strip, `PersonModal`, lazy-loaded Seasons & Episodes explorer, Similar recommendations.
   - `LibraryPage.tsx`: Personal isolated library filtered by status.
   - `ProfilePage.tsx`: Self-service display name, avatar color, OTT country, password & PIN management.
+  - `UpNextPage.tsx`: Smart Up Next queue, Spoiler Shield toggle + per-card reveal, remaining binge-time bar, one-tap Mark Watched, and "Surprise Me Tonight" picker.
+  - `EpisodeJournalModal.tsx` & `StarRating.tsx`: Half-star (`0.5–5.0`) ratings, mood reaction tags, cast-suggested favorite character picker, and private notes.
+  - `ListsPage.tsx`: Custom lists overview & detail editor.
   - `AdminPage.tsx`: Default-password security warning, Add User form, user roster with Edit/Reset, Suspend/Activate, Delete, and **Impersonate** button.
   - `CacheStatsPage.tsx`: Live hit ratio, outbound call count, coalescing/304 saves, circuit breaker state, SQLite row counts, and WebP disk quota meter.
   - **Impersonation Banner (`App.tsx`):** Persistent top banner when impersonating with one-click **Return to Admin**.
@@ -221,3 +243,4 @@ curl -sf http://127.0.0.1:8000/api/health
 ## 9. Phase History Changelog
 
 - **Phase 1 (2026-12-16):** Scaffolded multi-stage ARM64 Dockerfile + Compose (`/data` + `/tmp` tmpfs), SQLite WAL + Alembic (`0001`, `0002`), centralized `TMDBClient` (token-bucket, singleflight, ETag `304`, `429` + circuit breaker, 20m search LRU), WebP image cache with 500MB LRU + accent sampling, SQLite FTS5 instant search, Cast Cross-Reference, Binge Calculator, OTT badges, multi-user scrypt/HMAC-cookie auth (`tracktv`/`tracktv` default admin), full Admin Controls + one-click User Impersonation, and bespoke React/Vite UI. Verified 6/6 pytest + live Docker Compose smoke checks.
+- **Phase 2 (2026-12-16):** Added Alembic `0003_phase2_tracking` (`rewatch_cycles`, `user_library.current_rewatch`, `user_library.reaction_tag`), `TrackingService` & `/api/tracking/*` + `/api/lists/*` routers, Smart "Up Next" Queue with "Surprise Me Tonight" picker, global & per-episode Spoiler Shield, bulk Mark Season & Mark Up To Here, Rewatch Engine with separate completion timestamps, half-star (`0.5–5.0`) ratings, 6 reaction tags, cast-suggested favorite character picker, private notes, and Custom Lists UI. Verified 7/7 pytest + live Docker Compose migration & endpoint checks.

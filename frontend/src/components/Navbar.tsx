@@ -6,9 +6,13 @@ import {
   ChevronDown,
   Compass,
   Database,
+  Eye,
+  EyeOff,
   Globe,
   Keyboard,
+  ListPlus,
   LogOut,
+  Play,
   Search,
   Shield,
   Sparkles,
@@ -25,6 +29,7 @@ interface NavbarProps {
   onCountryChange: (c: string) => void;
   searchInputRef: React.RefObject<HTMLInputElement | null>;
   onOpenShortcuts: () => void;
+  onToggleSpoilerShield: () => void;
   onLogout: () => void;
   closeDropdownSignal: number;
 }
@@ -37,6 +42,7 @@ export function Navbar({
   onCountryChange,
   searchInputRef,
   onOpenShortcuts,
+  onToggleSpoilerShield,
   onLogout,
   closeDropdownSignal,
 }: NavbarProps) {
@@ -140,9 +146,17 @@ export function Navbar({
               <Compass className="h-4 w-4" />
               Discover
             </Link>
+            <Link to="/up-next" className={navLinkClass("/up-next")}>
+              <Play className="h-4 w-4" />
+              Up Next
+            </Link>
             <Link to="/library" className={navLinkClass("/library")}>
               <Bookmark className="h-4 w-4" />
               Library
+            </Link>
+            <Link to="/lists" className={navLinkClass("/lists")}>
+              <ListPlus className="h-4 w-4" />
+              Lists
             </Link>
             {user.role === "admin" && (
               <>
@@ -152,7 +166,7 @@ export function Navbar({
                 </Link>
                 <Link to="/cache" className={navLinkClass("/cache")}>
                   <Activity className="h-4 w-4" />
-                  Cache Lab
+                  Cache
                 </Link>
               </>
             )}
@@ -258,6 +272,17 @@ export function Navbar({
             </select>
           </div>
           <button
+            onClick={onToggleSpoilerShield}
+            className={`hidden sm:flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition ${
+              user.spoiler_shield
+                ? "border-sky-400/40 bg-sky-400/15 text-sky-200"
+                : "border-white/10 bg-[#11141D] text-zinc-400 hover:text-white"
+            }`}
+            title="Toggle Spoiler Shield on unwatched episodes"
+          >
+            {user.spoiler_shield ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+          </button>
+          <button
             onClick={onOpenShortcuts}
             className="hidden lg:flex items-center justify-center rounded-xl border border-white/10 bg-[#11141D] p-2 text-zinc-400 transition hover:border-amber-400/40 hover:text-amber-300"
             title="Keyboard shortcuts (?)"
@@ -336,21 +361,23 @@ export function Navbar({
           <Compass className="h-4 w-4" />
           Discover
         </Link>
+        <Link to="/up-next" className={navLinkClass("/up-next")}>
+          <Play className="h-4 w-4" />
+          Up Next
+        </Link>
         <Link to="/library" className={navLinkClass("/library")}>
           <Bookmark className="h-4 w-4" />
           Library
         </Link>
+        <Link to="/lists" className={navLinkClass("/lists")}>
+          <ListPlus className="h-4 w-4" />
+          Lists
+        </Link>
         {user.role === "admin" && (
-          <>
-            <Link to="/admin" className={navLinkClass("/admin")}>
-              <Users className="h-4 w-4" />
-              Admin
-            </Link>
-            <Link to="/cache" className={navLinkClass("/cache")}>
-              <Activity className="h-4 w-4" />
-              Cache
-            </Link>
-          </>
+          <Link to="/admin" className={navLinkClass("/admin")}>
+            <Users className="h-4 w-4" />
+            Admin
+          </Link>
         )}
       </div>
     </header>

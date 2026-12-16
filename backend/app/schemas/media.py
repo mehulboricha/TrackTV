@@ -129,7 +129,9 @@ class LibraryEntryResponse(BaseModel):
     poster_path: Optional[str] = None
     status: str
     rating: Optional[float] = None
+    reaction_tag: Optional[str] = None
     rewatch_count: int = 0
+    current_rewatch: int = 0
     notes: Optional[str] = None
     added_at: datetime
     updated_at: datetime
@@ -140,15 +142,20 @@ class LibraryUpsertRequest(BaseModel):
     media_type: MediaType
     title: Optional[str] = None
     poster_path: Optional[str] = None
-    status: Literal[
-        "Watching",
-        "Up Next",
-        "Plan to Watch",
-        "On Hold",
-        "Dropped",
-        "Completed",
-    ] = "Plan to Watch"
+    status: Optional[
+        Literal[
+            "Watching",
+            "Up Next",
+            "Plan to Watch",
+            "On Hold",
+            "Dropped",
+            "Completed",
+        ]
+    ] = None
     rating: Optional[float] = Field(default=None, ge=0.5, le=5.0)
+    clear_rating: bool = False
+    reaction_tag: Optional[str] = Field(default=None, max_length=32)
+    clear_reaction: bool = False
     notes: Optional[str] = None
 
 

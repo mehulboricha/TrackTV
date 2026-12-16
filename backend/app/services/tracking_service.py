@@ -1,0 +1,837 @@
+from datetime import date
+import json
+import logging
+from typing import Optional
+
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.models import (
+    CustomList,
+    CustomListItem,
+    EpisodeLog,
+    MediaCache,
+    RewatchCycle,
+    SeasonCache,
+    User,
+    UserLibrary,
+    utcnow,
+)
+from app.schemas.media import MediaType
+from app.schemas.tracking import (
+    BulkSeasonWatchRequest,
+    CustomListCreateRequest,
+    CustomListDetailResponse,
+    CustomListItemView,
+    CustomListResponse,
+    CustomListUpdateRequest,
+    EpisodeLogResponse,
+    EpisodeLogUpdateRequest,
+    EpisodeWatchRequest,
+    MarkUpToHereRequest,
+    RewatchCompleteRequest,
+    RewatchCycleResponse,
+    SeasonProgressSummary,
+    ShowProgressResponse,
+    UpNextItem,
+    UpNextQueueResponse,
+)
+from app.services.media_service import MediaService
+
+logger = logging.getLogger(__name__)
+
+
+class TrackingService:
+    """Manages Up Next queue, episode logs, bulk marking, rewatch cycles, and custom lists."""
+
+    def __init__(self, media_service: MediaService) -> None:
+        self.media_service = media_service
+
+    async def _get_or_create_library_entry(
+        self, db: AsyncSession, user_id: int, media_type: MediaType, tmdb_id: int, default_status: str = "Watching"
+    ) -> UserLibrary:
+        stmt = select(UserLibrary).where(
+            UserLibrary.user_id == user_id,
+            UserLibrary.tmdb_id == tmdb_id,
+            UserLibrary.media_type == media_type,
+        )
+        lib = (await db.execute(stmt)).scalar_one_or_none()
+        if lib is not None:
+            return lib
+
+        cached = await db.get(MediaCache, (tmdb_id, media_type))
+        if cached is None and self.media_service.tmdb_client.settings.tmdb_configured:
+            await self.media_service.get_media_detail(db, media_type, tmdb_id, user_id=user_id)
+            cached = await db.get(MediaCache, (tmdb_id, media_type))
+
+        title = "Untitled"
+        poster_path = None
+        if cached is not None:
+            parsed = json.loads(cached.payload_json)
+            title = parsed.get("title") or parsed.get("name") or title
+            poster_path = parsed.get("poster_path")
+
+        now = utcnow()
+        lib = UserLibrary(
+            user_id=user_id,
+            tmdb_id=tmdb_id,
+            media_type=media_type,
+            imdb_id=cached.imdb_id if cached else None,
+            tvdb_id=cached.tvdb_id if cached else None,
+            title=title,
+            poster_path=poster_path,
+            status=default_status,
+            added_at=now,
+            updated_at=now,
+        )
+        db.add(lib)
+        await db.flush()
+        return lib
+
+    async def _ensure_cycle(
+        self, db: AsyncSession, user_id: int, media_type: MediaType, tmdb_id: int, cycle_number: int
+    ) -> RewatchCycle:
+        stmt = select(RewatchCycle).where(
+            RewatchCycle.user_id == user_id,
+            RewatchCycle.tmdb_id == tmdb_id,
+            RewatchCycle.media_type == media_type,
+            RewatchCycle.cycle_number == cycle_number,
+        )
+        cycle = (await db.execute(stmt)).scalar_one_or_none()
+        if cycle is None:
+            cycle = RewatchCycle(
+                user_id=user_id,
+                tmdb_id=tmdb_id,
+                media_type=media_type,
+                cycle_number=cycle_number,
+                started_at=utcnow(),
+            )
+            db.add(cycle)
+            await db.flush()
+        return cycle
+
+    async def _regular_seasons_from_cache(
+        self, db: AsyncSession, tmdb_id: int
+    ) -> tuple[Optional[dict], list[dict]]:
+        mc = await db.get(MediaCache, (tmdb_id, "tv"))
+        if mc is None:
+            if not self.media_service.tmdb_client.settings.tmdb_configured:
+                return None, []
+            await self.media_service.get_media_detail(db, "tv", tmdb_id)
+            mc = await db.get(MediaCache, (tmdb_id, "tv"))
+            if mc is None:
+                return None, []
+
+        payload = json.loads(mc.payload_json)
+        seasons = [
+            s
+            for s in (payload.get("seasons") or [])
+            if isinstance(s, dict) and int(s.get("season_number") or 0) >= 1 and int(s.get("episode_count") or 0) > 0
+        ]
+        seasons.sort(key=lambda s: int(s["season_number"]))
+        return payload, seasons
+
+    async def _season_episodes(
+        self, db: AsyncSession, tmdb_id: int, season_number: int, fallback_count: int = 0
+    ) -> list[dict]:
+        sc = await db.get(SeasonCache, (tmdb_id, season_number))
+        if sc is None and self.media_service.tmdb_client.settings.tmdb_configured:
+            try:
+                await self.media_service.get_season_detail(db, tmdb_id, season_number)
+                sc = await db.get(SeasonCache, (tmdb_id, season_number))
+            except Exception as exc:
+                logger.debug("Season %s/%s fetch skipped: %s", tmdb_id, season_number, exc)
+
+        if sc is not None:
+            parsed = json.loads(sc.payload_json)
+            eps = parsed.get("episodes") or []
+            if eps:
+                return sorted(eps, key=lambda e: int(e.get("episode_number") or 0))
+
+        return [
+            {
+                "episode_number": idx,
+                "season_number": season_number,
+                "name": f"Episode {idx}",
+                "overview": "",
+                "air_date": None,
+                "runtime": None,
+                "still_path": None,
+            }
+            for idx in range(1, fallback_count + 1)
+        ]
+
+    async def _reconcile_tv_completion(self, db: AsyncSession, lib: UserLibrary) -> None:
+        payload, seasons = await self._regular_seasons_from_cache(db, lib.tmdb_id)
+        if not seasons:
+            return
+        total_regular = sum(int(s.get("episode_count") or 0) for s in seasons)
+        if total_regular <= 0:
+            return
+
+        logs = (
+            await db.execute(
+                select(EpisodeLog.season_number, EpisodeLog.episode_number).where(
+                    EpisodeLog.user_id == lib.user_id,
+                    EpisodeLog.tmdb_id == lib.tmdb_id,
+                    EpisodeLog.rewatch_number == lib.current_rewatch,
+                    EpisodeLog.season_number >= 1,
+                )
+            )
+        ).all()
+        if len(logs) >= total_regular:
+            lib.status = "Completed"
+            lib.rewatch_count = max(lib.rewatch_count, lib.current_rewatch)
+            cycle = await self._ensure_cycle(db, lib.user_id, "tv", lib.tmdb_id, lib.current_rewatch)
+            if cycle.completed_at is None:
+                cycle.completed_at = utcnow()
+        elif lib.status in ("Plan to Watch", "Up Next", "Completed"):
+            lib.status = "Watching"
+        lib.updated_at = utcnow()
+
+    async def get_show_progress(self, db: AsyncSession, user_id: int, tmdb_id: int) -> ShowProgressResponse:
+        lib = (
+            await db.execute(
+                select(UserLibrary).where(
+                    UserLibrary.user_id == user_id,
+                    UserLibrary.tmdb_id == tmdb_id,
+                    UserLibrary.media_type == "tv",
+                )
+            )
+        ).scalar_one_or_none()
+
+        current_rewatch = lib.current_rewatch if lib else 0
+        rewatch_count = lib.rewatch_count if lib else 0
+
+        logs = (
+            await db.execute(
+                select(EpisodeLog)
+                .where(
+                    EpisodeLog.user_id == user_id,
+                    EpisodeLog.tmdb_id == tmdb_id,
+                    EpisodeLog.rewatch_number == current_rewatch,
+                )
+                .order_by(EpisodeLog.season_number.asc(), EpisodeLog.episode_number.asc())
+            )
+        ).scalars().all()
+
+        cycles = (
+            await db.execute(
+                select(RewatchCycle)
+                .where(
+                    RewatchCycle.user_id == user_id,
+                    RewatchCycle.tmdb_id == tmdb_id,
+                    RewatchCycle.media_type == "tv",
+                )
+                .order_by(RewatchCycle.cycle_number.desc())
+            )
+        ).scalars().all()
+
+        _, seasons = await self._regular_seasons_from_cache(db, tmdb_id)
+        watched_by_season: dict[int, int] = {}
+        watched_regular = 0
+        for log in logs:
+            watched_by_season[log.season_number] = watched_by_season.get(log.season_number, 0) + 1
+            if log.season_number >= 1:
+                watched_regular += 1
+
+        season_progress = [
+            SeasonProgressSummary(
+                season_number=int(s["season_number"]),
+                watched_count=watched_by_season.get(int(s["season_number"]), 0),
+                episode_count=int(s.get("episode_count") or 0),
+            )
+            for s in seasons
+        ]
+        total_regular = sum(sp.episode_count for sp in season_progress)
+
+        return ShowProgressResponse(
+            tmdb_id=tmdb_id,
+            current_rewatch=current_rewatch,
+            rewatch_count=rewatch_count,
+            watched_episodes=[EpisodeLogResponse.model_validate(l, from_attributes=True) for l in logs],
+            season_progress=season_progress,
+            rewatch_cycles=[RewatchCycleResponse.model_validate(c, from_attributes=True) for c in cycles],
+            total_regular_episodes=total_regular,
+            watched_regular_count=watched_regular,
+        )
+
+    async def watch_episode(self, db: AsyncSession, user_id: int, req: EpisodeWatchRequest) -> ShowProgressResponse:
+        lib = await self._get_or_create_library_entry(db, user_id, "tv", req.tmdb_id, default_status="Watching")
+        rewatch_num = req.rewatch_number if req.rewatch_number is not None else lib.current_rewatch
+        await self._ensure_cycle(db, user_id, "tv", req.tmdb_id, rewatch_num)
+
+        stmt = select(EpisodeLog).where(
+            EpisodeLog.user_id == user_id,
+            EpisodeLog.tmdb_id == req.tmdb_id,
+            EpisodeLog.season_number == req.season_number,
+            EpisodeLog.episode_number == req.episode_number,
+            EpisodeLog.rewatch_number == rewatch_num,
+        )
+        log = (await db.execute(stmt)).scalar_one_or_none()
+        if log is None:
+            log = EpisodeLog(
+                user_id=user_id,
+                tmdb_id=req.tmdb_id,
+                season_number=req.season_number,
+                episode_number=req.episode_number,
+                watched_at=utcnow(),
+                rewatch_number=rewatch_num,
+                rating=req.rating,
+                reaction_tag=req.reaction_tag,
+                favorite_character=req.favorite_character,
+                notes=req.notes,
+            )
+            db.add(log)
+        else:
+            if req.rating is not None:
+                log.rating = req.rating
+            if req.reaction_tag is not None:
+                log.reaction_tag = req.reaction_tag
+            if req.favorite_character is not None:
+                log.favorite_character = req.favorite_character
+            if req.notes is not None:
+                log.notes = req.notes
+
+        await db.flush()
+        await self._reconcile_tv_completion(db, lib)
+        await db.commit()
+        return await self.get_show_progress(db, user_id, req.tmdb_id)
+
+    async def unwatch_episode(
+        self, db: AsyncSession, user_id: int, tmdb_id: int, season_number: int, episode_number: int
+    ) -> ShowProgressResponse:
+        lib = (
+            await db.execute(
+                select(UserLibrary).where(
+                    UserLibrary.user_id == user_id,
+                    UserLibrary.tmdb_id == tmdb_id,
+                    UserLibrary.media_type == "tv",
+                )
+            )
+        ).scalar_one_or_none()
+        rewatch_num = lib.current_rewatch if lib else 0
+
+        await db.execute(
+            delete(EpisodeLog).where(
+                EpisodeLog.user_id == user_id,
+                EpisodeLog.tmdb_id == tmdb_id,
+                EpisodeLog.season_number == season_number,
+                EpisodeLog.episode_number == episode_number,
+                EpisodeLog.rewatch_number == rewatch_num,
+            )
+        )
+        if lib is not None:
+            await self._reconcile_tv_completion(db, lib)
+        await db.commit()
+        return await self.get_show_progress(db, user_id, tmdb_id)
+
+    async def update_episode_log(
+        self, db: AsyncSession, user_id: int, req: EpisodeLogUpdateRequest
+    ) -> EpisodeLogResponse:
+        lib = await self._get_or_create_library_entry(db, user_id, "tv", req.tmdb_id, default_status="Watching")
+        rewatch_num = req.rewatch_number if req.rewatch_number is not None else lib.current_rewatch
+        await self._ensure_cycle(db, user_id, "tv", req.tmdb_id, rewatch_num)
+
+        stmt = select(EpisodeLog).where(
+            EpisodeLog.user_id == user_id,
+            EpisodeLog.tmdb_id == req.tmdb_id,
+            EpisodeLog.season_number == req.season_number,
+            EpisodeLog.episode_number == req.episode_number,
+            EpisodeLog.rewatch_number == rewatch_num,
+        )
+        log = (await db.execute(stmt)).scalar_one_or_none()
+        if log is None:
+            log = EpisodeLog(
+                user_id=user_id,
+                tmdb_id=req.tmdb_id,
+                season_number=req.season_number,
+                episode_number=req.episode_number,
+                watched_at=utcnow(),
+                rewatch_number=rewatch_num,
+            )
+            db.add(log)
+
+        if req.clear_rating:
+            log.rating = None
+        elif req.rating is not None:
+            log.rating = req.rating
+
+        if req.clear_reaction:
+            log.reaction_tag = None
+        elif req.reaction_tag is not None:
+            log.reaction_tag = req.reaction_tag
+
+        if req.favorite_character is not None:
+            log.favorite_character = req.favorite_character.strip() or None
+        if req.notes is not None:
+            log.notes = req.notes.strip() or None
+
+        await db.flush()
+        await self._reconcile_tv_completion(db, lib)
+        await db.commit()
+        await db.refresh(log)
+        return EpisodeLogResponse.model_validate(log, from_attributes=True)
+
+    async def mark_season(
+        self, db: AsyncSession, user_id: int, req: BulkSeasonWatchRequest
+    ) -> ShowProgressResponse:
+        lib = await self._get_or_create_library_entry(db, user_id, "tv", req.tmdb_id, default_status="Watching")
+        rewatch_num = lib.current_rewatch
+        await self._ensure_cycle(db, user_id, "tv", req.tmdb_id, rewatch_num)
+
+        if not req.watched:
+            await db.execute(
+                delete(EpisodeLog).where(
+                    EpisodeLog.user_id == user_id,
+                    EpisodeLog.tmdb_id == req.tmdb_id,
+                    EpisodeLog.season_number == req.season_number,
+                    EpisodeLog.rewatch_number == rewatch_num,
+                )
+            )
+            await self._reconcile_tv_completion(db, lib)
+            await db.commit()
+            return await self.get_show_progress(db, user_id, req.tmdb_id)
+
+        _, seasons = await self._regular_seasons_from_cache(db, req.tmdb_id)
+        season_meta = next((s for s in seasons if int(s["season_number"]) == req.season_number), None)
+        fallback_count = int(season_meta.get("episode_count") or 0) if season_meta else 0
+        episodes = await self._season_episodes(db, req.tmdb_id, req.season_number, fallback_count)
+
+        existing_eps = set(
+            (
+                await db.execute(
+                    select(EpisodeLog.episode_number).where(
+                        EpisodeLog.user_id == user_id,
+                        EpisodeLog.tmdb_id == req.tmdb_id,
+                        EpisodeLog.season_number == req.season_number,
+                        EpisodeLog.rewatch_number == rewatch_num,
+                    )
+                )
+            ).scalars().all()
+        )
+        now = utcnow()
+        for ep in episodes:
+            ep_num = int(ep["episode_number"])
+            if ep_num not in existing_eps:
+                db.add(
+                    EpisodeLog(
+                        user_id=user_id,
+                        tmdb_id=req.tmdb_id,
+                        season_number=req.season_number,
+                        episode_number=ep_num,
+                        watched_at=now,
+                        rewatch_number=rewatch_num,
+                    )
+                )
+
+        await db.flush()
+        await self._reconcile_tv_completion(db, lib)
+        await db.commit()
+        return await self.get_show_progress(db, user_id, req.tmdb_id)
+
+    async def mark_up_to_here(
+        self, db: AsyncSession, user_id: int, req: MarkUpToHereRequest
+    ) -> ShowProgressResponse:
+        lib = await self._get_or_create_library_entry(db, user_id, "tv", req.tmdb_id, default_status="Watching")
+        rewatch_num = lib.current_rewatch
+        await self._ensure_cycle(db, user_id, "tv", req.tmdb_id, rewatch_num)
+
+        _, seasons = await self._regular_seasons_from_cache(db, req.tmdb_id)
+        existing_rows = (
+            await db.execute(
+                select(EpisodeLog.season_number, EpisodeLog.episode_number).where(
+                    EpisodeLog.user_id == user_id,
+                    EpisodeLog.tmdb_id == req.tmdb_id,
+                    EpisodeLog.rewatch_number == rewatch_num,
+                )
+            )
+        ).all()
+        existing_set = {(r[0], r[1]) for r in existing_rows}
+        now = utcnow()
+
+        for s in seasons:
+            s_num = int(s["season_number"])
+            if s_num > req.season_number:
+                break
+            fallback_count = int(s.get("episode_count") or 0)
+            episodes = await self._season_episodes(db, req.tmdb_id, s_num, fallback_count)
+            for ep in episodes:
+                ep_num = int(ep["episode_number"])
+                if s_num == req.season_number and ep_num > req.episode_number:
+                    continue
+                if (s_num, ep_num) not in existing_set:
+                    existing_set.add((s_num, ep_num))
+                    db.add(
+                        EpisodeLog(
+                            user_id=user_id,
+                            tmdb_id=req.tmdb_id,
+                            season_number=s_num,
+                            episode_number=ep_num,
+                            watched_at=now,
+                            rewatch_number=rewatch_num,
+                        )
+                    )
+
+        await db.flush()
+        await self._reconcile_tv_completion(db, lib)
+        await db.commit()
+        return await self.get_show_progress(db, user_id, req.tmdb_id)
+
+    async def start_rewatch(
+        self, db: AsyncSession, user_id: int, media_type: MediaType, tmdb_id: int
+    ) -> list[RewatchCycleResponse]:
+        lib = await self._get_or_create_library_entry(db, user_id, media_type, tmdb_id, default_status="Watching")
+        # Ensure cycle 0 exists if user had previously watched without an explicit cycle row
+        await self._ensure_cycle(db, user_id, media_type, tmdb_id, lib.current_rewatch)
+        lib.current_rewatch += 1
+        lib.status = "Watching"
+        lib.updated_at = utcnow()
+        await self._ensure_cycle(db, user_id, media_type, tmdb_id, lib.current_rewatch)
+        await db.commit()
+        return await self.list_cycles(db, user_id, media_type, tmdb_id)
+
+    async def complete_watch_cycle(
+        self,
+        db: AsyncSession,
+        user_id: int,
+        media_type: MediaType,
+        tmdb_id: int,
+        req: RewatchCompleteRequest,
+    ) -> list[RewatchCycleResponse]:
+        lib = await self._get_or_create_library_entry(db, user_id, media_type, tmdb_id, default_status="Completed")
+        cycle = await self._ensure_cycle(db, user_id, media_type, tmdb_id, lib.current_rewatch)
+        cycle.completed_at = utcnow()
+        if req.rating is not None:
+            cycle.rating = req.rating
+            lib.rating = req.rating
+        if req.notes is not None:
+            cycle.notes = req.notes
+        lib.status = "Completed"
+        lib.rewatch_count = max(lib.rewatch_count, lib.current_rewatch)
+        lib.updated_at = utcnow()
+        await db.commit()
+        return await self.list_cycles(db, user_id, media_type, tmdb_id)
+
+    async def list_cycles(
+        self, db: AsyncSession, user_id: int, media_type: MediaType, tmdb_id: int
+    ) -> list[RewatchCycleResponse]:
+        cycles = (
+            await db.execute(
+                select(RewatchCycle)
+                .where(
+                    RewatchCycle.user_id == user_id,
+                    RewatchCycle.tmdb_id == tmdb_id,
+                    RewatchCycle.media_type == media_type,
+                )
+                .order_by(RewatchCycle.cycle_number.desc())
+            )
+        ).scalars().all()
+        return [RewatchCycleResponse.model_validate(c, from_attributes=True) for c in cycles]
+
+    async def get_up_next_queue(self, db: AsyncSession, user: User) -> UpNextQueueResponse:
+        libs = (
+            await db.execute(
+                select(UserLibrary)
+                .where(
+                    UserLibrary.user_id == user.id,
+                    UserLibrary.media_type == "tv",
+                    UserLibrary.status.in_(("Watching", "Up Next")),
+                )
+                .order_by(UserLibrary.updated_at.desc())
+            )
+        ).scalars().all()
+
+        today_iso = date.today().isoformat()
+        items: list[UpNextItem] = []
+
+        for lib in libs:
+            payload, seasons = await self._regular_seasons_from_cache(db, lib.tmdb_id)
+            if not payload or not seasons:
+                continue
+
+            total_episodes = sum(int(s.get("episode_count") or 0) for s in seasons)
+            if total_episodes <= 0:
+                continue
+
+            watched_rows = (
+                await db.execute(
+                    select(EpisodeLog.season_number, EpisodeLog.episode_number).where(
+                        EpisodeLog.user_id == user.id,
+                        EpisodeLog.tmdb_id == lib.tmdb_id,
+                        EpisodeLog.rewatch_number == lib.current_rewatch,
+                        EpisodeLog.season_number >= 1,
+                    )
+                )
+            ).all()
+            watched_set = {(r[0], r[1]) for r in watched_rows}
+            watched_count = len(watched_set)
+
+            next_ep_data: Optional[dict] = None
+            next_season_num = 1
+            for s in seasons:
+                s_num = int(s["season_number"])
+                s_count = int(s.get("episode_count") or 0)
+                watched_in_season = sum(1 for (sn, _) in watched_set if sn == s_num)
+                if watched_in_season >= s_count:
+                    continue
+
+                episodes = await self._season_episodes(db, lib.tmdb_id, s_num, s_count)
+                for ep in episodes:
+                    ep_num = int(ep["episode_number"])
+                    if (s_num, ep_num) in watched_set:
+                        continue
+                    air_date = ep.get("air_date")
+                    if air_date and air_date > today_iso:
+                        continue
+                    next_ep_data = ep
+                    next_season_num = s_num
+                    break
+                if next_ep_data is not None:
+                    break
+
+            if next_ep_data is None:
+                continue
+
+            runtimes = [int(x) for x in (payload.get("episode_run_time") or []) if isinstance(x, (int, float)) and x > 0]
+            avg_runtime = int(next_ep_data.get("runtime") or (round(sum(runtimes) / len(runtimes)) if runtimes else 42))
+            remaining_eps = max(0, total_episodes - watched_count)
+            pct = min(100, int(round((watched_count / total_episodes) * 100)))
+
+            items.append(
+                UpNextItem(
+                    tmdb_id=lib.tmdb_id,
+                    title=lib.title,
+                    poster_path=lib.poster_path or payload.get("poster_path"),
+                    backdrop_path=payload.get("backdrop_path"),
+                    library_status=lib.status,
+                    rewatch_number=lib.current_rewatch,
+                    next_season=next_season_num,
+                    next_episode=int(next_ep_data["episode_number"]),
+                    next_episode_name=next_ep_data.get("name") or f"Episode {next_ep_data['episode_number']}",
+                    next_episode_overview=next_ep_data.get("overview") or "",
+                    next_episode_still=next_ep_data.get("still_path"),
+                    next_episode_air_date=next_ep_data.get("air_date"),
+                    next_episode_runtime=next_ep_data.get("runtime") or avg_runtime,
+                    watched_count=watched_count,
+                    total_episodes=total_episodes,
+                    progress_percent=pct,
+                    remaining_minutes=remaining_eps * avg_runtime,
+                )
+            )
+
+        return UpNextQueueResponse(items=items, spoiler_shield=user.spoiler_shield)
+
+    # =========================================================================
+    # CUSTOM LISTS
+    # =========================================================================
+
+    async def list_custom_lists(self, db: AsyncSession, user_id: int) -> list[CustomListResponse]:
+        lists = (
+            await db.execute(
+                select(CustomList).where(CustomList.user_id == user_id).order_by(CustomList.created_at.desc())
+            )
+        ).scalars().all()
+
+        result: list[CustomListResponse] = []
+        for lst in lists:
+            items = (
+                await db.execute(
+                    select(CustomListItem)
+                    .where(CustomListItem.list_id == lst.id)
+                    .order_by(CustomListItem.position.asc(), CustomListItem.added_at.desc())
+                )
+            ).scalars().all()
+            posters: list[str] = []
+            for item in items[:4]:
+                mc = await db.get(MediaCache, (item.tmdb_id, item.media_type))
+                if mc:
+                    parsed = json.loads(mc.payload_json)
+                    if parsed.get("poster_path"):
+                        posters.append(parsed["poster_path"])
+            result.append(
+                CustomListResponse(
+                    id=lst.id,
+                    name=lst.name,
+                    description=lst.description,
+                    item_count=len(items),
+                    preview_posters=posters,
+                    created_at=lst.created_at,
+                )
+            )
+        return result
+
+    async def create_custom_list(
+        self, db: AsyncSession, user_id: int, req: CustomListCreateRequest
+    ) -> CustomListResponse:
+        lst = CustomList(
+            user_id=user_id,
+            name=req.name.strip(),
+            description=req.description.strip() if req.description else None,
+            created_at=utcnow(),
+        )
+        db.add(lst)
+        await db.commit()
+        await db.refresh(lst)
+        return CustomListResponse(
+            id=lst.id,
+            name=lst.name,
+            description=lst.description,
+            item_count=0,
+            preview_posters=[],
+            created_at=lst.created_at,
+        )
+
+    async def get_custom_list_detail(
+        self, db: AsyncSession, user_id: int, list_id: int
+    ) -> Optional[CustomListDetailResponse]:
+        lst = (
+            await db.execute(
+                select(CustomList).where(CustomList.id == list_id, CustomList.user_id == user_id)
+            )
+        ).scalar_one_or_none()
+        if lst is None:
+            return None
+
+        raw_items = (
+            await db.execute(
+                select(CustomListItem)
+                .where(CustomListItem.list_id == lst.id)
+                .order_by(CustomListItem.position.asc(), CustomListItem.added_at.asc())
+            )
+        ).scalars().all()
+
+        lib_rows = (
+            await db.execute(
+                select(UserLibrary.tmdb_id, UserLibrary.media_type, UserLibrary.status).where(
+                    UserLibrary.user_id == user_id
+                )
+            )
+        ).all()
+        lib_map = {(r[0], r[1]): r[2] for r in lib_rows}
+
+        views: list[CustomListItemView] = []
+        for item in raw_items:
+            mc = await db.get(MediaCache, (item.tmdb_id, item.media_type))
+            title = f"TMDB #{item.tmdb_id}"
+            poster_path = None
+            year = None
+            vote_avg = 0.0
+            if mc:
+                parsed = json.loads(mc.payload_json)
+                title = parsed.get("title") or parsed.get("name") or title
+                poster_path = parsed.get("poster_path")
+                rel = parsed.get("release_date") or parsed.get("first_air_date") or ""
+                year = rel[:4] if len(rel) >= 4 else None
+                vote_avg = round(float(parsed.get("vote_average") or 0.0), 1)
+            views.append(
+                CustomListItemView(
+                    id=item.id,
+                    tmdb_id=item.tmdb_id,
+                    media_type=item.media_type,  # type: ignore[arg-type]
+                    position=item.position,
+                    added_at=item.added_at,
+                    title=title,
+                    poster_path=poster_path,
+                    year=year,
+                    vote_average=vote_avg,
+                    library_status=lib_map.get((item.tmdb_id, item.media_type)),
+                )
+            )
+
+        return CustomListDetailResponse(
+            id=lst.id,
+            name=lst.name,
+            description=lst.description,
+            created_at=lst.created_at,
+            items=views,
+        )
+
+    async def update_custom_list(
+        self, db: AsyncSession, user_id: int, list_id: int, req: CustomListUpdateRequest
+    ) -> Optional[CustomListResponse]:
+        lst = (
+            await db.execute(
+                select(CustomList).where(CustomList.id == list_id, CustomList.user_id == user_id)
+            )
+        ).scalar_one_or_none()
+        if lst is None:
+            return None
+        if req.name is not None:
+            lst.name = req.name.strip()
+        if req.description is not None:
+            lst.description = req.description.strip() or None
+        await db.commit()
+        lists = await self.list_custom_lists(db, user_id)
+        return next((x for x in lists if x.id == list_id), None)
+
+    async def delete_custom_list(self, db: AsyncSession, user_id: int, list_id: int) -> bool:
+        lst = (
+            await db.execute(
+                select(CustomList).where(CustomList.id == list_id, CustomList.user_id == user_id)
+            )
+        ).scalar_one_or_none()
+        if lst is None:
+            return False
+        await db.delete(lst)
+        await db.commit()
+        return True
+
+    async def add_item_to_list(
+        self, db: AsyncSession, user_id: int, list_id: int, media_type: MediaType, tmdb_id: int
+    ) -> Optional[CustomListDetailResponse]:
+        lst = (
+            await db.execute(
+                select(CustomList).where(CustomList.id == list_id, CustomList.user_id == user_id)
+            )
+        ).scalar_one_or_none()
+        if lst is None:
+            return None
+
+        existing = (
+            await db.execute(
+                select(CustomListItem).where(
+                    CustomListItem.list_id == list_id,
+                    CustomListItem.tmdb_id == tmdb_id,
+                    CustomListItem.media_type == media_type,
+                )
+            )
+        ).scalar_one_or_none()
+        if existing is None:
+            mc = await db.get(MediaCache, (tmdb_id, media_type))
+            if mc is None and self.media_service.tmdb_client.settings.tmdb_configured:
+                await self.media_service.get_media_detail(db, media_type, tmdb_id, user_id=user_id)
+            count = len(
+                (await db.execute(select(CustomListItem.id).where(CustomListItem.list_id == list_id))).all()
+            )
+            db.add(
+                CustomListItem(
+                    list_id=list_id,
+                    tmdb_id=tmdb_id,
+                    media_type=media_type,
+                    position=count,
+                    added_at=utcnow(),
+                )
+            )
+            await db.commit()
+        return await self.get_custom_list_detail(db, user_id, list_id)
+
+    async def remove_item_from_list(
+        self, db: AsyncSession, user_id: int, list_id: int, media_type: MediaType, tmdb_id: int
+    ) -> Optional[CustomListDetailResponse]:
+        lst = (
+            await db.execute(
+                select(CustomList).where(CustomList.id == list_id, CustomList.user_id == user_id)
+            )
+        ).scalar_one_or_none()
+        if lst is None:
+            return None
+        await db.execute(
+            delete(CustomListItem).where(
+                CustomListItem.list_id == list_id,
+                CustomListItem.tmdb_id == tmdb_id,
+                CustomListItem.media_type == media_type,
+            )
+        )
+        await db.commit()
+        return await self.get_custom_list_detail(db, user_id, list_id)

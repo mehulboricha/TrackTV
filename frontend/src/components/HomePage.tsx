@@ -1,12 +1,17 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { AlertTriangle, Film, Flame, Sparkles, Star, Tv } from "lucide-react";
-import { api, imageProxyUrl, MediaSummary } from "../api/client";
+import { AlertTriangle, Check, Film, Flame, Play, Sparkles, Star, Tv } from "lucide-react";
+import { api, imageProxyUrl, MediaSummary, UpNextItem, UserProfile } from "../api/client";
 import { MediaCard, MediaCardSkeleton } from "./MediaCard";
 
-export function HomePage() {
+interface HomePageProps {
+  user: UserProfile;
+}
+
+export function HomePage({ user }: HomePageProps) {
   const [filter, setFilter] = useState<"all" | "tv" | "movie">("all");
   const [items, setItems] = useState<MediaSummary[]>([]);
+  const [upNextItems, setUpNextItems] = useState<UpNextItem[]>([]);
   const [source, setSource] = useState<"tmdb_cached" | "local_fallback">("tmdb_cached");
   const [tmdbConfigured, setTmdbConfigured] = useState(true);
   const [loading, setLoading] = useState(true);
@@ -32,6 +37,23 @@ export function HomePage() {
     };
   }, [filter]);
 
+  useEffect(() => {
+    api
+      .upNext()
+      .then((res) => setUpNextItems(res.items))
+      .catch(() => {});
+  }, []);
+
+  const quickMarkNext = async (ep: UpNextItem) => {
+    await api.watchEpisode({
+      tmdb_id: ep.tmdb_id,
+      season_number: ep.next_season,
+      episode_number: ep.next_episode,
+    });
+    const refreshed = await api.upNext();
+    setUpNextItems(refreshed.items);
+  };
+
   const hero = items[0];
   const heroBackdrop = imageProxyUrl(hero?.backdrop_path, "w1280");
 
@@ -49,6 +71,58 @@ export function HomePage() {
             </p>
           </div>
         </div>
+      )}
+
+      {/* Up Next Strip */}
+      {upNextItems.length > 0 && (
+        <section className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="flex items-center gap-2 text-lg font-bold text-white">
+              <Play className="h-4 w-4 text-amber-400" /> Up Next for {user.display_name}
+            </h2>
+            <Link to="/up-next" className="text-xs font-semibold text-amber-300 hover:underline">
+              Open Full Queue ({upNextItems.length}) →
+            </Link>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+            {upNextItems.slice(0, 3).map((ep) => {
+              const poster = imageProxyUrl(ep.poster_path, "w185");
+              return (
+                <div
+                  key={ep.tmdb_id}
+                  className="flex items-center gap-3 rounded-2xl border border-white/10 bg-[#11141D] p-3"
+                >
+                  <Link to={`/tv/${ep.tmdb_id}`} className="h-16 w-11 shrink-0 overflow-hidden rounded-lg bg-zinc-900">
+                    {poster && <img src={poster} alt={ep.title} className="h-full w-full object-cover" />}
+                  </Link>
+                  <div className="min-w-0 flex-1">
+                    <Link
+                      to={`/tv/${ep.tmdb_id}`}
+                      className="block truncate text-sm font-semibold text-white hover:text-amber-300"
+                    >
+                      {ep.title}
+                    </Link>
+                    <div className="mt-0.5 flex items-center gap-1.5 text-xs text-zinc-400">
+                      <span className="font-mono-tech font-semibold text-amber-300">
+                        S{String(ep.next_season).padStart(2, "0")}E{String(ep.next_episode).padStart(2, "0")}
+                      </span>
+                      <span className={`truncate ${user.spoiler_shield ? "blur-[4px] select-none" : ""}`}>
+                        · {ep.next_episode_name}
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => void quickMarkNext(ep)}
+                    className="shrink-0 rounded-xl bg-amber-400 p-2 text-zinc-950 transition hover:bg-amber-300"
+                    title="Mark episode watched"
+                  >
+                    <Check className="h-4 w-4" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </section>
       )}
 
       {/* Cinema Spotlight Hero */}

@@ -11,11 +11,12 @@ from sqlalchemy import select
 from app.config import Settings, get_settings
 from app.db.models import User, utcnow
 from app.db.session import AsyncSessionLocal
-from app.routers import admin, auth, health, images, media
+from app.routers import admin, auth, health, images, media, tracking
 from app.services.auth import get_or_create_secret_key, hash_secret
 from app.services.image_cache import ImageCacheService
 from app.services.media_service import MediaService
 from app.services.tmdb_client import TMDBClient
+from app.services.tracking_service import TrackingService
 
 
 async def _ensure_default_admin(settings: Settings) -> None:
@@ -75,12 +76,14 @@ def create_app(custom_settings: Settings | None = None, tmdb_transport=None) -> 
             image_cache=image_cache,
             session_factory=AsyncSessionLocal,
         )
+        tracking_service = TrackingService(media_service=media_service)
 
         app.state.settings = settings
         app.state.secret_key = secret_key
         app.state.tmdb_client = tmdb_client
         app.state.image_cache = image_cache
         app.state.media_service = media_service
+        app.state.tracking_service = tracking_service
 
         yield
 
@@ -104,6 +107,7 @@ def create_app(custom_settings: Settings | None = None, tmdb_transport=None) -> 
     app.include_router(auth.router)
     app.include_router(admin.router)
     app.include_router(media.router)
+    app.include_router(tracking.router)
     app.include_router(images.router)
 
     # Serve compiled Vite static bundle in single-container production

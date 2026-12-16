@@ -7,10 +7,12 @@ import { CacheStatsPage } from "./components/CacheStatsPage";
 import { DetailPage } from "./components/DetailPage";
 import { HomePage } from "./components/HomePage";
 import { LibraryPage } from "./components/LibraryPage";
+import { ListsPage } from "./components/ListsPage";
 import { LoginPage } from "./components/LoginPage";
 import { Navbar } from "./components/Navbar";
 import { ProfilePage } from "./components/ProfilePage";
 import { ShortcutModal } from "./components/ShortcutModal";
+import { UpNextPage } from "./components/UpNextPage";
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
 
 export function App() {
@@ -60,6 +62,16 @@ export function App() {
     }
   };
 
+  const handleToggleSpoilerShield = async () => {
+    if (!user) return;
+    try {
+      const updated = await api.updateMe({ spoiler_shield: !user.spoiler_shield });
+      setUser(updated);
+    } catch {
+      // ignore
+    }
+  };
+
   useKeyboardShortcuts({
     onFocusSearch: () => searchInputRef.current?.focus(),
     onEscape: () => {
@@ -101,6 +113,7 @@ export function App() {
           onCountryChange={handleCountryChange}
           searchInputRef={searchInputRef}
           onOpenShortcuts={() => setShortcutsOpen(true)}
+          onToggleSpoilerShield={() => void handleToggleSpoilerShield()}
           onLogout={() => void handleLogout()}
           closeDropdownSignal={closeDropdownSignal}
         />
@@ -127,8 +140,14 @@ export function App() {
         )}
         <main>
           <Routes>
-            <Route path="/" element={<HomePage />} />
+            <Route path="/" element={<HomePage user={user} />} />
+            <Route
+              path="/up-next"
+              element={<UpNextPage user={user} onUserUpdated={setUser} />}
+            />
             <Route path="/library" element={<LibraryPage />} />
+            <Route path="/lists" element={<ListsPage />} />
+            <Route path="/lists/:listId" element={<ListsPage />} />
             <Route
               path="/profile"
               element={
@@ -165,7 +184,17 @@ export function App() {
               path="/cache"
               element={user.role === "admin" ? <CacheStatsPage /> : <Navigate to="/" replace />}
             />
-            <Route path="/:mediaType/:id" element={<DetailPage country={country} markSignal={markSignal} />} />
+            <Route
+              path="/:mediaType/:id"
+              element={
+                <DetailPage
+                  country={country}
+                  markSignal={markSignal}
+                  user={user}
+                  onUserUpdated={setUser}
+                />
+              }
+            />
           </Routes>
         </main>
         <ShortcutModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />

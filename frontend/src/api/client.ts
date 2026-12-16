@@ -111,6 +111,114 @@ export interface BingeMetrics {
   weekend_feasible: boolean;
 }
 
+export const REACTION_TAGS = [
+  "Mind-Blown",
+  "Cozy",
+  "Cried",
+  "Tense",
+  "Hilarious",
+  "Slow Burn",
+] as const;
+
+export type ReactionTag = (typeof REACTION_TAGS)[number];
+
+export interface EpisodeLog {
+  id: number;
+  user_id: number;
+  tmdb_id: number;
+  season_number: number;
+  episode_number: number;
+  watched_at: string;
+  rewatch_number: number;
+  rating: number | null;
+  reaction_tag: ReactionTag | null;
+  favorite_character: string | null;
+  notes: string | null;
+}
+
+export interface SeasonProgressSummary {
+  season_number: number;
+  watched_count: number;
+  episode_count: number;
+}
+
+export interface RewatchCycle {
+  id: number;
+  tmdb_id: number;
+  media_type: MediaType;
+  cycle_number: number;
+  started_at: string;
+  completed_at: string | null;
+  rating: number | null;
+  notes: string | null;
+}
+
+export interface ShowProgressResponse {
+  tmdb_id: number;
+  current_rewatch: number;
+  rewatch_count: number;
+  watched_episodes: EpisodeLog[];
+  season_progress: SeasonProgressSummary[];
+  rewatch_cycles: RewatchCycle[];
+  total_regular_episodes: number;
+  watched_regular_count: number;
+}
+
+export interface UpNextItem {
+  tmdb_id: number;
+  title: string;
+  poster_path: string | null;
+  backdrop_path: string | null;
+  library_status: string;
+  rewatch_number: number;
+  next_season: number;
+  next_episode: number;
+  next_episode_name: string;
+  next_episode_overview: string;
+  next_episode_still: string | null;
+  next_episode_air_date: string | null;
+  next_episode_runtime: number | null;
+  watched_count: number;
+  total_episodes: number;
+  progress_percent: number;
+  remaining_minutes: number;
+}
+
+export interface UpNextQueueResponse {
+  items: UpNextItem[];
+  spoiler_shield: boolean;
+}
+
+export interface CustomList {
+  id: number;
+  name: string;
+  description: string | null;
+  item_count: number;
+  preview_posters: string[];
+  created_at: string;
+}
+
+export interface CustomListItemView {
+  id: number;
+  tmdb_id: number;
+  media_type: MediaType;
+  position: number;
+  added_at: string;
+  title: string;
+  poster_path: string | null;
+  year: string | null;
+  vote_average: number;
+  library_status: string | null;
+}
+
+export interface CustomListDetail {
+  id: number;
+  name: string;
+  description: string | null;
+  created_at: string;
+  items: CustomListItemView[];
+}
+
 export interface LibraryEntry {
   id: number;
   user_id: number;
@@ -122,7 +230,9 @@ export interface LibraryEntry {
   poster_path: string | null;
   status: LibraryStatus;
   rating: number | null;
+  reaction_tag: ReactionTag | null;
   rewatch_count: number;
+  current_rewatch: number;
   notes: string | null;
   added_at: string;
   updated_at: string;
@@ -336,10 +446,78 @@ export const api = {
     media_type: MediaType;
     title?: string;
     poster_path?: string | null;
-    status: LibraryStatus;
+    status?: LibraryStatus;
+    rating?: number;
+    clear_rating?: boolean;
+    reaction_tag?: ReactionTag;
+    clear_reaction?: boolean;
+    notes?: string;
   }) => apiFetch<LibraryEntry>("/api/library", { method: "POST", body: JSON.stringify(body) }),
   removeLibrary: (mediaType: MediaType, tmdbId: number) =>
     apiFetch<void>(`/api/library/${mediaType}/${tmdbId}`, { method: "DELETE" }),
+
+  // Phase 2 Tracking, Up Next, Rewatches & Custom Lists
+  upNext: () => apiFetch<UpNextQueueResponse>("/api/tracking/up-next"),
+  showProgress: (tmdbId: number) => apiFetch<ShowProgressResponse>(`/api/tracking/shows/${tmdbId}/progress`),
+  watchEpisode: (body: {
+    tmdb_id: number;
+    season_number: number;
+    episode_number: number;
+    rating?: number;
+    reaction_tag?: ReactionTag;
+    favorite_character?: string;
+    notes?: string;
+  }) => apiFetch<ShowProgressResponse>("/api/tracking/episodes/watch", { method: "POST", body: JSON.stringify(body) }),
+  unwatchEpisode: (tmdbId: number, seasonNumber: number, episodeNumber: number) =>
+    apiFetch<ShowProgressResponse>(
+      `/api/tracking/episodes/watch/${tmdbId}/${seasonNumber}/${episodeNumber}`,
+      { method: "DELETE" }
+    ),
+  updateEpisodeLog: (body: {
+    tmdb_id: number;
+    season_number: number;
+    episode_number: number;
+    rating?: number;
+    clear_rating?: boolean;
+    reaction_tag?: ReactionTag;
+    clear_reaction?: boolean;
+    favorite_character?: string;
+    notes?: string;
+  }) => apiFetch<EpisodeLog>("/api/tracking/episodes/log", { method: "PATCH", body: JSON.stringify(body) }),
+  markSeason: (tmdbId: number, seasonNumber: number, watched: boolean) =>
+    apiFetch<ShowProgressResponse>("/api/tracking/episodes/mark-season", {
+      method: "POST",
+      body: JSON.stringify({ tmdb_id: tmdbId, season_number: seasonNumber, watched }),
+    }),
+  markUpToHere: (tmdbId: number, seasonNumber: number, episodeNumber: number) =>
+    apiFetch<ShowProgressResponse>("/api/tracking/episodes/mark-up-to", {
+      method: "POST",
+      body: JSON.stringify({ tmdb_id: tmdbId, season_number: seasonNumber, episode_number: episodeNumber }),
+    }),
+  rewatchCycles: (mediaType: MediaType, tmdbId: number) =>
+    apiFetch<RewatchCycle[]>(`/api/tracking/rewatch/${mediaType}/${tmdbId}`),
+  startRewatch: (mediaType: MediaType, tmdbId: number) =>
+    apiFetch<RewatchCycle[]>(`/api/tracking/rewatch/${mediaType}/${tmdbId}/start`, { method: "POST" }),
+  completeRewatch: (mediaType: MediaType, tmdbId: number, body: { rating?: number; notes?: string } = {}) =>
+    apiFetch<RewatchCycle[]>(`/api/tracking/rewatch/${mediaType}/${tmdbId}/complete`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  lists: () => apiFetch<CustomList[]>("/api/lists"),
+  createList: (body: { name: string; description?: string }) =>
+    apiFetch<CustomList>("/api/lists", { method: "POST", body: JSON.stringify(body) }),
+  getList: (listId: number) => apiFetch<CustomListDetail>(`/api/lists/${listId}`),
+  updateList: (listId: number, body: { name?: string; description?: string }) =>
+    apiFetch<CustomList>(`/api/lists/${listId}`, { method: "PATCH", body: JSON.stringify(body) }),
+  deleteList: (listId: number) => apiFetch<void>(`/api/lists/${listId}`, { method: "DELETE" }),
+  addToList: (listId: number, mediaType: MediaType, tmdbId: number) =>
+    apiFetch<CustomListDetail>(`/api/lists/${listId}/items`, {
+      method: "POST",
+      body: JSON.stringify({ media_type: mediaType, tmdb_id: tmdbId }),
+    }),
+  removeFromList: (listId: number, mediaType: MediaType, tmdbId: number) =>
+    apiFetch<CustomListDetail>(`/api/lists/${listId}/items/${mediaType}/${tmdbId}`, { method: "DELETE" }),
 
   // Auth & Profile
   profiles: () => apiFetch<PublicProfile[]>("/api/auth/profiles"),

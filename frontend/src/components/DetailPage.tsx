@@ -3,12 +3,18 @@ import { Link, useParams } from "react-router-dom";
 import {
   ArrowLeft,
   Bookmark,
+  BookOpen,
   Check,
+  CheckCheck,
   Clock,
   ExternalLink,
+  Eye,
+  EyeOff,
   Flame,
   Layers,
+  ListPlus,
   Play,
+  RotateCcw,
   Sparkles,
   Star,
   Trash2,
@@ -18,18 +24,30 @@ import {
 } from "lucide-react";
 import {
   api,
+  CustomList,
+  EpisodeItem,
+  EpisodeLog,
   imageProxyUrl,
   LibraryStatus,
   MediaDetail,
   MediaType,
+  REACTION_TAGS,
+  ReactionTag,
+  RewatchCycle,
   SeasonDetailResponse,
+  ShowProgressResponse,
+  UserProfile,
 } from "../api/client";
+import { EpisodeJournalModal } from "./EpisodeJournalModal";
 import { MediaCard } from "./MediaCard";
 import { PersonModal } from "./PersonModal";
+import { StarRating } from "./StarRating";
 
 interface DetailPageProps {
   country: string;
   markSignal: number;
+  user: UserProfile;
+  onUserUpdated: (u: UserProfile) => void;
 }
 
 const STATUS_OPTIONS: LibraryStatus[] = [
@@ -41,12 +59,16 @@ const STATUS_OPTIONS: LibraryStatus[] = [
   "Dropped",
 ];
 
-export function DetailPage({ country, markSignal }: DetailPageProps) {
+export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailPageProps) {
   const { mediaType, id } = useParams<{ mediaType: string; id: string }>();
   const validType: MediaType = mediaType === "movie" ? "movie" : "tv";
   const tmdbId = Number(id);
 
   const [detail, setDetail] = useState<MediaDetail | null>(null);
+  const [progress, setProgress] = useState<ShowProgressResponse | null>(null);
+  const [movieCycles, setMovieCycles] = useState<RewatchCycle[]>([]);
+  const [lists, setLists] = useState<CustomList[]>([]);
+  const [notesDraft, setNotesDraft] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [savingLib, setSavingLib] = useState(false);
@@ -55,13 +77,26 @@ export function DetailPage({ country, markSignal }: DetailPageProps) {
   const [selectedSeason, setSelectedSeason] = useState<number | null>(null);
   const [seasonData, setSeasonData] = useState<SeasonDetailResponse | null>(null);
   const [loadingSeason, setLoadingSeason] = useState(false);
+  const [peekedEpisodes, setPeekedEpisodes] = useState<Record<string, boolean>>({});
 
+  const [journalEp, setJournalEp] = useState<EpisodeItem | null>(null);
   const [activePersonId, setActivePersonId] = useState<number | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     window.setTimeout(() => setToast(null), 2600);
   }, []);
+
+  const refreshTracking = useCallback(async () => {
+    if (!tmdbId || Number.isNaN(tmdbId)) return;
+    if (validType === "tv") {
+      const p = await api.showProgress(tmdbId).catch(() => null);
+      if (p) setProgress(p);
+    } else {
+      const c = await api.rewatchCycles("movie", tmdbId).catch(() => []);
+      setMovieCycles(c);
+    }
+  }, [tmdbId, validType]);
 
   useEffect(() => {
     if (!tmdbId || Number.isNaN(tmdbId)) return;
@@ -70,12 +105,14 @@ export function DetailPage({ country, markSignal }: DetailPageProps) {
     setError(null);
     setSeasonData(null);
     setSelectedSeason(null);
+    setProgress(null);
 
     api
       .detail(validType, tmdbId, country)
       .then((res) => {
         if (!cancelled) {
           setDetail(res);
+          setNotesDraft(res.library_entry?.notes || "");
           const firstRegular = res.seasons.find((s) => s.season_number >= 1) ?? res.seasons[0];
           if (firstRegular && validType === "tv") {
             setSelectedSeason(firstRegular.season_number);
@@ -89,10 +126,13 @@ export function DetailPage({ country, markSignal }: DetailPageProps) {
         if (!cancelled) setLoading(false);
       });
 
+    void refreshTracking();
+    api.lists().then((l) => !cancelled && setLists(l)).catch(() => {});
+
     return () => {
       cancelled = true;
     };
-  }, [validType, tmdbId, country]);
+  }, [validType, tmdbId, country, refreshTracking]);
 
   useEffect(() => {
     if (validType !== "tv" || selectedSeason === null || !tmdbId) return;
@@ -112,8 +152,15 @@ export function DetailPage({ country, markSignal }: DetailPageProps) {
     };
   }, [validType, tmdbId, selectedSeason]);
 
-  const handleSetStatus = useCallback(
-    async (status: LibraryStatus) => {
+  const upsertTitleMeta = useCallback(
+    async (patch: {
+      status?: LibraryStatus;
+      rating?: number;
+      clear_rating?: boolean;
+      reaction_tag?: ReactionTag;
+      clear_reaction?: boolean;
+      notes?: string;
+    }) => {
       if (!detail || savingLib) return;
       setSavingLib(true);
       try {
@@ -122,12 +169,13 @@ export function DetailPage({ country, markSignal }: DetailPageProps) {
           media_type: detail.media_type,
           title: detail.title,
           poster_path: detail.poster_path,
-          status,
+          ...patch,
         });
         setDetail((prev) => (prev ? { ...prev, library_entry: entry } : prev));
-        showToast(`Saved as "${status}"`);
+        if (patch.status) showToast(`Saved as "${patch.status}"`);
+        else showToast("Saved");
       } catch (err) {
-        showToast(err instanceof Error ? err.message : "Failed to save library status");
+        showToast(err instanceof Error ? err.message : "Save failed");
       } finally {
         setSavingLib(false);
       }
@@ -135,7 +183,6 @@ export function DetailPage({ country, markSignal }: DetailPageProps) {
     [detail, savingLib, showToast]
   );
 
-  // `m` keyboard shortcut quick-marks Watched/Completed or Watching
   useEffect(() => {
     if (markSignal === 0 || !detail) return;
     const nextStatus: LibraryStatus =
@@ -146,7 +193,7 @@ export function DetailPage({ country, markSignal }: DetailPageProps) {
           : detail.library_entry?.status === "Watching"
             ? "Completed"
             : "Watching";
-    void handleSetStatus(nextStatus);
+    void upsertTitleMeta({ status: nextStatus });
   }, [markSignal]);
 
   const handleRemoveLibrary = async () => {
@@ -155,10 +202,83 @@ export function DetailPage({ country, markSignal }: DetailPageProps) {
     try {
       await api.removeLibrary(detail.media_type, detail.tmdb_id);
       setDetail((prev) => (prev ? { ...prev, library_entry: null } : prev));
+      setNotesDraft("");
       showToast("Removed from library");
     } finally {
       setSavingLib(false);
     }
+  };
+
+  const toggleEpisode = async (ep: EpisodeItem, watched: boolean) => {
+    if (!detail) return;
+    const nextProgress = watched
+      ? await api.unwatchEpisode(detail.tmdb_id, ep.season_number, ep.episode_number)
+      : await api.watchEpisode({
+          tmdb_id: detail.tmdb_id,
+          season_number: ep.season_number,
+          episode_number: ep.episode_number,
+        });
+    setProgress(nextProgress);
+    const updatedDetail = await api.detail(validType, tmdbId, country);
+    setDetail(updatedDetail);
+  };
+
+  const handleMarkSeason = async (watched: boolean) => {
+    if (!detail || selectedSeason === null) return;
+    const nextProgress = await api.markSeason(detail.tmdb_id, selectedSeason, watched);
+    setProgress(nextProgress);
+    const updatedDetail = await api.detail(validType, tmdbId, country);
+    setDetail(updatedDetail);
+    showToast(watched ? `Marked Season ${selectedSeason} watched` : `Cleared Season ${selectedSeason}`);
+  };
+
+  const handleMarkUpToHere = async (ep: EpisodeItem) => {
+    if (!detail) return;
+    const nextProgress = await api.markUpToHere(detail.tmdb_id, ep.season_number, ep.episode_number);
+    setProgress(nextProgress);
+    const updatedDetail = await api.detail(validType, tmdbId, country);
+    setDetail(updatedDetail);
+    showToast(`Marked watched up to S${ep.season_number}E${ep.episode_number}`);
+  };
+
+  const handleStartRewatch = async () => {
+    if (!detail) return;
+    const cycles = await api.startRewatch(detail.media_type, detail.tmdb_id);
+    if (validType === "tv") {
+      await refreshTracking();
+    } else {
+      setMovieCycles(cycles);
+    }
+    const updatedDetail = await api.detail(validType, tmdbId, country);
+    setDetail(updatedDetail);
+    showToast("Started new rewatch cycle");
+  };
+
+  const handleCompleteCycle = async () => {
+    if (!detail) return;
+    const cycles = await api.completeRewatch(detail.media_type, detail.tmdb_id, {
+      rating: detail.library_entry?.rating ?? undefined,
+    });
+    if (validType === "tv") {
+      await refreshTracking();
+    } else {
+      setMovieCycles(cycles);
+    }
+    const updatedDetail = await api.detail(validType, tmdbId, country);
+    setDetail(updatedDetail);
+    showToast("Watch cycle marked completed");
+  };
+
+  const handleAddToList = async (listId: number) => {
+    if (!detail || !listId) return;
+    await api.addToList(listId, detail.media_type, detail.tmdb_id);
+    const target = lists.find((l) => l.id === listId);
+    showToast(`Added to "${target?.name ?? "List"}"`);
+  };
+
+  const toggleSpoilerShield = async () => {
+    const updated = await api.updateMe({ spoiler_shield: !user.spoiler_shield });
+    onUserUpdated(updated);
   };
 
   if (loading) {
@@ -198,14 +318,22 @@ export function DetailPage({ country, markSignal }: DetailPageProps) {
     wp.flatrate.length > 0 || wp.free.length > 0 || wp.rent.length > 0 || wp.buy.length > 0;
   const castWithOverlaps = detail.cast.filter((c) => c.shared_titles.length > 0);
 
+  const watchedMap = new Map<string, EpisodeLog>();
+  for (const log of progress?.watched_episodes ?? []) {
+    watchedMap.set(`${log.season_number}-${log.episode_number}`, log);
+  }
+  const activeCycles = validType === "tv" ? (progress?.rewatch_cycles ?? []) : movieCycles;
+  const seasonProgressEntry = progress?.season_progress.find((sp) => sp.season_number === selectedSeason);
+  const seasonAllWatched =
+    Boolean(seasonProgressEntry) &&
+    seasonProgressEntry!.episode_count > 0 &&
+    seasonProgressEntry!.watched_count >= seasonProgressEntry!.episode_count;
+
   return (
     <div className="relative pb-16">
-      {/* Adaptive Backdrop Accent Ambient Glow */}
       <div
         className="pointer-events-none absolute inset-x-0 top-0 h-[520px] opacity-30 blur-3xl"
-        style={{
-          background: `radial-gradient(ellipse at 50% 0%, ${accentHex}, transparent 70%)`,
-        }}
+        style={{ background: `radial-gradient(ellipse at 50% 0%, ${accentHex}, transparent 70%)` }}
       />
 
       {toast && (
@@ -254,7 +382,6 @@ export function DetailPage({ country, markSignal }: DetailPageProps) {
           )}
 
           <div className="relative z-10 flex flex-col md:flex-row gap-7 p-6 sm:p-8 lg:p-10">
-            {/* Poster */}
             <div className="mx-auto md:mx-0 w-44 sm:w-52 shrink-0">
               <div className="overflow-hidden rounded-2xl border border-white/15 bg-zinc-900 shadow-2xl">
                 {posterUrl ? (
@@ -267,7 +394,6 @@ export function DetailPage({ country, markSignal }: DetailPageProps) {
               </div>
             </div>
 
-            {/* Metadata + Controls */}
             <div className="flex-1 space-y-4">
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 <span className="rounded-md bg-white/10 px-2 py-0.5 font-mono-tech uppercase tracking-wider text-zinc-200">
@@ -285,6 +411,11 @@ export function DetailPage({ country, markSignal }: DetailPageProps) {
                 {detail.origin_country.length > 0 && (
                   <span className="font-mono-tech text-zinc-400">· {detail.origin_country.join(", ")}</span>
                 )}
+                {progress && progress.total_regular_episodes > 0 && (
+                  <span className="rounded-md bg-emerald-500/15 px-2 py-0.5 font-mono-tech text-emerald-300">
+                    {progress.watched_regular_count}/{progress.total_regular_episodes} eps watched
+                  </span>
+                )}
               </div>
 
               <div>
@@ -292,7 +423,6 @@ export function DetailPage({ country, markSignal }: DetailPageProps) {
                 {detail.tagline && <p className="mt-1 text-sm italic text-zinc-400">“{detail.tagline}”</p>}
               </div>
 
-              {/* Ratings + External Links */}
               <div className="flex flex-wrap items-center gap-3">
                 {detail.vote_average > 0 && (
                   <div className="flex items-center gap-1.5 rounded-xl border border-amber-400/30 bg-amber-400/10 px-3 py-1.5 text-sm font-semibold text-amber-300">
@@ -324,6 +454,30 @@ export function DetailPage({ country, markSignal }: DetailPageProps) {
                 >
                   TMDB <ExternalLink className="h-3 w-3" />
                 </a>
+
+                {lists.length > 0 && (
+                  <div className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-2.5 py-1 text-xs">
+                    <ListPlus className="h-3.5 w-3.5 text-amber-400" />
+                    <select
+                      defaultValue=""
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        if (val) void handleAddToList(val);
+                        e.target.value = "";
+                      }}
+                      className="bg-transparent text-zinc-200 focus:outline-none cursor-pointer"
+                    >
+                      <option value="" className="bg-[#11141D]">
+                        Add to List...
+                      </option>
+                      {lists.map((l) => (
+                        <option key={l.id} value={l.id} className="bg-[#11141D]">
+                          {l.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
               </div>
 
               {detail.genres.length > 0 && (
@@ -341,8 +495,8 @@ export function DetailPage({ country, markSignal }: DetailPageProps) {
 
               <p className="max-w-3xl text-sm leading-relaxed text-zinc-300">{detail.overview}</p>
 
-              {/* Library Status Bar + Shortcut Hint */}
-              <div className="pt-2">
+              {/* Library Status + Half-Star Rating + Reaction */}
+              <div className="space-y-3 pt-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="mr-1 flex items-center gap-1 text-xs font-medium text-zinc-400">
                     <Bookmark className="h-3.5 w-3.5 text-amber-400" /> Library (<kbd className="font-mono-tech text-amber-300">m</kbd>):
@@ -353,7 +507,7 @@ export function DetailPage({ country, markSignal }: DetailPageProps) {
                       <button
                         key={st}
                         disabled={savingLib}
-                        onClick={() => void handleSetStatus(st)}
+                        onClick={() => void upsertTitleMeta({ status: st })}
                         className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
                           active
                             ? "bg-amber-400 text-zinc-950 shadow-lg shadow-amber-500/20"
@@ -375,6 +529,40 @@ export function DetailPage({ country, markSignal }: DetailPageProps) {
                     </button>
                   )}
                 </div>
+
+                {/* Personal Half-Star Rating & Reaction Tags */}
+                <div className="flex flex-wrap items-center gap-4 rounded-2xl border border-white/[0.07] bg-black/30 px-4 py-3">
+                  <StarRating
+                    value={detail.library_entry?.rating ?? null}
+                    onChange={(next) =>
+                      void upsertTitleMeta(
+                        next === null ? { clear_rating: true } : { rating: next }
+                      )
+                    }
+                  />
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {REACTION_TAGS.map((tag) => {
+                      const active = detail.library_entry?.reaction_tag === tag;
+                      return (
+                        <button
+                          key={tag}
+                          onClick={() =>
+                            void upsertTitleMeta(
+                              active ? { clear_reaction: true } : { reaction_tag: tag }
+                            )
+                          }
+                          className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+                            active
+                              ? "bg-amber-400 text-zinc-950"
+                              : "border border-white/10 bg-white/[0.03] text-zinc-400 hover:text-white"
+                          }`}
+                        >
+                          {tag}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -383,7 +571,7 @@ export function DetailPage({ country, markSignal }: DetailPageProps) {
 
       {/* Main Content Grid */}
       <div className="mx-auto mt-8 max-w-7xl space-y-10 px-4 sm:px-6">
-        {/* Binge Calculator + Regional OTT Watch Providers */}
+        {/* Binge Calculator + OTT + Rewatch & Notes */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           {/* Binge-Time Calculator */}
           <div className="rounded-2xl border border-white/10 bg-[#11141D] p-5">
@@ -416,19 +604,10 @@ export function DetailPage({ country, markSignal }: DetailPageProps) {
                 </div>
               </div>
             </div>
-            {detail.media_type === "tv" && detail.binge_metrics.total_minutes > 0 && (
-              <p className="mt-3 text-xs text-zinc-400">
-                At 2 hours per night, you can finish the full run in{" "}
-                <span className="font-semibold text-zinc-200">
-                  ~{Math.max(1, Math.ceil(detail.binge_metrics.days_at_2h_per_day))} days
-                </span>
-                .
-              </p>
-            )}
           </div>
 
           {/* Regional OTT Streaming Badges */}
-          <div className="lg:col-span-2 rounded-2xl border border-white/10 bg-[#11141D] p-5">
+          <div className="rounded-2xl border border-white/10 bg-[#11141D] p-5">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 text-sm font-semibold text-white">
                 <Play className="h-4 w-4 text-amber-400" />
@@ -441,18 +620,17 @@ export function DetailPage({ country, markSignal }: DetailPageProps) {
                   rel="noreferrer"
                   className="inline-flex items-center gap-1 text-xs text-amber-300 hover:underline"
                 >
-                  JustWatch / TMDB <ExternalLink className="h-3 w-3" />
+                  TMDB <ExternalLink className="h-3 w-3" />
                 </a>
               )}
             </div>
 
             {!hasProviders ? (
-              <div className="mt-4 rounded-xl border border-dashed border-white/10 p-4 text-sm text-zinc-400">
-                No streaming, rent, or buy listings reported for <span className="font-mono-tech">{wp.country_code}</span>.
-                Try switching region in the top bar.
+              <div className="mt-4 rounded-xl border border-dashed border-white/10 p-4 text-xs text-zinc-400">
+                No streaming/rent/buy listings reported for <span className="font-mono-tech">{wp.country_code}</span>.
               </div>
             ) : (
-              <div className="mt-4 space-y-3">
+              <div className="mt-4 space-y-2.5">
                 {[
                   { label: "Stream", items: wp.flatrate },
                   { label: "Free", items: wp.free },
@@ -461,25 +639,20 @@ export function DetailPage({ country, markSignal }: DetailPageProps) {
                 ]
                   .filter((grp) => grp.items.length > 0)
                   .map((grp) => (
-                    <div key={grp.label} className="flex flex-wrap items-center gap-2.5">
-                      <span className="w-14 shrink-0 text-xs font-medium uppercase tracking-wider text-zinc-400">
+                    <div key={grp.label} className="flex flex-wrap items-center gap-2">
+                      <span className="w-12 shrink-0 text-[11px] font-medium uppercase tracking-wider text-zinc-400">
                         {grp.label}
                       </span>
-                      <div className="flex flex-wrap gap-2">
+                      <div className="flex flex-wrap gap-1.5">
                         {grp.items.map((p) => {
                           const logo = imageProxyUrl(p.logo_path, "w185");
                           return (
                             <div
                               key={`${grp.label}-${p.provider_id}`}
-                              className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-2.5 py-1.5 text-xs text-zinc-200"
+                              className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1 text-xs text-zinc-200"
                             >
                               {logo && (
-                                <img
-                                  src={logo}
-                                  alt={p.provider_name}
-                                  className="h-5 w-5 rounded-md object-cover"
-                                  loading="lazy"
-                                />
+                                <img src={logo} alt={p.provider_name} className="h-4 w-4 rounded object-cover" />
                               )}
                               <span>{p.provider_name}</span>
                             </div>
@@ -491,9 +664,73 @@ export function DetailPage({ country, markSignal }: DetailPageProps) {
               </div>
             )}
           </div>
+
+          {/* Rewatch Engine & Private Notes */}
+          <div className="rounded-2xl border border-white/10 bg-[#11141D] p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-sm font-semibold text-white">
+                <RotateCcw className="h-4 w-4 text-amber-400" />
+                Rewatch Engine & Notes
+              </div>
+              <div className="flex gap-1.5">
+                {detail.media_type === "movie" && (
+                  <button
+                    onClick={() => void handleCompleteCycle()}
+                    className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/20"
+                  >
+                    Log Watch
+                  </button>
+                )}
+                <button
+                  onClick={() => void handleStartRewatch()}
+                  className="rounded-lg border border-amber-400/30 bg-amber-400/10 px-2.5 py-1 text-[11px] font-semibold text-amber-300 hover:bg-amber-400/20"
+                >
+                  + Rewatch
+                </button>
+              </div>
+            </div>
+
+            {activeCycles.length > 0 && (
+              <div className="max-h-24 overflow-y-auto space-y-1.5 pr-1">
+                {activeCycles.map((c) => (
+                  <div
+                    key={c.id}
+                    className="flex items-center justify-between rounded-lg border border-white/[0.06] bg-white/[0.02] px-2.5 py-1.5 text-[11px]"
+                  >
+                    <span className="font-semibold text-zinc-200">
+                      {c.cycle_number === 0 ? "Initial Watch" : `Rewatch #${c.cycle_number}`}
+                    </span>
+                    <span className="font-mono-tech text-zinc-400">
+                      {c.completed_at
+                        ? `Finished ${new Date(c.completed_at).toLocaleDateString()}`
+                        : `Started ${new Date(c.started_at).toLocaleDateString()}`}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <textarea
+                rows={2}
+                value={notesDraft}
+                onChange={(e) => setNotesDraft(e.target.value)}
+                placeholder="Private review or notes..."
+                className="w-full rounded-xl border border-white/10 bg-[#090A0F] px-3 py-2 text-xs text-white focus:border-amber-400/60 focus:outline-none"
+              />
+              <div className="flex justify-end">
+                <button
+                  onClick={() => void upsertTitleMeta({ notes: notesDraft })}
+                  className="rounded-lg bg-white/10 px-3 py-1 text-[11px] font-semibold text-zinc-200 hover:bg-white/20"
+                >
+                  Save Note
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
 
-        {/* Cast Cross-Reference Highlight Banner if overlaps exist */}
+        {/* Cast Cross-Reference Highlight Banner */}
         {castWithOverlaps.length > 0 && (
           <div className="rounded-2xl border border-amber-400/30 bg-gradient-to-r from-amber-500/[0.1] to-transparent p-5">
             <div className="flex items-center gap-2 text-sm font-semibold text-amber-300">
@@ -571,16 +808,54 @@ export function DetailPage({ country, markSignal }: DetailPageProps) {
           </section>
         )}
 
-        {/* Seasons & Episodes Explorer (TV) */}
+        {/* Seasons & Episodes Explorer with Watch Controls & Spoiler Shield */}
         {detail.media_type === "tv" && detail.seasons.length > 0 && (
           <section className="rounded-2xl border border-white/10 bg-[#11141D] p-5">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
-              <div className="flex items-center gap-2">
-                <Layers className="h-4 w-4 text-amber-400" />
-                <h2 className="text-lg font-semibold text-white">Seasons & Episodes</h2>
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="flex items-center gap-2">
+                  <Layers className="h-4 w-4 text-amber-400" />
+                  <h2 className="text-lg font-semibold text-white">Seasons & Episodes</h2>
+                </div>
+                {progress && progress.current_rewatch > 0 && (
+                  <span className="rounded-md bg-sky-400/15 px-2 py-0.5 text-xs font-semibold text-sky-300">
+                    Rewatch #{progress.current_rewatch}
+                  </span>
+                )}
               </div>
-              <div className="flex flex-wrap gap-1.5">
-                {detail.seasons.map((s) => (
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  onClick={() => void toggleSpoilerShield()}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium ${
+                    user.spoiler_shield
+                      ? "border-sky-400/40 bg-sky-400/15 text-sky-200"
+                      : "border-white/10 text-zinc-400"
+                  }`}
+                >
+                  {user.spoiler_shield ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                  Spoiler Shield
+                </button>
+                {selectedSeason !== null && (
+                  <button
+                    onClick={() => void handleMarkSeason(!seasonAllWatched)}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-semibold transition ${
+                      seasonAllWatched
+                        ? "border border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                        : "bg-amber-400 text-zinc-950 hover:bg-amber-300"
+                    }`}
+                  >
+                    <CheckCheck className="h-3.5 w-3.5" />
+                    {seasonAllWatched ? "Season Watched (Unmark)" : "Mark Season Watched"}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="mt-3 flex flex-wrap gap-1.5">
+              {detail.seasons.map((s) => {
+                const sp = progress?.season_progress.find((x) => x.season_number === s.season_number);
+                return (
                   <button
                     key={s.season_number}
                     onClick={() => setSelectedSeason(s.season_number)}
@@ -590,10 +865,11 @@ export function DetailPage({ country, markSignal }: DetailPageProps) {
                         : "border border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/10"
                     }`}
                   >
-                    {s.season_number === 0 ? "Specials" : `S${s.season_number}`} ({s.episode_count})
+                    {s.season_number === 0 ? "Specials" : `S${s.season_number}`} (
+                    {sp ? `${sp.watched_count}/${s.episode_count}` : s.episode_count})
                   </button>
-                ))}
-              </div>
+                );
+              })}
             </div>
 
             {loadingSeason ? (
@@ -606,36 +882,124 @@ export function DetailPage({ country, markSignal }: DetailPageProps) {
               <div className="mt-4 space-y-3">
                 {seasonData.episodes.map((ep) => {
                   const still = imageProxyUrl(ep.still_path, "w300");
+                  const log = watchedMap.get(`${ep.season_number}-${ep.episode_number}`);
+                  const isWatched = Boolean(log);
+                  const epKey = `${ep.season_number}-${ep.episode_number}`;
+                  const shielded = !isWatched && user.spoiler_shield && !peekedEpisodes[epKey];
+
                   return (
                     <div
                       key={ep.id}
-                      className="flex flex-col sm:flex-row gap-4 rounded-xl border border-white/[0.06] bg-white/[0.02] p-3"
+                      className={`flex flex-col sm:flex-row gap-4 rounded-xl border p-3 transition ${
+                        isWatched
+                          ? "border-emerald-500/25 bg-emerald-500/[0.04]"
+                          : "border-white/[0.06] bg-white/[0.02]"
+                      }`}
                     >
-                      <div className="h-24 w-40 shrink-0 overflow-hidden rounded-lg bg-zinc-900">
+                      <div className="relative h-24 w-40 shrink-0 overflow-hidden rounded-lg bg-zinc-900">
                         {still ? (
-                          <img src={still} alt={ep.name} loading="lazy" className="h-full w-full object-cover" />
+                          <img
+                            src={still}
+                            alt=""
+                            loading="lazy"
+                            className={`h-full w-full object-cover transition ${
+                              shielded ? "blur-md scale-110 opacity-55" : ""
+                            }`}
+                          />
                         ) : (
                           <div className="flex h-full w-full items-center justify-center text-xs text-zinc-600">
                             E{ep.episode_number}
                           </div>
                         )}
                       </div>
+
                       <div className="flex-1 min-w-0">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <h3 className="text-sm font-semibold text-white">
                             <span className="font-mono-tech text-amber-400 mr-2">
                               S{String(ep.season_number).padStart(2, "0")}E{String(ep.episode_number).padStart(2, "0")}
                             </span>
-                            {ep.name}
+                            <span className={shielded ? "blur-[4px] select-none" : ""}>{ep.name}</span>
                           </h3>
                           <div className="flex items-center gap-2 font-mono-tech text-[11px] text-zinc-400">
                             {ep.air_date && <span>{ep.air_date}</span>}
                             {ep.runtime && <span>· {ep.runtime}m</span>}
                           </div>
                         </div>
+
                         {ep.overview && (
-                          <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-zinc-400">{ep.overview}</p>
+                          <p
+                            className={`mt-1.5 line-clamp-2 text-xs leading-relaxed text-zinc-400 ${
+                              shielded ? "blur-[4px] select-none" : ""
+                            }`}
+                          >
+                            {ep.overview}
+                          </p>
                         )}
+
+                        {log && (log.rating || log.reaction_tag || log.favorite_character) && (
+                          <div className="mt-2 flex flex-wrap gap-1.5 text-[10px] font-semibold">
+                            {log.rating && (
+                              <span className="rounded bg-amber-400/20 px-2 py-0.5 text-amber-300">
+                                {log.rating.toFixed(1)}★
+                              </span>
+                            )}
+                            {log.reaction_tag && (
+                              <span className="rounded bg-sky-400/20 px-2 py-0.5 text-sky-300">
+                                {log.reaction_tag}
+                              </span>
+                            )}
+                            {log.favorite_character && (
+                              <span className="rounded bg-purple-400/20 px-2 py-0.5 text-purple-200">
+                                MVP: {log.favorite_character}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Episode Action Buttons */}
+                      <div className="flex sm:flex-col items-center sm:items-end justify-between gap-1.5 shrink-0">
+                        <button
+                          onClick={() => void toggleEpisode(ep, isWatched)}
+                          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                            isWatched
+                              ? "bg-emerald-400 text-zinc-950 hover:bg-emerald-300"
+                              : "border border-white/15 bg-white/5 text-zinc-200 hover:border-amber-400/50"
+                          }`}
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                          {isWatched ? "Watched" : "Mark"}
+                        </button>
+
+                        <div className="flex items-center gap-1">
+                          {!isWatched && user.spoiler_shield && (
+                            <button
+                              onClick={() =>
+                                setPeekedEpisodes((p) => ({ ...p, [epKey]: !p[epKey] }))
+                              }
+                              className="rounded-md px-2 py-1 text-[10px] text-zinc-400 hover:bg-white/10"
+                            >
+                              {shielded ? "Peek" : "Hide"}
+                            </button>
+                          )}
+                          {ep.season_number >= 1 && (
+                            <button
+                              onClick={() => void handleMarkUpToHere(ep)}
+                              className="rounded-md border border-white/10 px-2 py-1 text-[10px] text-zinc-300 hover:border-amber-400/40 hover:text-amber-300"
+                              title="Mark all episodes from S01E01 up to this episode watched"
+                            >
+                              Up To Here
+                            </button>
+                          )}
+                          <button
+                            onClick={() => setJournalEp(ep)}
+                            className="inline-flex items-center gap-1 rounded-md border border-white/10 px-2 py-1 text-[10px] text-zinc-300 hover:border-amber-400/40 hover:text-amber-300"
+                            title="Rate, tag mood, favorite character & notes"
+                          >
+                            <BookOpen className="h-3 w-3" /> Journal
+                          </button>
+                        </div>
                       </div>
                     </div>
                   );
@@ -662,6 +1026,16 @@ export function DetailPage({ country, markSignal }: DetailPageProps) {
       </div>
 
       <PersonModal personId={activePersonId} onClose={() => setActivePersonId(null)} />
+      {journalEp && (
+        <EpisodeJournalModal
+          tmdbId={detail.tmdb_id}
+          episode={journalEp}
+          existingLog={watchedMap.get(`${journalEp.season_number}-${journalEp.episode_number}`)}
+          cast={detail.cast}
+          onClose={() => setJournalEp(null)}
+          onSaved={() => void refreshTracking()}
+        />
+      )}
     </div>
   );
 }

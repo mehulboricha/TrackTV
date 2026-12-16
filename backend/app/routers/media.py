@@ -164,21 +164,29 @@ async def upsert_library_entry(
             tvdb_id=cached.tvdb_id if cached else None,
             title=title,
             poster_path=body.poster_path,
-            status=body.status,
-            rating=body.rating,
+            status=body.status or "Plan to Watch",
+            rating=round(body.rating * 2) / 2 if body.rating is not None else None,
+            reaction_tag=body.reaction_tag,
             notes=body.notes,
             added_at=now,
             updated_at=now,
         )
         db.add(existing)
     else:
-        existing.status = body.status
+        if body.status is not None:
+            existing.status = body.status
         if body.title:
             existing.title = body.title
         if body.poster_path is not None:
             existing.poster_path = body.poster_path
-        if body.rating is not None:
-            existing.rating = body.rating
+        if body.clear_rating:
+            existing.rating = None
+        elif body.rating is not None:
+            existing.rating = round(body.rating * 2) / 2
+        if body.clear_reaction:
+            existing.reaction_tag = None
+        elif body.reaction_tag is not None:
+            existing.reaction_tag = body.reaction_tag
         if body.notes is not None:
             existing.notes = body.notes
         if cached:

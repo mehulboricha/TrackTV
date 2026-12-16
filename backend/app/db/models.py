@@ -74,7 +74,9 @@ class UserLibrary(Base):
         String(32), default="Plan to Watch", nullable=False
     )  # Watching, Up Next, Plan to Watch, On Hold, Dropped, Completed
     rating: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    reaction_tag: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     rewatch_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    current_rewatch: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
@@ -106,6 +108,24 @@ class EpisodeLog(Base):
     rating: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     reaction_tag: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     favorite_character: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+
+class RewatchCycle(Base):
+    __tablename__ = "rewatch_cycles"
+    __table_args__ = (
+        UniqueConstraint("user_id", "tmdb_id", "media_type", "cycle_number", name="uq_rewatch_cycle"),
+        Index("ix_rewatch_cycles_user_item", "user_id", "tmdb_id", "media_type"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    tmdb_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    media_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    cycle_number: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    rating: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
 
