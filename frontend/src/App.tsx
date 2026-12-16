@@ -4,14 +4,17 @@ import { Eye, Undo2 } from "lucide-react";
 import { api, UserProfile } from "./api/client";
 import { AdminPage } from "./components/AdminPage";
 import { CacheStatsPage } from "./components/CacheStatsPage";
+import { CalendarPage } from "./components/CalendarPage";
 import { DetailPage } from "./components/DetailPage";
 import { HomePage } from "./components/HomePage";
+import { ImporterPage } from "./components/ImporterPage";
 import { LibraryPage } from "./components/LibraryPage";
 import { ListsPage } from "./components/ListsPage";
 import { LoginPage } from "./components/LoginPage";
 import { Navbar } from "./components/Navbar";
 import { ProfilePage } from "./components/ProfilePage";
 import { ShortcutModal } from "./components/ShortcutModal";
+import { StatsPage } from "./components/StatsPage";
 import { UpNextPage } from "./components/UpNextPage";
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
 
@@ -148,6 +151,9 @@ export function App() {
             <Route path="/library" element={<LibraryPage />} />
             <Route path="/lists" element={<ListsPage />} />
             <Route path="/lists/:listId" element={<ListsPage />} />
+            <Route path="/calendar" element={<CalendarPage />} />
+            <Route path="/stats" element={<StatsPage />} />
+            <Route path="/import" element={<ImporterPage user={user} />} />
             <Route
               path="/profile"
               element={

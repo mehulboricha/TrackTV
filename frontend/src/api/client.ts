@@ -389,6 +389,118 @@ export interface UserProfile {
   created_at: string;
 }
 
+export type ImportFormat =
+  | "auto"
+  | "tvtime_gdpr"
+  | "imdb_csv"
+  | "letterboxd"
+  | "trakt_json"
+  | "simkl"
+  | "mal_xml"
+  | "tracktv_json";
+
+export interface ImportJob {
+  id: number;
+  user_id: number;
+  source_format: string;
+  filename: string;
+  status: string;
+  total_items: number;
+  processed_items: number;
+  imported_items: number;
+  skipped_items: number;
+  failed_items: number;
+  checkpoint_index: number;
+  errors: string[];
+  created_at: string;
+  updated_at: string;
+  completed_at: string | null;
+}
+
+export interface CalendarEvent {
+  date: string;
+  event_type: "episode" | "movie";
+  tmdb_id: number;
+  title: string;
+  poster_path: string | null;
+  season_number: number | null;
+  episode_number: number | null;
+  episode_name: string | null;
+  overview: string;
+  library_status: string | null;
+  days_until: number;
+}
+
+export interface CalendarResponse {
+  start_date: string;
+  end_date: string;
+  timezone: string;
+  events: CalendarEvent[];
+  upcoming_countdown: CalendarEvent[];
+}
+
+export interface CalendarTokenResponse {
+  ics_token: string;
+  feed_path: string;
+}
+
+export type WebhookProvider = "ntfy" | "telegram" | "discord" | "home_assistant";
+
+export interface NotificationChannel {
+  id: number;
+  provider: WebhookProvider;
+  name: string;
+  config: Record<string, unknown>;
+  notify_episodes: boolean;
+  notify_status_changes: boolean;
+  is_active: boolean;
+  last_notified_at: string | null;
+  created_at: string;
+}
+
+export interface StatsBreakdownItem {
+  label: string;
+  count: number;
+  minutes: number;
+}
+
+export interface HeatmapDay {
+  date: string;
+  count: number;
+}
+
+export interface YearlyWrappedSummary {
+  year_label: string;
+  total_hours: number;
+  total_movies: number;
+  total_episodes: number;
+  top_genre: string | null;
+  top_reaction: string | null;
+  top_binged_show: string | null;
+  top_binged_episodes: number;
+  longest_streak_days: number;
+  binge_velocity_eps_per_week: number;
+  completion_rate_percent: number;
+  drop_rate_percent: number;
+}
+
+export interface StatsOverviewResponse {
+  wrapped: YearlyWrappedSummary;
+  status_counts: Record<string, number>;
+  heatmap: HeatmapDay[];
+  genres: StatsBreakdownItem[];
+  decades: StatsBreakdownItem[];
+  countries: StatsBreakdownItem[];
+  reactions: StatsBreakdownItem[];
+  ratings: StatsBreakdownItem[];
+}
+
+export interface SyncStatusResponse {
+  imdb_ratings_count: number;
+  imdb_last_sync: { last_run_at: string | null; status: string; details: Record<string, unknown> } | null;
+  tv_changes_last_sync: { last_run_at: string | null; status: string; details: Record<string, unknown> } | null;
+}
+
 export interface AdminUserSummary extends UserProfile {
   library_count: number;
   episode_log_count: number;
@@ -575,4 +687,63 @@ export const api = {
     apiFetch<{ user: UserProfile; access_token: string }>("/api/auth/stop-impersonate", {
       method: "POST",
     }),
+
+  // Phase 3: Importers, Backups, IMDb Sync, Calendar, Webhooks & Stats
+  importJobs: () => apiFetch<ImportJob[]>("/api/imports/jobs"),
+  cancelImportJob: (jobId: number) =>
+    apiFetch<ImportJob>(`/api/imports/jobs/${jobId}/cancel`, { method: "POST" }),
+  uploadImport: async (file: File, sourceFormat: ImportFormat): Promise<ImportJob> => {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("source_format", sourceFormat);
+    const resp = await fetch("/api/imports/upload", {
+      method: "POST",
+      credentials: "include",
+      body: form,
+    });
+    if (!resp.ok) {
+      let detail = `HTTP ${resp.status}`;
+      try {
+        const err = await resp.json();
+        if (err?.detail) detail = String(err.detail);
+      } catch {
+        // ignore
+      }
+      throw new Error(detail);
+    }
+    return resp.json() as Promise<ImportJob>;
+  },
+
+  syncStatus: () => apiFetch<SyncStatusResponse>("/api/admin/sync/status"),
+  triggerImdbSync: () => apiFetch<{ started: boolean }>("/api/admin/sync/imdb", { method: "POST" }),
+  triggerTvChangesSync: () => apiFetch<Record<string, unknown>>("/api/admin/sync/tv-changes", { method: "POST" }),
+
+  calendar: (start?: string, end?: string) => {
+    const qs = new URLSearchParams();
+    if (start) qs.set("start", start);
+    if (end) qs.set("end", end);
+    const q = qs.toString();
+    return apiFetch<CalendarResponse>(`/api/calendar${q ? `?${q}` : ""}`);
+  },
+  calendarToken: (rotate = false) =>
+    apiFetch<CalendarTokenResponse>(`/api/calendar/token?rotate=${rotate ? "true" : "false"}`),
+  notificationChannels: () => apiFetch<NotificationChannel[]>("/api/notifications/channels"),
+  createNotificationChannel: (body: {
+    provider: WebhookProvider;
+    name: string;
+    config: Record<string, unknown>;
+    notify_episodes: boolean;
+    notify_status_changes: boolean;
+  }) =>
+    apiFetch<NotificationChannel>("/api/notifications/channels", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  deleteNotificationChannel: (id: number) =>
+    apiFetch<void>(`/api/notifications/channels/${id}`, { method: "DELETE" }),
+  testNotificationChannel: (id: number) =>
+    apiFetch<{ delivered: boolean }>(`/api/notifications/channels/${id}/test`, { method: "POST" }),
+
+  statsOverview: (year?: number) =>
+    apiFetch<StatsOverviewResponse>(`/api/stats/overview${year ? `?year=${year}` : ""}`),
 };

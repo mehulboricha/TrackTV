@@ -2,7 +2,7 @@
 
 > **Purpose:** If the `tracktv` repository or local workspace is ever lost, feed this entire document to an AI coding agent (or follow it directly) to regenerate **TrackTV** cleanly from scratch up to its latest verified state.
 >
-> **Current Milestone:** Phase 2 Complete (TV Time Tracking UX, Smart "Up Next" Queue, Spoiler Shield, Rewatch Engine, Reactions & Custom Lists)
+> **Current Milestone:** Phase 3 Complete (Multi-Source Importers, Portable Backups, Nightly IMDb Sync, Calendar, Webhooks & Yearly Wrapped)
 > **Last Updated:** 2026-12-16
 
 ---
@@ -37,7 +37,8 @@ tracktv/
 │   │   └── versions/
 │   │       ├── 0001_initial_schema.py
 │   │       ├── 0002_multi_user_admin.py
-│   │       └── 0003_phase2_tracking.py
+│   │       ├── 0003_phase2_tracking.py
+│   │       └── 0004_phase3_importers_calendar_stats.py
 │   ├── app/
 │   │   ├── __init__.py
 │   │   ├── config.py
@@ -48,11 +49,17 @@ tracktv/
 │   │   ├── schemas/
 │   │   │   ├── auth.py
 │   │   │   ├── media.py
+│   │   │   ├── phase3.py
 │   │   │   └── tracking.py
 │   │   ├── services/
 │   │   │   ├── auth.py
+│   │   │   ├── backup_service.py
+│   │   │   ├── calendar_service.py
 │   │   │   ├── image_cache.py
+│   │   │   ├── imdb_sync_service.py
+│   │   │   ├── importer_service.py
 │   │   │   ├── media_service.py
+│   │   │   ├── stats_service.py
 │   │   │   ├── tmdb_client.py
 │   │   │   └── tracking_service.py
 │   │   └── routers/
@@ -61,10 +68,12 @@ tracktv/
 │   │       ├── health.py
 │   │       ├── images.py
 │   │       ├── media.py
+│   │       ├── phase3.py
 │   │       └── tracking.py
 │   └── tests/
 │       ├── test_auth_and_admin.py
 │       ├── test_phase2_tracking.py
+│       ├── test_phase3_features.py
 │       └── test_tmdb_and_cache.py
 └── frontend/
     ├── index.html
@@ -80,9 +89,11 @@ tracktv/
         └── components/
             ├── AdminPage.tsx
             ├── CacheStatsPage.tsx
+            ├── CalendarPage.tsx
             ├── DetailPage.tsx
             ├── EpisodeJournalModal.tsx
             ├── HomePage.tsx
+            ├── ImporterPage.tsx
             ├── LibraryPage.tsx
             ├── ListsPage.tsx
             ├── LoginPage.tsx
@@ -93,6 +104,7 @@ tracktv/
             ├── ProfilePage.tsx
             ├── ShortcutModal.tsx
             ├── StarRating.tsx
+            ├── StatsPage.tsx
             └── UpNextPage.tsx
 ```
 
@@ -100,7 +112,7 @@ tracktv/
 
 ## 3. Tech Stack & Packaging Specification
 
-- **Backend Dependencies (`backend/requirements.txt`):** `fastapi==0.115.12`, `uvicorn[standard]==0.34.0`, `sqlalchemy==2.0.40`, `aiosqlite==0.21.0`, `alembic==1.15.2`, `pydantic==2.11.3`, `pydantic-settings==2.8.1`, `httpx==0.28.1`, `pillow==11.2.1`, `python-multipart==0.0.20`, `pytest==8.3.5`, `pytest-asyncio==0.26.0`.
+- **Backend Dependencies (`backend/requirements.txt`):** `fastapi==0.115.12`, `uvicorn[standard]==0.34.0`, `sqlalchemy==2.0.40`, `aiosqlite==0.21.0`, `alembic==1.15.2`, `pydantic==2.11.3`, `pydantic-settings==2.8.1`, `httpx==0.28.1`, `pillow==11.2.1`, `python-multipart==0.0.20`, `apscheduler==3.11.0`, `pytest==8.3.5`, `pytest-asyncio==0.26.0`.
 - **Frontend Dependencies (`frontend/package.json`):** React 19, `react-router-dom` v7, `lucide-react`, Tailwind CSS v4 (`@tailwindcss/vite`), TypeScript 5.8, Vite 6.
 - **SQLite Pragmas (applied on every connection in `backend/app/db/session.py` & `alembic/env.py`):**
   - `PRAGMA journal_mode=WAL;`
@@ -132,7 +144,11 @@ tracktv/
 - `episode_logs`: `id`, `user_id`, `tmdb_id`, `season_number`, `episode_number`, `watched_at`, `rewatch_number`, `rating`, `reaction_tag`, `favorite_character`, `notes`. Unique `(user_id, tmdb_id, season_number, episode_number, rewatch_number)`.
 - `rewatch_cycles`: `id`, `user_id`, `tmdb_id`, `media_type`, `cycle_number`, `started_at`, `completed_at`, `rating`, `notes`. Unique `(user_id, tmdb_id, media_type, cycle_number)`.
 - `custom_lists` & `custom_list_items`: user collections of movies/shows with ordering (`position`, `added_at`).
-- `imdb_ratings`: `tconst` (PK), `average_rating`, `num_votes`, `updated_at`.
+- `imdb_ratings`: `tconst` (PK), `average_rating`, `num_votes`, `updated_at` (streamed nightly from `title.ratings.tsv.gz`).
+- `import_jobs`: resumable 5 req/s import queue state (`source_format`, `status`, `total_items`, `processed_items`, `imported_items`, `skipped_items`, `failed_items`, `checkpoint_index`, `payload_path`, `error_log_json`).
+- `notification_channels`: webhook alert destinations (`ntfy`, `telegram`, `discord`, `home_assistant`).
+- `user_calendar_tokens`: revocable `ics_token` per user for `/api/calendar/feed/{token}.ics`.
+- `sync_state`: last-run status and metadata for `imdb_ratings_last_sync` and `tv_changes_last_sync`.
 
 ### Cached Metadata Tables (Max 175-Day TTL)
 - `media_cache`: PK `(tmdb_id, media_type)`, `payload_json`, `etag`, `status`, `imdb_id`, `tvdb_id`, `cached_at`, `expires_at`.
@@ -193,6 +209,13 @@ tracktv/
    - `GET/POST /api/tracking/rewatch/{media_type}/{tmdb_id}[/start|/complete]`: Multi-watch cycle tracking with separate completion dates.
    - `GET/POST/PATCH/DELETE /api/lists*`: Custom list management and item membership.
 
+6. **Phase 3 Importers, Backups, IMDb Sync, Calendar, Webhooks & Analytics (`backend/app/routers/phase3.py`):**
+   - `ImporterService` (`app/services/importer_service.py`): Throttled (5 req/s) resumable worker supporting TV Time GDPR (`.zip`/`.csv`/`.json` via `tvdb_id`), IMDb CSV (`Const`), Letterboxd (`.zip`/`.csv`), Trakt JSON, Simkl JSON, MyAnimeList (`.xml`/`.xml.gz`), and TrackTV JSON backups.
+   - `backup_service.py`: `GET /api/backup/export.json` & Admin `GET /api/admin/backup/sqlite` (`sqlite3.Connection.backup()` online snapshot).
+   - `imdb_sync_service.py`: APScheduler nightly (`03:15`) streaming gzip TSV loader for `title.ratings.tsv.gz` + daily (`04:00`) TMDB `/tv/changes` intersection refresh & status-change webhook alerts.
+   - `calendar_service.py`: Local TZ calendar (`GET /api/calendar`), Next Airing Countdown, RFC 5545 `.ics` feed (`GET /api/calendar/feed/{token}.ics`), and `ntfy`/`Telegram`/`Discord`/`Home Assistant` webhooks + daily (`08:00`) airing alerts.
+   - `stats_service.py`: `GET /api/stats/overview` returning Yearly Wrapped, total watch hours, 365-day activity heatmap, genre/decade/country/mood/rating breakdowns, binge velocity, longest streak, and completion vs. drop rates.
+
 ---
 
 ## 6. Frontend UX & Visual System
@@ -209,7 +232,10 @@ tracktv/
   - `UpNextPage.tsx`: Smart Up Next queue, Spoiler Shield toggle + per-card reveal, remaining binge-time bar, one-tap Mark Watched, and "Surprise Me Tonight" picker.
   - `EpisodeJournalModal.tsx` & `StarRating.tsx`: Half-star (`0.5–5.0`) ratings, mood reaction tags, cast-suggested favorite character picker, and private notes.
   - `ListsPage.tsx`: Custom lists overview & detail editor.
-  - `AdminPage.tsx`: Default-password security warning, Add User form, user roster with Edit/Reset, Suspend/Activate, Delete, and **Impersonate** button.
+  - `ImporterPage.tsx`: Multi-format drag-and-drop importer with live polling progress + JSON & SQLite backup downloads.
+  - `CalendarPage.tsx`: Next Airing Countdown strip, monthly release calendar grid, `.ics` feed copy/rotate, and webhook notification manager.
+  - `StatsPage.tsx`: Yearly Wrapped summary card, 52-week CSS activity heatmap, and genre/decade/country/mood/rating breakdowns.
+  - `AdminPage.tsx`: Default-password security warning, Add User form, user roster with Edit/Reset, Suspend/Activate, Delete, **Impersonate** button, plus manual IMDb/TV-changes sync controls.
   - `CacheStatsPage.tsx`: Live hit ratio, outbound call count, coalescing/304 saves, circuit breaker state, SQLite row counts, and WebP disk quota meter.
   - **Impersonation Banner (`App.tsx`):** Persistent top banner when impersonating with one-click **Return to Admin**.
 
@@ -244,3 +270,4 @@ curl -sf http://127.0.0.1:8000/api/health
 
 - **Phase 1 (2026-12-16):** Scaffolded multi-stage ARM64 Dockerfile + Compose (`/data` + `/tmp` tmpfs), SQLite WAL + Alembic (`0001`, `0002`), centralized `TMDBClient` (token-bucket, singleflight, ETag `304`, `429` + circuit breaker, 20m search LRU), WebP image cache with 500MB LRU + accent sampling, SQLite FTS5 instant search, Cast Cross-Reference, Binge Calculator, OTT badges, multi-user scrypt/HMAC-cookie auth (`tracktv`/`tracktv` default admin), full Admin Controls + one-click User Impersonation, and bespoke React/Vite UI. Verified 6/6 pytest + live Docker Compose smoke checks.
 - **Phase 2 (2026-12-16):** Added Alembic `0003_phase2_tracking` (`rewatch_cycles`, `user_library.current_rewatch`, `user_library.reaction_tag`), `TrackingService` & `/api/tracking/*` + `/api/lists/*` routers, Smart "Up Next" Queue with "Surprise Me Tonight" picker, global & per-episode Spoiler Shield, bulk Mark Season & Mark Up To Here, Rewatch Engine with separate completion timestamps, half-star (`0.5–5.0`) ratings, 6 reaction tags, cast-suggested favorite character picker, private notes, and Custom Lists UI. Verified 7/7 pytest + live Docker Compose migration & endpoint checks.
+- **Phase 3 (2026-12-16):** Added Alembic `0004_phase3_importers_calendar_stats` + `apscheduler==3.11.0`, resumable 5 req/s multi-source importers (TV Time GDPR, IMDb CSV, Letterboxd, Trakt, Simkl, MyAnimeList XML, TrackTV JSON), portable JSON + online SQLite backups, streaming nightly IMDb `title.ratings.tsv.gz` sync + daily `/tv/changes` intersection refresh, local-TZ release calendar + Next Airing Countdown + RFC 5545 `.ics` feed + `ntfy`/`Telegram`/`Discord`/`Home Assistant` webhooks, and Yearly Wrapped + 52-week heatmap analytics. Verified 9/9 pytest + live Docker Compose smoke checks.

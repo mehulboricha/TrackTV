@@ -3,10 +3,12 @@ import { Link, useNavigate } from "react-router-dom";
 import {
   AlertTriangle,
   Check,
+  Database,
   Edit3,
   Eye,
   KeyRound,
   Plus,
+  RefreshCw,
   Shield,
   ShieldAlert,
   Trash2,
@@ -16,7 +18,7 @@ import {
   UserX,
   X,
 } from "lucide-react";
-import { AdminUserSummary, api, UserProfile } from "../api/client";
+import { AdminUserSummary, api, SyncStatusResponse, UserProfile } from "../api/client";
 
 const AVATAR_COLORS = ["#F59E0B", "#38BDF8", "#A78BFA", "#34D399", "#FB7185", "#F97316"];
 const COUNTRIES = ["IN", "US", "GB", "CA", "AU", "DE", "JP"];
@@ -29,6 +31,9 @@ interface AdminPageProps {
 export function AdminPage({ currentUser, onImpersonated }: AdminPageProps) {
   const navigate = useNavigate();
   const [users, setUsers] = useState<AdminUserSummary[]>([]);
+  const [syncStatus, setSyncStatus] = useState<SyncStatusResponse | null>(null);
+  const [syncingImdb, setSyncingImdb] = useState(false);
+  const [syncingTv, setSyncingTv] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -71,6 +76,7 @@ export function AdminPage({ currentUser, onImpersonated }: AdminPageProps) {
 
   useEffect(() => {
     loadUsers();
+    api.syncStatus().then(setSyncStatus).catch(() => {});
   }, []);
 
   const handleCreate = async (e: FormEvent) => {
@@ -340,6 +346,63 @@ export function AdminPage({ currentUser, onImpersonated }: AdminPageProps) {
           </div>
         </form>
       )}
+
+      {/* Background Sync Controls (IMDb Bulk + Daily TV Changes) */}
+      <div className="rounded-2xl border border-white/10 bg-[#11141D] p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="flex items-center gap-2 text-base font-semibold text-white">
+              <Database className="h-4 w-4 text-amber-400" />
+              Nightly Metadata & IMDb Bulk Sync
+            </h2>
+            <p className="mt-0.5 text-xs text-zinc-400">
+              IMDb indexed rows:{" "}
+              <span className="font-mono-tech text-amber-300">
+                {syncStatus ? syncStatus.imdb_ratings_count.toLocaleString() : "—"}
+              </span>
+              {syncStatus?.imdb_last_sync?.last_run_at && (
+                <span> · Last IMDb sync: {new Date(syncStatus.imdb_last_sync.last_run_at).toLocaleString()}</span>
+              )}
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              disabled={syncingImdb}
+              onClick={async () => {
+                setSyncingImdb(true);
+                try {
+                  await api.triggerImdbSync();
+                  notify("IMDb bulk sync started in background");
+                } finally {
+                  setSyncingImdb(false);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.04] px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:border-amber-400/50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${syncingImdb ? "animate-spin" : ""}`} />
+              Sync IMDb Ratings
+            </button>
+            <button
+              disabled={syncingTv}
+              onClick={async () => {
+                setSyncingTv(true);
+                try {
+                  await api.triggerTvChangesSync();
+                  const fresh = await api.syncStatus();
+                  setSyncStatus(fresh);
+                  notify("Checked TMDB /tv/changes for active series");
+                } finally {
+                  setSyncingTv(false);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.04] px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:border-amber-400/50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${syncingTv ? "animate-spin" : ""}`} />
+              Check Returning TV Changes
+            </button>
+          </div>
+        </div>
+      </div>
 
       {/* User List */}
       {loading ? (

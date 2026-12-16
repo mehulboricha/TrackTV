@@ -1,7 +1,9 @@
 from contextlib import asynccontextmanager
 import logging
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
@@ -9,11 +11,14 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
 
 from app.config import Settings, get_settings
-from app.db.models import User, utcnow
+from app.db.models import NotificationChannel, User, utcnow
 from app.db.session import AsyncSessionLocal
-from app.routers import admin, auth, health, images, media, tracking
+from app.routers import admin, auth, health, images, media, phase3, tracking
 from app.services.auth import get_or_create_secret_key, hash_secret
+from app.services.calendar_service import CalendarService
 from app.services.image_cache import ImageCacheService
+from app.services.imdb_sync_service import run_imdb_bulk_sync, run_returning_tv_changes_sync
+from app.services.importer_service import ImporterService
 from app.services.media_service import MediaService
 from app.services.tmdb_client import TMDBClient
 from app.services.tracking_service import TrackingService
@@ -77,6 +82,12 @@ def create_app(custom_settings: Settings | None = None, tmdb_transport=None) -> 
             session_factory=AsyncSessionLocal,
         )
         tracking_service = TrackingService(media_service=media_service)
+        importer_service = ImporterService(
+            settings=settings,
+            media_service=media_service,
+            session_factory=AsyncSessionLocal,
+        )
+        calendar_service = CalendarService(settings=settings)
 
         app.state.settings = settings
         app.state.secret_key = secret_key
@@ -84,9 +95,77 @@ def create_app(custom_settings: Settings | None = None, tmdb_transport=None) -> 
         app.state.image_cache = image_cache
         app.state.media_service = media_service
         app.state.tracking_service = tracking_service
+        app.state.importer_service = importer_service
+        app.state.calendar_service = calendar_service
+
+        await importer_service.resume_pending_jobs()
+
+        scheduler = AsyncIOScheduler(timezone=ZoneInfo(settings.tz))
+        scheduler.add_job(
+            run_imdb_bulk_sync,
+            "cron",
+            hour=3,
+            minute=15,
+            args=[settings, AsyncSessionLocal],
+            id="imdb_bulk_sync",
+            replace_existing=True,
+        )
+        scheduler.add_job(
+            run_returning_tv_changes_sync,
+            "cron",
+            hour=4,
+            minute=0,
+            args=[media_service, AsyncSessionLocal, calendar_service],
+            id="tv_changes_sync",
+            replace_existing=True,
+        )
+
+        async def _daily_episode_alerts():
+            async with AsyncSessionLocal() as db:
+                channels = (
+                    await db.execute(
+                        select(NotificationChannel).where(
+                            NotificationChannel.is_active.is_(True),
+                            NotificationChannel.notify_episodes.is_(True),
+                        )
+                    )
+                ).scalars().all()
+                by_user: dict[int, list[NotificationChannel]] = {}
+                for ch in channels:
+                    by_user.setdefault(ch.user_id, []).append(ch)
+                for uid, user_channels in by_user.items():
+                    cal = await calendar_service.get_calendar(db, uid)
+                    todays = [ev for ev in cal.events if ev.days_until == 0]
+                    if not todays:
+                        continue
+                    summary = ", ".join(
+                        f"{ev.title} S{ev.season_number:02d}E{ev.episode_number:02d}"
+                        if ev.event_type == "episode"
+                        else ev.title
+                        for ev in todays[:5]
+                    )
+                    for ch in user_channels:
+                        try:
+                            await calendar_service.send_channel_notification(
+                                db, ch, "TrackTV: Airing Today", summary
+                            )
+                        except Exception:
+                            pass
+
+        scheduler.add_job(
+            _daily_episode_alerts,
+            "cron",
+            hour=8,
+            minute=0,
+            id="daily_episode_alerts",
+            replace_existing=True,
+        )
+        scheduler.start()
+        app.state.scheduler = scheduler
 
         yield
 
+        scheduler.shutdown(wait=False)
         await tmdb_client.close()
 
     app = FastAPI(
@@ -108,6 +187,7 @@ def create_app(custom_settings: Settings | None = None, tmdb_transport=None) -> 
     app.include_router(admin.router)
     app.include_router(media.router)
     app.include_router(tracking.router)
+    app.include_router(phase3.router)
     app.include_router(images.router)
 
     # Serve compiled Vite static bundle in single-container production

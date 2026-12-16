@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import {
   Activity,
+  BarChart3,
   Bookmark,
+  Calendar,
   ChevronDown,
   Compass,
   Database,
@@ -16,6 +18,7 @@ import {
   Search,
   Shield,
   Sparkles,
+  Upload,
   User as UserIcon,
   Users,
   X,
@@ -158,18 +161,18 @@ export function Navbar({
               <ListPlus className="h-4 w-4" />
               Lists
             </Link>
-            {user.role === "admin" && (
-              <>
-                <Link to="/admin" className={navLinkClass("/admin")}>
-                  <Users className="h-4 w-4" />
-                  Admin
-                </Link>
-                <Link to="/cache" className={navLinkClass("/cache")}>
-                  <Activity className="h-4 w-4" />
-                  Cache
-                </Link>
-              </>
-            )}
+            <Link to="/calendar" className={navLinkClass("/calendar")}>
+              <Calendar className="h-4 w-4" />
+              Calendar
+            </Link>
+            <Link to="/stats" className={navLinkClass("/stats")}>
+              <BarChart3 className="h-4 w-4" />
+              Stats
+            </Link>
+            <Link to="/import" className={navLinkClass("/import")}>
+              <Upload className="h-4 w-4" />
+              Import
+            </Link>
           </nav>
         </div>
 
@@ -356,7 +359,7 @@ export function Navbar({
       </div>
 
       {/* Mobile Nav Strip */}
-      <div className="flex md:hidden items-center justify-around border-t border-white/[0.05] px-2 py-1.5">
+      <div className="flex md:hidden items-center justify-around overflow-x-auto border-t border-white/[0.05] px-2 py-1.5">
         <Link to="/" className={navLinkClass("/")}>
           <Compass className="h-4 w-4" />
           Discover
@@ -369,16 +372,18 @@ export function Navbar({
           <Bookmark className="h-4 w-4" />
           Library
         </Link>
-        <Link to="/lists" className={navLinkClass("/lists")}>
-          <ListPlus className="h-4 w-4" />
-          Lists
+        <Link to="/calendar" className={navLinkClass("/calendar")}>
+          <Calendar className="h-4 w-4" />
+          Calendar
         </Link>
-        {user.role === "admin" && (
-          <Link to="/admin" className={navLinkClass("/admin")}>
-            <Users className="h-4 w-4" />
-            Admin
-          </Link>
-        )}
+        <Link to="/stats" className={navLinkClass("/stats")}>
+          <BarChart3 className="h-4 w-4" />
+          Stats
+        </Link>
+        <Link to="/import" className={navLinkClass("/import")}>
+          <Upload className="h-4 w-4" />
+          Import
+        </Link>
       </div>
     </header>
   );
