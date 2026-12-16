@@ -1,0 +1,186 @@
+import { FormEvent, useState } from "react";
+import { Check, KeyRound, Lock, ShieldCheck, User as UserIcon } from "lucide-react";
+import { api, UserProfile } from "../api/client";
+
+const AVATAR_COLORS = ["#F59E0B", "#38BDF8", "#A78BFA", "#34D399", "#FB7185", "#F97316"];
+const COUNTRIES = ["IN", "US", "GB", "CA", "AU", "DE", "JP"];
+
+interface ProfilePageProps {
+  user: UserProfile;
+  onUpdated: (u: UserProfile) => void;
+}
+
+export function ProfilePage({ user, onUpdated }: ProfilePageProps) {
+  const [displayName, setDisplayName] = useState(user.display_name);
+  const [avatarColor, setAvatarColor] = useState(user.avatar_color);
+  const [preferredCountry, setPreferredCountry] = useState(user.preferred_country);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [newPin, setNewPin] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [savedMsg, setSavedMsg] = useState<string | null>(null);
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    setError(null);
+    setSavedMsg(null);
+    try {
+      const updated = await api.updateMe({
+        display_name: displayName.trim(),
+        avatar_color: avatarColor,
+        preferred_country: preferredCountry,
+        current_password: currentPassword || undefined,
+        new_password: newPassword || undefined,
+        new_pin: newPin || undefined,
+      });
+      onUpdated(updated);
+      setCurrentPassword("");
+      setNewPassword("");
+      setNewPin("");
+      setSavedMsg("Profile and security settings updated.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Update failed");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="mx-auto max-w-2xl space-y-6 px-4 py-8 sm:px-6 pb-16">
+      <div className="flex items-center gap-4">
+        <div
+          className="flex h-14 w-14 items-center justify-center rounded-2xl text-lg font-bold text-zinc-950"
+          style={{ backgroundColor: avatarColor }}
+        >
+          {displayName.slice(0, 2).toUpperCase()}
+        </div>
+        <div>
+          <h1 className="flex items-center gap-2 text-2xl font-bold text-white">
+            <UserIcon className="h-5 w-5 text-amber-400" />
+            Profile & Security
+          </h1>
+          <p className="font-mono-tech text-xs text-zinc-400">
+            @{user.username} · {user.role.toUpperCase()}
+          </p>
+        </div>
+      </div>
+
+      <form onSubmit={handleSubmit} className="space-y-5 rounded-2xl border border-white/10 bg-[#11141D] p-6">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label className="block text-xs text-zinc-400">Display Name</label>
+            <input
+              type="text"
+              required
+              value={displayName}
+              onChange={(e) => setDisplayName(e.target.value)}
+              className="mt-1 w-full rounded-xl border border-white/10 bg-[#090A0F] px-3 py-2 text-sm text-white"
+            />
+          </div>
+          <div>
+            <label className="block text-xs text-zinc-400">Default OTT Country</label>
+            <select
+              value={preferredCountry}
+              onChange={(e) => setPreferredCountry(e.target.value)}
+              className="mt-1 w-full rounded-xl border border-white/10 bg-[#090A0F] px-3 py-2 text-sm text-white"
+            >
+              {COUNTRIES.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <span className="text-xs text-zinc-400">Avatar Color:</span>
+          {AVATAR_COLORS.map((hex) => (
+            <button
+              key={hex}
+              type="button"
+              onClick={() => setAvatarColor(hex)}
+              className={`h-6 w-6 rounded-full ${
+                avatarColor === hex ? "ring-2 ring-white ring-offset-2 ring-offset-[#11141D]" : "opacity-70"
+              }`}
+              style={{ backgroundColor: hex }}
+            />
+          ))}
+        </div>
+
+        <div className="border-t border-white/10 pt-4 space-y-4">
+          <div className="flex items-center gap-2 text-sm font-semibold text-white">
+            <Lock className="h-4 w-4 text-amber-400" />
+            Change Password or Quick PIN
+          </div>
+
+          {user.has_password && (
+            <div>
+              <label className="block text-xs text-zinc-400">Current Password (required to change password)</label>
+              <input
+                type="password"
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-white/10 bg-[#090A0F] px-3 py-2 text-sm text-white"
+              />
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs text-zinc-400">New Password (min 4 chars)</label>
+              <input
+                type="password"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                placeholder="Leave blank to keep"
+                className="mt-1 w-full rounded-xl border border-white/10 bg-[#090A0F] px-3 py-2 text-sm text-white"
+              />
+            </div>
+            <div>
+              <label className="flex items-center gap-1 text-xs text-zinc-400">
+                <KeyRound className="h-3 w-3" /> Set / Update Quick PIN (4–8 digits)
+              </label>
+              <input
+                type="password"
+                inputMode="numeric"
+                value={newPin}
+                onChange={(e) => setNewPin(e.target.value)}
+                placeholder="Optional quick PIN"
+                className="mt-1 w-full rounded-xl border border-white/10 bg-[#090A0F] px-3 py-2 text-sm text-white"
+              />
+            </div>
+          </div>
+        </div>
+
+        {error && (
+          <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+            {error}
+          </div>
+        )}
+        {savedMsg && (
+          <div className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300">
+            <Check className="h-4 w-4" />
+            {savedMsg}
+          </div>
+        )}
+
+        <div className="flex items-center justify-between pt-1">
+          <span className="flex items-center gap-1.5 text-xs text-zinc-500">
+            <ShieldCheck className="h-4 w-4 text-emerald-400" />
+            Scrypt-hashed local credentials
+          </span>
+          <button
+            type="submit"
+            disabled={saving}
+            className="rounded-xl bg-amber-400 px-5 py-2 text-xs font-semibold text-zinc-950 hover:bg-amber-300 disabled:opacity-60"
+          >
+            {saving ? "Saving..." : "Save Profile"}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}

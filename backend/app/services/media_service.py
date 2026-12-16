@@ -1,0 +1,947 @@
+import asyncio
+from datetime import timedelta
+import json
+import logging
+from typing import Any, Optional
+
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.config import Settings
+from app.db.models import (
+    ImdbRating,
+    MediaCache,
+    PersonCache,
+    SeasonCache,
+    UserLibrary,
+    WatchProvidersCache,
+    ensure_utc,
+    utcnow,
+)
+from app.schemas.media import (
+    BackdropAccent,
+    BingeMetrics,
+    CastMember,
+    CrewMember,
+    EpisodeItem,
+    ExternalIds,
+    LibraryEntryResponse,
+    MediaDetailResponse,
+    MediaSummary,
+    MediaType,
+    PersonCreditItem,
+    PersonDetailResponse,
+    SearchResponse,
+    SeasonDetailResponse,
+    SeasonSummary,
+    SharedLibraryTitle,
+    TrendingResponse,
+    WatchProviderCountry,
+    WatchProviderItem,
+)
+from app.services.image_cache import ImageCacheService
+from app.services.tmdb_client import TMDBClient, TMDBNotConfiguredError
+
+logger = logging.getLogger(__name__)
+
+# Standard TMDB genre IDs for search/trending summary hydration without extra calls
+TMDB_GENRES: dict[int, str] = {
+    28: "Action",
+    12: "Adventure",
+    16: "Animation",
+    35: "Comedy",
+    80: "Crime",
+    99: "Documentary",
+    18: "Drama",
+    10751: "Family",
+    14: "Fantasy",
+    36: "History",
+    27: "Horror",
+    10402: "Music",
+    9648: "Mystery",
+    10749: "Romance",
+    878: "Sci-Fi",
+    10770: "TV Movie",
+    53: "Thriller",
+    10752: "War",
+    37: "Western",
+    10759: "Action & Adventure",
+    10762: "Kids",
+    10763: "News",
+    10764: "Reality",
+    10765: "Sci-Fi & Fantasy",
+    10766: "Soap",
+    10767: "Talk",
+    10768: "War & Politics",
+}
+
+APPEND_DETAIL_PARAMS = "credits,keywords,external_ids,recommendations,watch/providers"
+
+
+def _format_binge_duration(total_minutes: int) -> str:
+    if total_minutes <= 0:
+        return "0m"
+    hours, mins = divmod(total_minutes, 60)
+    if hours >= 24:
+        days, rem_hours = divmod(hours, 24)
+        return f"{days}d {rem_hours}h"
+    if hours > 0:
+        return f"{hours}h {mins}m"
+    return f"{mins}m"
+
+
+def _compute_binge_metrics(media_type: MediaType, payload: dict[str, Any]) -> BingeMetrics:
+    if media_type == "movie":
+        runtime = int(payload.get("runtime") or 0)
+        return BingeMetrics(
+            total_episodes=1 if runtime > 0 else 0,
+            average_runtime_min=runtime,
+            total_minutes=runtime,
+            hours_label=_format_binge_duration(runtime),
+            days_at_2h_per_day=round(runtime / 120.0, 1) if runtime else 0.0,
+            weekend_feasible=0 < runtime <= 480,
+        )
+
+    total_episodes = int(payload.get("number_of_episodes") or 0)
+    runtimes = [int(x) for x in (payload.get("episode_run_time") or []) if isinstance(x, (int, float)) and x > 0]
+    last_ep = payload.get("last_episode_to_air") or {}
+    next_ep = payload.get("next_episode_to_air") or {}
+    if not runtimes:
+        for candidate in (last_ep.get("runtime"), next_ep.get("runtime")):
+            if isinstance(candidate, (int, float)) and candidate > 0:
+                runtimes.append(int(candidate))
+    avg_runtime = int(round(sum(runtimes) / len(runtimes))) if runtimes else 42
+    total_minutes = total_episodes * avg_runtime
+    return BingeMetrics(
+        total_episodes=total_episodes,
+        average_runtime_min=avg_runtime,
+        total_minutes=total_minutes,
+        hours_label=_format_binge_duration(total_minutes),
+        days_at_2h_per_day=round(total_minutes / 120.0, 1) if total_minutes else 0.0,
+        weekend_feasible=0 < total_minutes <= 600,
+    )
+
+
+def _extract_provider_country(country_code: str, raw_country: Optional[dict[str, Any]]) -> WatchProviderCountry:
+    if not raw_country:
+        return WatchProviderCountry(country_code=country_code)
+
+    def _map_items(items: Optional[list[dict[str, Any]]]) -> list[WatchProviderItem]:
+        mapped: list[WatchProviderItem] = []
+        for entry in items or []:
+            mapped.append(
+                WatchProviderItem(
+                    provider_id=int(entry["provider_id"]),
+                    provider_name=entry.get("provider_name", "Unknown"),
+                    logo_path=entry.get("logo_path"),
+                    display_priority=int(entry.get("display_priority", 999)),
+                )
+            )
+        return sorted(mapped, key=lambda p: p.display_priority)
+
+    return WatchProviderCountry(
+        country_code=country_code,
+        link=raw_country.get("link"),
+        flatrate=_map_items(raw_country.get("flatrate")),
+        rent=_map_items(raw_country.get("rent")),
+        buy=_map_items(raw_country.get("buy")),
+        free=_map_items(raw_country.get("free")),
+    )
+
+
+def _summarize_tmdb_item(
+    item: dict[str, Any],
+    media_type: Optional[MediaType] = None,
+    library_map: Optional[dict[tuple[int, str], str]] = None,
+    source: str = "tmdb",
+) -> Optional[MediaSummary]:
+    mtype = media_type or item.get("media_type")
+    if mtype not in ("movie", "tv"):
+        return None
+
+    tmdb_id = int(item["id"])
+    title = item.get("title") or item.get("name") or "Untitled"
+    original_title = item.get("original_title") or item.get("original_name")
+    release_date = item.get("release_date") or item.get("first_air_date")
+    year = release_date[:4] if release_date and len(release_date) >= 4 else None
+
+    genres: list[str] = []
+    if isinstance(item.get("genres"), list):
+        genres = [g["name"] for g in item["genres"] if isinstance(g, dict) and g.get("name")]
+    elif isinstance(item.get("genre_ids"), list):
+        genres = [TMDB_GENRES[gid] for gid in item["genre_ids"] if gid in TMDB_GENRES]
+
+    lib_status = library_map.get((tmdb_id, mtype)) if library_map else None
+    return MediaSummary(
+        tmdb_id=tmdb_id,
+        media_type=mtype,
+        title=title,
+        original_title=original_title,
+        overview=item.get("overview") or "",
+        poster_path=item.get("poster_path"),
+        backdrop_path=item.get("backdrop_path"),
+        release_date=release_date,
+        year=year,
+        vote_average=round(float(item.get("vote_average") or 0.0), 1),
+        vote_count=int(item.get("vote_count") or 0),
+        genres=genres,
+        in_library=lib_status is not None,
+        library_status=lib_status,
+        source=source,  # type: ignore[arg-type]
+    )
+
+
+class MediaService:
+    """Orchestrates cached TMDB metadata, SWR revalidation, FTS5 search, and Cast Cross-Reference."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        tmdb_client: TMDBClient,
+        image_cache: ImageCacheService,
+        session_factory: async_sessionmaker[AsyncSession],
+    ) -> None:
+        self.settings = settings
+        self.tmdb_client = tmdb_client
+        self.image_cache = image_cache
+        self.session_factory = session_factory
+        self._bg_tasks: set[asyncio.Task[Any]] = set()
+
+    def _schedule_background(self, coro) -> None:
+        task = asyncio.create_task(coro)
+        self._bg_tasks.add(task)
+        task.add_done_callback(self._bg_tasks.discard)
+
+    async def _library_status_map(self, db: AsyncSession, user_id: int = 0) -> dict[tuple[int, str], str]:
+        if user_id <= 0:
+            return {}
+        rows = (
+            await db.execute(
+                select(UserLibrary.tmdb_id, UserLibrary.media_type, UserLibrary.status).where(
+                    UserLibrary.user_id == user_id
+                )
+            )
+        ).all()
+        return {(r[0], r[1]): r[2] for r in rows}
+
+    async def _sync_fts(self, db: AsyncSession, media_type: MediaType, payload: dict[str, Any]) -> None:
+        tmdb_id = int(payload["id"])
+        title = payload.get("title") or payload.get("name") or ""
+        original_title = payload.get("original_title") or payload.get("original_name") or ""
+        overview = payload.get("overview") or ""
+        genres = ", ".join(g.get("name", "") for g in (payload.get("genres") or []) if isinstance(g, dict))
+        release_date = payload.get("release_date") or payload.get("first_air_date") or ""
+        year = release_date[:4] if len(release_date) >= 4 else ""
+        poster_path = payload.get("poster_path") or ""
+        vote_average = str(round(float(payload.get("vote_average") or 0.0), 1))
+
+        await db.execute(
+            text("DELETE FROM media_fts WHERE tmdb_id = :tmdb_id AND media_type = :media_type"),
+            {"tmdb_id": str(tmdb_id), "media_type": media_type},
+        )
+        await db.execute(
+            text(
+                """
+                INSERT INTO media_fts (
+                    tmdb_id, media_type, title, original_title, overview, genres, year, poster_path, vote_average
+                ) VALUES (
+                    :tmdb_id, :media_type, :title, :original_title, :overview, :genres, :year, :poster_path, :vote_average
+                )
+                """
+            ),
+            {
+                "tmdb_id": str(tmdb_id),
+                "media_type": media_type,
+                "title": title,
+                "original_title": original_title,
+                "overview": overview,
+                "genres": genres,
+                "year": year,
+                "poster_path": poster_path,
+                "vote_average": vote_average,
+            },
+        )
+
+    async def _save_watch_providers_from_payload(
+        self, db: AsyncSession, tmdb_id: int, media_type: MediaType, payload: dict[str, Any]
+    ) -> None:
+        wp_block = (payload.get("watch/providers") or {}).get("results") or {}
+        now = utcnow()
+        exp = now + timedelta(days=self.settings.watch_providers_ttl_days)
+        for cc, raw in wp_block.items():
+            if not isinstance(cc, str) or len(cc) != 2:
+                continue
+            cc_up = cc.upper()
+            row = await db.get(WatchProvidersCache, (tmdb_id, media_type, cc_up))
+            serialized = json.dumps(raw)
+            if row is None:
+                db.add(
+                    WatchProvidersCache(
+                        tmdb_id=tmdb_id,
+                        media_type=media_type,
+                        country_code=cc_up,
+                        payload_json=serialized,
+                        cached_at=now,
+                        expires_at=exp,
+                    )
+                )
+            else:
+                row.payload_json = serialized
+                row.cached_at = now
+                row.expires_at = exp
+
+    async def _upsert_media_cache(
+        self,
+        db: AsyncSession,
+        tmdb_id: int,
+        media_type: MediaType,
+        payload: dict[str, Any],
+        etag: Optional[str],
+    ) -> MediaCache:
+        now = utcnow()
+        expires_at = now + timedelta(days=self.settings.metadata_ttl_days)
+        ext = payload.get("external_ids") or {}
+        imdb_id = ext.get("imdb_id") or payload.get("imdb_id")
+        tvdb_id = ext.get("tvdb_id")
+        status = payload.get("status")
+        serialized = json.dumps(payload)
+
+        row = await db.get(MediaCache, (tmdb_id, media_type))
+        if row is None:
+            row = MediaCache(
+                tmdb_id=tmdb_id,
+                media_type=media_type,
+                payload_json=serialized,
+                etag=etag,
+                status=status,
+                imdb_id=imdb_id,
+                tvdb_id=tvdb_id,
+                cached_at=now,
+                expires_at=expires_at,
+            )
+            db.add(row)
+        else:
+            row.payload_json = serialized
+            row.etag = etag
+            row.status = status
+            row.imdb_id = imdb_id
+            row.tvdb_id = tvdb_id
+            row.cached_at = now
+            row.expires_at = expires_at
+
+        await self._save_watch_providers_from_payload(db, tmdb_id, media_type, payload)
+        await self._sync_fts(db, media_type, payload)
+        await db.commit()
+        return row
+
+    async def _revalidate_media_background(self, tmdb_id: int, media_type: MediaType) -> None:
+        if not self.tmdb_client.allow_background_calls():
+            return
+        try:
+            async with self.session_factory() as db:
+                row = await db.get(MediaCache, (tmdb_id, media_type))
+                if row is None:
+                    return
+                resp = await self.tmdb_client.get_json(
+                    f"/{media_type}/{tmdb_id}",
+                    params={"append_to_response": APPEND_DETAIL_PARAMS},
+                    etag=row.etag,
+                )
+                now = utcnow()
+                if resp.not_modified:
+                    row.cached_at = now
+                    row.expires_at = now + timedelta(days=self.settings.metadata_ttl_days)
+                    if resp.etag:
+                        row.etag = resp.etag
+                    await db.commit()
+                elif resp.data is not None:
+                    await self._upsert_media_cache(db, tmdb_id, media_type, resp.data, resp.etag)
+        except Exception as exc:
+            logger.debug("Background media revalidation skipped for %s/%s: %s", media_type, tmdb_id, exc)
+
+    async def _get_watch_providers(
+        self,
+        db: AsyncSession,
+        tmdb_id: int,
+        media_type: MediaType,
+        country: str,
+        payload_fallback: dict[str, Any],
+    ) -> WatchProviderCountry:
+        cc = country.upper()
+        now = utcnow()
+        cached_wp = await db.get(WatchProvidersCache, (tmdb_id, media_type, cc))
+        if cached_wp is not None:
+            exp = ensure_utc(cached_wp.expires_at)
+            if exp and exp > now:
+                return _extract_provider_country(cc, json.loads(cached_wp.payload_json))
+
+        # Lazy refresh watch providers if expired/missing and TMDB is configured
+        if self.tmdb_client.allow_background_calls() and cached_wp is not None:
+            try:
+                resp = await self.tmdb_client.get_json(f"/{media_type}/{tmdb_id}/watch/providers")
+                if resp.data:
+                    await self._save_watch_providers_from_payload(db, tmdb_id, media_type, {"watch/providers": resp.data})
+                    await db.commit()
+                    raw = ((resp.data.get("results") or {}).get(cc))
+                    return _extract_provider_country(cc, raw)
+            except Exception as exc:
+                logger.debug("Lazy watch provider refresh failed: %s", exc)
+                if cached_wp is not None:
+                    return _extract_provider_country(cc, json.loads(cached_wp.payload_json))
+
+        raw_from_detail = ((payload_fallback.get("watch/providers") or {}).get("results") or {}).get(cc)
+        return _extract_provider_country(cc, raw_from_detail)
+
+    async def _compute_cast_cross_references(
+        self,
+        db: AsyncSession,
+        user_id: int,
+        current_tmdb_id: int,
+        current_media_type: MediaType,
+        cast_ids: set[int],
+        crew_ids: set[int],
+    ) -> dict[int, list[SharedLibraryTitle]]:
+        target_ids = cast_ids | crew_ids
+        if not target_ids or user_id <= 0:
+            return {}
+
+        stmt = (
+            select(
+                UserLibrary.tmdb_id,
+                UserLibrary.media_type,
+                UserLibrary.title,
+                UserLibrary.status,
+                UserLibrary.poster_path,
+                MediaCache.payload_json,
+            )
+            .join(
+                MediaCache,
+                (UserLibrary.tmdb_id == MediaCache.tmdb_id)
+                & (UserLibrary.media_type == MediaCache.media_type),
+            )
+            .where(UserLibrary.user_id == user_id)
+        )
+        rows = (await db.execute(stmt)).all()
+        overlaps: dict[int, list[SharedLibraryTitle]] = {}
+
+        for lib_tmdb_id, lib_media_type, lib_title, lib_status, lib_poster, payload_json in rows:
+            if lib_tmdb_id == current_tmdb_id and lib_media_type == current_media_type:
+                continue
+            try:
+                cached = json.loads(payload_json)
+            except json.JSONDecodeError:
+                continue
+            credits_block = cached.get("credits") or {}
+            seen_in_title: set[int] = set()
+
+            for person in credits_block.get("cast") or []:
+                pid = person.get("id")
+                if pid in target_ids and pid not in seen_in_title:
+                    seen_in_title.add(pid)
+                    overlaps.setdefault(pid, []).append(
+                        SharedLibraryTitle(
+                            tmdb_id=lib_tmdb_id,
+                            media_type=lib_media_type,
+                            title=lib_title,
+                            status=lib_status,
+                            poster_path=lib_poster,
+                            character=person.get("character"),
+                        )
+                    )
+            for person in credits_block.get("crew") or []:
+                pid = person.get("id")
+                if pid in target_ids and pid not in seen_in_title:
+                    seen_in_title.add(pid)
+                    overlaps.setdefault(pid, []).append(
+                        SharedLibraryTitle(
+                            tmdb_id=lib_tmdb_id,
+                            media_type=lib_media_type,
+                            title=lib_title,
+                            status=lib_status,
+                            poster_path=lib_poster,
+                            character=person.get("job"),
+                        )
+                    )
+
+        return overlaps
+
+    async def get_media_detail(
+        self,
+        db: AsyncSession,
+        media_type: MediaType,
+        tmdb_id: int,
+        country: Optional[str] = None,
+        user_id: int = 0,
+    ) -> MediaDetailResponse:
+        cc = (country or self.settings.default_country).upper()
+        now = utcnow()
+        row = await db.get(MediaCache, (tmdb_id, media_type))
+        cache_status = "fresh"
+
+        if row is not None:
+            expires_at = ensure_utc(row.expires_at)
+            if expires_at and now < expires_at:
+                self.tmdb_client.metrics.db_cache_hits += 1
+                cache_status = "fresh"
+            else:
+                self.tmdb_client.metrics.db_stale_hits += 1
+                cache_status = "stale_revalidating"
+                self._schedule_background(self._revalidate_media_background(tmdb_id, media_type))
+        else:
+            resp = await self.tmdb_client.get_json(
+                f"/{media_type}/{tmdb_id}",
+                params={"append_to_response": APPEND_DETAIL_PARAMS},
+            )
+            if resp.data is None:
+                raise ValueError("Empty TMDB detail payload")
+            row = await self._upsert_media_cache(db, tmdb_id, media_type, resp.data, resp.etag)
+            cache_status = "fetched"
+
+        payload: dict[str, Any] = json.loads(row.payload_json)
+        lib_map = await self._library_status_map(db, user_id)
+
+        # Credits + Cast Cross-Reference
+        credits_block = payload.get("credits") or {}
+        raw_cast = (credits_block.get("cast") or [])[:24]
+        raw_crew = [
+            c
+            for c in (credits_block.get("crew") or [])
+            if c.get("job") in ("Director", "Creator", "Showrunner", "Executive Producer", "Writer")
+        ][:12]
+
+        cast_ids = {int(c["id"]) for c in raw_cast if c.get("id")}
+        crew_ids = {int(c["id"]) for c in raw_crew if c.get("id")}
+        overlaps = await self._compute_cast_cross_references(
+            db, user_id, tmdb_id, media_type, cast_ids, crew_ids
+        )
+
+        cast_list = [
+            CastMember(
+                id=int(c["id"]),
+                name=c.get("name", "Unknown"),
+                character=c.get("character"),
+                profile_path=c.get("profile_path"),
+                order=int(c.get("order", 999)),
+                shared_titles=overlaps.get(int(c["id"]), []),
+            )
+            for c in raw_cast
+            if c.get("id")
+        ]
+        crew_list = [
+            CrewMember(
+                id=int(c["id"]),
+                name=c.get("name", "Unknown"),
+                job=c.get("job", ""),
+                department=c.get("department", ""),
+                profile_path=c.get("profile_path"),
+                shared_titles=overlaps.get(int(c["id"]), []),
+            )
+            for c in raw_crew
+            if c.get("id")
+        ]
+
+        # Keywords (TMDB uses `keywords` for movies and `results` for TV)
+        kw_block = payload.get("keywords") or {}
+        raw_kw = kw_block.get("keywords") or kw_block.get("results") or []
+        keywords = [k["name"] for k in raw_kw if isinstance(k, dict) and k.get("name")][:18]
+
+        # Seasons (for TV)
+        seasons = [
+            SeasonSummary(
+                id=s.get("id"),
+                season_number=int(s["season_number"]),
+                name=s.get("name") or f"Season {s['season_number']}",
+                overview=s.get("overview") or "",
+                poster_path=s.get("poster_path"),
+                air_date=s.get("air_date"),
+                episode_count=int(s.get("episode_count") or 0),
+            )
+            for s in (payload.get("seasons") or [])
+            if s.get("season_number") is not None
+        ]
+
+        # Watch providers (14-day TTL)
+        watch_providers = await self._get_watch_providers(db, tmdb_id, media_type, cc, payload)
+
+        # Recommendations
+        rec_raw = (payload.get("recommendations") or {}).get("results") or []
+        recommendations: list[MediaSummary] = []
+        for item in rec_raw[:12]:
+            summary = _summarize_tmdb_item(item, media_type=media_type, library_map=lib_map, source="tmdb")
+            if summary:
+                recommendations.append(summary)
+
+        # External IDs + IMDb local rating if present
+        ext = payload.get("external_ids") or {}
+        imdb_id = ext.get("imdb_id") or payload.get("imdb_id")
+        tvdb_id = ext.get("tvdb_id")
+        imdb_row = await db.get(ImdbRating, imdb_id) if imdb_id else None
+
+        # Library entry
+        lib_entry = None
+        if user_id > 0:
+            lib_stmt = select(UserLibrary).where(
+                UserLibrary.user_id == user_id,
+                UserLibrary.tmdb_id == tmdb_id,
+                UserLibrary.media_type == media_type,
+            )
+            lib_row = (await db.execute(lib_stmt)).scalar_one_or_none()
+            lib_entry = LibraryEntryResponse.model_validate(lib_row, from_attributes=True) if lib_row else None
+
+        # Adaptive accent colors from cached backdrop
+        dominant_hex, muted_hex = await self.image_cache.get_accent_for_path(
+            db, payload.get("backdrop_path") or payload.get("poster_path")
+        )
+
+        release_date = payload.get("release_date") or payload.get("first_air_date")
+        year = release_date[:4] if release_date and len(release_date) >= 4 else None
+
+        return MediaDetailResponse(
+            tmdb_id=tmdb_id,
+            media_type=media_type,
+            title=payload.get("title") or payload.get("name") or "Untitled",
+            original_title=payload.get("original_title") or payload.get("original_name"),
+            tagline=payload.get("tagline") or None,
+            overview=payload.get("overview") or "",
+            status=payload.get("status"),
+            poster_path=payload.get("poster_path"),
+            backdrop_path=payload.get("backdrop_path"),
+            release_date=release_date,
+            year=year,
+            runtime=payload.get("runtime"),
+            episode_run_time=[int(x) for x in (payload.get("episode_run_time") or []) if isinstance(x, (int, float))],
+            number_of_seasons=payload.get("number_of_seasons"),
+            number_of_episodes=payload.get("number_of_episodes"),
+            vote_average=round(float(payload.get("vote_average") or 0.0), 1),
+            vote_count=int(payload.get("vote_count") or 0),
+            imdb_rating=imdb_row.average_rating if imdb_row else None,
+            imdb_votes=imdb_row.num_votes if imdb_row else None,
+            genres=[g["name"] for g in (payload.get("genres") or []) if isinstance(g, dict) and g.get("name")],
+            keywords=keywords,
+            origin_country=list(payload.get("origin_country") or []),
+            original_language=payload.get("original_language"),
+            networks=[n["name"] for n in (payload.get("networks") or []) if isinstance(n, dict) and n.get("name")],
+            external_ids=ExternalIds(imdb_id=imdb_id, tvdb_id=tvdb_id),
+            cast=cast_list,
+            crew=crew_list,
+            seasons=seasons,
+            watch_providers=watch_providers,
+            recommendations=recommendations,
+            binge_metrics=_compute_binge_metrics(media_type, payload),
+            accent=BackdropAccent(dominant_hex=dominant_hex, muted_hex=muted_hex),
+            library_entry=lib_entry,
+            cache_status=cache_status,  # type: ignore[arg-type]
+            cached_at=ensure_utc(row.cached_at) or now,
+            expires_at=ensure_utc(row.expires_at) or now,
+        )
+
+    async def _revalidate_season_background(self, tmdb_id: int, season_number: int) -> None:
+        if not self.tmdb_client.allow_background_calls():
+            return
+        try:
+            async with self.session_factory() as db:
+                row = await db.get(SeasonCache, (tmdb_id, season_number))
+                if row is None:
+                    return
+                resp = await self.tmdb_client.get_json(
+                    f"/tv/{tmdb_id}/season/{season_number}",
+                    etag=row.etag,
+                )
+                now = utcnow()
+                if resp.not_modified:
+                    row.cached_at = now
+                    row.expires_at = now + timedelta(days=self.settings.metadata_ttl_days)
+                    if resp.etag:
+                        row.etag = resp.etag
+                    await db.commit()
+                elif resp.data is not None:
+                    row.payload_json = json.dumps(resp.data)
+                    row.etag = resp.etag
+                    row.cached_at = now
+                    row.expires_at = now + timedelta(days=self.settings.metadata_ttl_days)
+                    await db.commit()
+        except Exception as exc:
+            logger.debug("Background season revalidation skipped: %s", exc)
+
+    async def get_season_detail(
+        self, db: AsyncSession, tmdb_id: int, season_number: int
+    ) -> SeasonDetailResponse:
+        now = utcnow()
+        # Ensure parent media_cache exists for FK integrity
+        parent = await db.get(MediaCache, (tmdb_id, "tv"))
+        if parent is None:
+            await self.get_media_detail(db, "tv", tmdb_id)
+
+        row = await db.get(SeasonCache, (tmdb_id, season_number))
+        cache_status = "fresh"
+
+        if row is not None:
+            exp = ensure_utc(row.expires_at)
+            if exp and now < exp:
+                self.tmdb_client.metrics.db_cache_hits += 1
+                cache_status = "fresh"
+            else:
+                self.tmdb_client.metrics.db_stale_hits += 1
+                cache_status = "stale_revalidating"
+                self._schedule_background(self._revalidate_season_background(tmdb_id, season_number))
+        else:
+            resp = await self.tmdb_client.get_json(f"/tv/{tmdb_id}/season/{season_number}")
+            if resp.data is None:
+                raise ValueError("Empty TMDB season payload")
+            expires_at = now + timedelta(days=self.settings.metadata_ttl_days)
+            row = SeasonCache(
+                tmdb_id=tmdb_id,
+                season_number=season_number,
+                media_type="tv",
+                payload_json=json.dumps(resp.data),
+                etag=resp.etag,
+                cached_at=now,
+                expires_at=expires_at,
+            )
+            db.add(row)
+            await db.commit()
+            cache_status = "fetched"
+
+        payload = json.loads(row.payload_json)
+        episodes = [
+            EpisodeItem(
+                id=int(ep["id"]),
+                episode_number=int(ep["episode_number"]),
+                season_number=int(ep.get("season_number", season_number)),
+                name=ep.get("name") or f"Episode {ep['episode_number']}",
+                overview=ep.get("overview") or "",
+                air_date=ep.get("air_date"),
+                runtime=ep.get("runtime"),
+                still_path=ep.get("still_path"),
+                vote_average=round(float(ep.get("vote_average") or 0.0), 1),
+            )
+            for ep in (payload.get("episodes") or [])
+        ]
+
+        return SeasonDetailResponse(
+            tmdb_id=tmdb_id,
+            season_number=season_number,
+            name=payload.get("name") or f"Season {season_number}",
+            overview=payload.get("overview") or "",
+            air_date=payload.get("air_date"),
+            poster_path=payload.get("poster_path"),
+            episodes=episodes,
+            cache_status=cache_status,  # type: ignore[arg-type]
+        )
+
+    async def get_person_detail(
+        self, db: AsyncSession, person_id: int, user_id: int = 0
+    ) -> PersonDetailResponse:
+        now = utcnow()
+        row = await db.get(PersonCache, person_id)
+        cache_status = "fresh"
+
+        if row is not None:
+            exp = ensure_utc(row.expires_at)
+            if exp and now < exp:
+                self.tmdb_client.metrics.db_cache_hits += 1
+                cache_status = "fresh"
+            else:
+                self.tmdb_client.metrics.db_stale_hits += 1
+                cache_status = "stale_revalidating"
+        else:
+            resp = await self.tmdb_client.get_json(
+                f"/person/{person_id}",
+                params={"append_to_response": "combined_credits"},
+            )
+            if resp.data is None:
+                raise ValueError("Empty TMDB person payload")
+            expires_at = now + timedelta(days=self.settings.metadata_ttl_days)
+            row = PersonCache(
+                person_id=person_id,
+                payload_json=json.dumps(resp.data),
+                etag=resp.etag,
+                cached_at=now,
+                expires_at=expires_at,
+            )
+            db.add(row)
+            await db.commit()
+            cache_status = "fetched"
+
+        payload = json.loads(row.payload_json)
+        lib_map = await self._library_status_map(db, user_id)
+
+        combined = payload.get("combined_credits") or {}
+        raw_credits = (combined.get("cast") or []) + (combined.get("crew") or [])
+        seen: set[tuple[int, str]] = set()
+        credits: list[PersonCreditItem] = []
+
+        # Sort by popularity / vote count so top works appear first
+        raw_credits.sort(key=lambda x: float(x.get("popularity") or 0.0), reverse=True)
+        for c in raw_credits:
+            mtype = c.get("media_type")
+            if mtype not in ("movie", "tv") or not c.get("id"):
+                continue
+            key = (int(c["id"]), mtype)
+            if key in seen:
+                continue
+            seen.add(key)
+            lib_status = lib_map.get(key)
+            credits.append(
+                PersonCreditItem(
+                    tmdb_id=key[0],
+                    media_type=mtype,
+                    title=c.get("title") or c.get("name") or "Untitled",
+                    character_or_job=c.get("character") or c.get("job"),
+                    poster_path=c.get("poster_path"),
+                    release_date=c.get("release_date") or c.get("first_air_date"),
+                    vote_average=round(float(c.get("vote_average") or 0.0), 1),
+                    in_library=lib_status is not None,
+                    library_status=lib_status,
+                )
+            )
+
+        # Bubble library overlap items to top while preserving relative prominence
+        credits.sort(key=lambda item: (0 if item.in_library else 1))
+        overlap_count = sum(1 for c in credits if c.in_library)
+
+        return PersonDetailResponse(
+            id=person_id,
+            name=payload.get("name", "Unknown"),
+            biography=payload.get("biography") or "",
+            birthday=payload.get("birthday"),
+            place_of_birth=payload.get("place_of_birth"),
+            known_for_department=payload.get("known_for_department"),
+            profile_path=payload.get("profile_path"),
+            credits=credits[:48],
+            library_overlap_count=overlap_count,
+            cache_status=cache_status,  # type: ignore[arg-type]
+        )
+
+    async def search_local_fts(
+        self, db: AsyncSession, query: str, user_id: int = 0, limit: int = 12
+    ) -> list[MediaSummary]:
+        tokens = ["".join(ch for ch in tok if ch.isalnum()) for tok in query.strip().split()]
+        tokens = [t for t in tokens if t]
+        if not tokens:
+            return []
+        fts_query = " AND ".join(f"{t}*" for t in tokens)
+        lib_map = await self._library_status_map(db, user_id)
+
+        rows = (
+            await db.execute(
+                text(
+                    """
+                    SELECT tmdb_id, media_type, title, original_title, overview, genres, year, poster_path, vote_average
+                    FROM media_fts
+                    WHERE media_fts MATCH :q
+                    ORDER BY rank
+                    LIMIT :limit
+                    """
+                ),
+                {"q": fts_query, "limit": limit},
+            )
+        ).all()
+
+        results: list[MediaSummary] = []
+        for tmdb_id_str, mtype, title, orig, overview, genres_str, year, poster, vote_avg in rows:
+            tid = int(tmdb_id_str)
+            lib_status = lib_map.get((tid, mtype))
+            results.append(
+                MediaSummary(
+                    tmdb_id=tid,
+                    media_type=mtype,
+                    title=title,
+                    original_title=orig or None,
+                    overview=overview or "",
+                    poster_path=poster or None,
+                    year=year or None,
+                    vote_average=float(vote_avg or 0.0),
+                    genres=[g.strip() for g in (genres_str or "").split(",") if g.strip()],
+                    in_library=lib_status is not None,
+                    library_status=lib_status,
+                    source="local_fts",
+                )
+            )
+        return results
+
+    async def search_media(
+        self,
+        db: AsyncSession,
+        query: str,
+        page: int = 1,
+        local_only: bool = False,
+        user_id: int = 0,
+    ) -> SearchResponse:
+        local_results = await self.search_local_fts(db, query, user_id=user_id)
+        remote_results: list[MediaSummary] = []
+        notice: Optional[str] = None
+
+        if not local_only and query.strip():
+            if not self.settings.tmdb_configured:
+                notice = "TMDB_API_KEY is not configured. Showing local FTS5 cached matches only."
+            else:
+                try:
+                    resp = await self.tmdb_client.get_json(
+                        "/search/multi",
+                        params={"query": query.strip(), "page": page, "include_adult": "false"},
+                        use_search_cache=True,
+                    )
+                    lib_map = await self._library_status_map(db, user_id)
+                    local_keys = {(r.tmdb_id, r.media_type) for r in local_results}
+                    for item in (resp.data or {}).get("results") or []:
+                        summary = _summarize_tmdb_item(item, library_map=lib_map, source="tmdb")
+                        if summary and (summary.tmdb_id, summary.media_type) not in local_keys:
+                            remote_results.append(summary)
+                except TMDBNotConfiguredError:
+                    notice = "TMDB_API_KEY is not configured. Showing local matches."
+
+        return SearchResponse(
+            query=query,
+            local_results=local_results,
+            remote_results=remote_results,
+            tmdb_configured=self.settings.tmdb_configured,
+            notice=notice,
+        )
+
+    async def get_trending(
+        self, db: AsyncSession, media_type: str = "all", time_window: str = "week", user_id: int = 0
+    ) -> TrendingResponse:
+        lib_map = await self._library_status_map(db, user_id)
+
+        if self.settings.tmdb_configured:
+            try:
+                resp = await self.tmdb_client.get_json(
+                    f"/trending/{media_type}/{time_window}",
+                    use_trending_cache=True,
+                )
+                results: list[MediaSummary] = []
+                for item in (resp.data or {}).get("results") or []:
+                    summary = _summarize_tmdb_item(item, library_map=lib_map, source="tmdb")
+                    if summary:
+                        results.append(summary)
+                return TrendingResponse(
+                    results=results,
+                    source="tmdb_cached",
+                    tmdb_configured=True,
+                )
+            except Exception as exc:
+                logger.warning("Trending fetch fell back to local cache: %s", exc)
+
+        # Fallback: recently cached items in SQLite (zero external calls)
+        rows = (
+            await db.execute(
+                select(MediaCache).order_by(MediaCache.cached_at.desc()).limit(24)
+            )
+        ).scalars().all()
+        fallback: list[MediaSummary] = []
+        for row in rows:
+            try:
+                payload = json.loads(row.payload_json)
+            except json.JSONDecodeError:
+                continue
+            summary = _summarize_tmdb_item(
+                payload, media_type=row.media_type, library_map=lib_map, source="cache"  # type: ignore[arg-type]
+            )
+            if summary:
+                fallback.append(summary)
+        return TrendingResponse(
+            results=fallback,
+            source="local_fallback",
+            tmdb_configured=self.settings.tmdb_configured,
+        )

@@ -1,0 +1,147 @@
+import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import { AlertTriangle, Film, Flame, Sparkles, Star, Tv } from "lucide-react";
+import { api, imageProxyUrl, MediaSummary } from "../api/client";
+import { MediaCard, MediaCardSkeleton } from "./MediaCard";
+
+export function HomePage() {
+  const [filter, setFilter] = useState<"all" | "tv" | "movie">("all");
+  const [items, setItems] = useState<MediaSummary[]>([]);
+  const [source, setSource] = useState<"tmdb_cached" | "local_fallback">("tmdb_cached");
+  const [tmdbConfigured, setTmdbConfigured] = useState(true);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    api
+      .trending(filter)
+      .then((res) => {
+        if (!cancelled) {
+          setItems(res.results);
+          setSource(res.source);
+          setTmdbConfigured(res.tmdb_configured);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [filter]);
+
+  const hero = items[0];
+  const heroBackdrop = imageProxyUrl(hero?.backdrop_path, "w1280");
+
+  return (
+    <div className="mx-auto max-w-7xl space-y-10 px-4 py-6 sm:px-6 pb-16">
+      {!tmdbConfigured && (
+        <div className="flex items-start gap-3 rounded-2xl border border-amber-500/35 bg-amber-500/10 p-4 text-sm text-amber-200">
+          <AlertTriangle className="h-5 w-5 shrink-0 text-amber-400 mt-0.5" />
+          <div>
+            <p className="font-semibold">TMDB API Key Not Configured</p>
+            <p className="mt-0.5 text-xs text-amber-200/80">
+              Set <code className="font-mono-tech rounded bg-black/40 px-1.5 py-0.5">TMDB_API_KEY</code> in your{" "}
+              <code className="font-mono-tech rounded bg-black/40 px-1.5 py-0.5">.env</code> file and restart the
+              container to fetch live metadata, OTT badges, and WebP artwork. Local cached titles remain browsable.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Cinema Spotlight Hero */}
+      {loading ? (
+        <div className="h-[340px] w-full rounded-3xl skeleton-shimmer" />
+      ) : hero ? (
+        <section className="relative overflow-hidden rounded-3xl border border-white/10 bg-[#11141D]">
+          {heroBackdrop && (
+            <div className="absolute inset-0">
+              <img src={heroBackdrop} alt="" className="h-full w-full object-cover opacity-45" />
+              <div className="absolute inset-0 bg-gradient-to-r from-[#090A0F] via-[#090A0F]/85 to-transparent" />
+              <div className="absolute inset-0 bg-gradient-to-t from-[#090A0F] via-transparent to-transparent" />
+            </div>
+          )}
+          <div className="relative z-10 max-w-2xl space-y-4 p-7 sm:p-10">
+            <div className="inline-flex items-center gap-2 rounded-full border border-amber-400/30 bg-amber-400/10 px-3 py-1 text-xs font-medium text-amber-300">
+              <Sparkles className="h-3.5 w-3.5" />
+              {source === "tmdb_cached" ? "Trending This Week · Cached" : "Local Cache Spotlight"}
+            </div>
+            <h1 className="font-display text-4xl sm:text-5xl tracking-tight text-white">{hero.title}</h1>
+            <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-300">
+              <span className="rounded bg-white/10 px-2 py-0.5 font-mono-tech uppercase">{hero.media_type}</span>
+              {hero.year && <span className="font-mono-tech">{hero.year}</span>}
+              {hero.vote_average > 0 && (
+                <span className="flex items-center gap-1 text-amber-300 font-semibold">
+                  <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
+                  {hero.vote_average.toFixed(1)}
+                </span>
+              )}
+              {hero.genres.slice(0, 3).map((g) => (
+                <span key={g} className="text-zinc-400">
+                  · {g}
+                </span>
+              ))}
+            </div>
+            <p className="line-clamp-3 text-sm leading-relaxed text-zinc-300">{hero.overview}</p>
+            <div className="pt-1">
+              <Link
+                to={`/${hero.media_type}/${hero.tmdb_id}`}
+                className="inline-flex items-center gap-2 rounded-xl bg-amber-400 px-5 py-2.5 text-sm font-semibold text-zinc-950 transition hover:bg-amber-300"
+              >
+                Open Screening Room
+              </Link>
+            </div>
+          </div>
+        </section>
+      ) : (
+        <section className="rounded-3xl border border-dashed border-white/15 bg-[#11141D]/60 p-10 text-center">
+          <p className="text-base font-semibold text-white">Your local TrackTV cache is ready</p>
+          <p className="mt-1 text-sm text-zinc-400">
+            Press <kbd className="font-mono-tech rounded border border-white/15 px-1.5 py-0.5 text-amber-300">/</kbd> to
+            search any movie, TV series, or anime.
+          </p>
+        </section>
+      )}
+
+      {/* Trending Grid */}
+      <section>
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Flame className="h-5 w-5 text-amber-400" />
+            <h2 className="text-xl font-bold text-white">Discover</h2>
+          </div>
+          <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-[#11141D] p-1">
+            {[
+              { id: "all", label: "All", icon: Sparkles },
+              { id: "tv", label: "TV Series", icon: Tv },
+              { id: "movie", label: "Movies", icon: Film },
+            ].map((tab) => {
+              const Icon = tab.icon;
+              const active = filter === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => setFilter(tab.id as "all" | "tv" | "movie")}
+                  className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                    active ? "bg-amber-400 text-zinc-950" : "text-zinc-400 hover:text-white"
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
+          {loading
+            ? Array.from({ length: 12 }).map((_, i) => <MediaCardSkeleton key={i} />)
+            : items.slice(1).map((item) => <MediaCard key={`${item.media_type}-${item.tmdb_id}`} item={item} />)}
+        </div>
+      </section>
+    </div>
+  );
+}

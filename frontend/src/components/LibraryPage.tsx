@@ -1,0 +1,119 @@
+import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import { Bookmark, Film, Trash2, Tv } from "lucide-react";
+import { api, imageProxyUrl, LibraryEntry } from "../api/client";
+
+const FILTERS = ["All", "Watching", "Up Next", "Plan to Watch", "On Hold", "Completed", "Dropped"];
+
+export function LibraryPage() {
+  const [entries, setEntries] = useState<LibraryEntry[]>([]);
+  const [filter, setFilter] = useState("All");
+  const [loading, setLoading] = useState(true);
+
+  const load = () => {
+    setLoading(true);
+    api
+      .library()
+      .then(setEntries)
+      .catch(() => {})
+      .finally(() => setLoading(false));
+  };
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  const filtered = filter === "All" ? entries : entries.filter((e) => e.status === filter);
+
+  const handleRemove = async (e: LibraryEntry) => {
+    await api.removeLibrary(e.media_type, e.tmdb_id);
+    setEntries((prev) => prev.filter((item) => item.id !== e.id));
+  };
+
+  return (
+    <div className="mx-auto max-w-7xl space-y-6 px-4 py-8 sm:px-6 pb-16">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="flex items-center gap-2.5 text-2xl font-bold text-white">
+            <Bookmark className="h-6 w-6 text-amber-400" />
+            Permanent Library
+          </h1>
+          <p className="mt-1 text-sm text-zinc-400">
+            Stored permanently in <code className="font-mono-tech text-zinc-300">user_library</code> — independent of
+            175-day metadata caches and powering Cast Cross-Reference.
+          </p>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap gap-1.5">
+        {FILTERS.map((f) => (
+          <button
+            key={f}
+            onClick={() => setFilter(f)}
+            className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+              filter === f
+                ? "bg-amber-400 text-zinc-950"
+                : "border border-white/10 bg-[#11141D] text-zinc-300 hover:text-white"
+            }`}
+          >
+            {f}
+            {f === "All" ? ` (${entries.length})` : ` (${entries.filter((e) => e.status === f).length})`}
+          </button>
+        ))}
+      </div>
+
+      {loading ? (
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-4">
+          {Array.from({ length: 5 }).map((_, idx) => (
+            <div key={idx} className="aspect-[2/3] rounded-2xl skeleton-shimmer" />
+          ))}
+        </div>
+      ) : filtered.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-white/10 bg-[#11141D]/60 p-12 text-center text-sm text-zinc-400">
+          No titles in this status yet. Open any movie or show and press{" "}
+          <kbd className="font-mono-tech rounded border border-white/15 px-1.5 py-0.5 text-amber-300">m</kbd> to add it.
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
+          {filtered.map((item) => {
+            const poster = imageProxyUrl(item.poster_path, "w342");
+            return (
+              <div
+                key={item.id}
+                className="group relative flex flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#11141D]"
+              >
+                <Link to={`/${item.media_type}/${item.tmdb_id}`} className="relative aspect-[2/3] bg-zinc-900">
+                  {poster ? (
+                    <img src={poster} alt={item.title} className="h-full w-full object-cover" loading="lazy" />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center text-zinc-600">
+                      {item.media_type === "tv" ? <Tv className="h-8 w-8" /> : <Film className="h-8 w-8" />}
+                    </div>
+                  )}
+                  <span className="absolute left-2 top-2 rounded-md bg-amber-400/90 px-2 py-0.5 text-[10px] font-bold text-zinc-950">
+                    {item.status}
+                  </span>
+                </Link>
+                <div className="flex items-center justify-between gap-2 p-3">
+                  <Link
+                    to={`/${item.media_type}/${item.tmdb_id}`}
+                    className="truncate text-sm font-semibold text-white hover:text-amber-300"
+                  >
+                    {item.title}
+                  </Link>
+                  <button
+                    onClick={() => void handleRemove(item)}
+                    className="shrink-0 rounded p-1 text-zinc-500 transition hover:bg-red-500/15 hover:text-red-300"
+                    aria-label={`Remove ${item.title}`}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

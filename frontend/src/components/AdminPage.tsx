@@ -1,0 +1,581 @@
+import { FormEvent, useEffect, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import {
+  AlertTriangle,
+  Check,
+  Edit3,
+  Eye,
+  KeyRound,
+  Plus,
+  Shield,
+  ShieldAlert,
+  Trash2,
+  UserCheck,
+  UserPlus,
+  Users,
+  UserX,
+  X,
+} from "lucide-react";
+import { AdminUserSummary, api, UserProfile } from "../api/client";
+
+const AVATAR_COLORS = ["#F59E0B", "#38BDF8", "#A78BFA", "#34D399", "#FB7185", "#F97316"];
+const COUNTRIES = ["IN", "US", "GB", "CA", "AU", "DE", "JP"];
+
+interface AdminPageProps {
+  currentUser: UserProfile;
+  onImpersonated: (u: UserProfile) => void;
+}
+
+export function AdminPage({ currentUser, onImpersonated }: AdminPageProps) {
+  const navigate = useNavigate();
+  const [users, setUsers] = useState<AdminUserSummary[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+
+  // Create User form
+  const [showCreate, setShowCreate] = useState(false);
+  const [newUsername, setNewUsername] = useState("");
+  const [newDisplayName, setNewDisplayName] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [newPin, setNewPin] = useState("");
+  const [newRole, setNewRole] = useState<"member" | "admin">("member");
+  const [newColor, setNewColor] = useState("#38BDF8");
+  const [newCountry, setNewCountry] = useState("IN");
+  const [creating, setCreating] = useState(false);
+
+  // Edit User modal
+  const [editing, setEditing] = useState<AdminUserSummary | null>(null);
+  const [editDisplayName, setEditDisplayName] = useState("");
+  const [editRole, setEditRole] = useState<"member" | "admin">("member");
+  const [editCountry, setEditCountry] = useState("IN");
+  const [editColor, setEditColor] = useState("#38BDF8");
+  const [editPassword, setEditPassword] = useState("");
+  const [editPin, setEditPin] = useState("");
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  const notify = (msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => setToast(null), 2800);
+  };
+
+  const loadUsers = () => {
+    setLoading(true);
+    setError(null);
+    api
+      .adminUsers()
+      .then(setUsers)
+      .catch((err) => setError(err instanceof Error ? err.message : "Failed to load users"))
+      .finally(() => setLoading(false));
+  };
+
+  useEffect(() => {
+    loadUsers();
+  }, []);
+
+  const handleCreate = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setCreating(true);
+    try {
+      const created = await api.adminCreateUser({
+        username: newUsername.trim(),
+        display_name: newDisplayName.trim(),
+        password: newPassword || undefined,
+        pin: newPin || undefined,
+        role: newRole,
+        avatar_color: newColor,
+        preferred_country: newCountry,
+        spoiler_shield: true,
+      });
+      setUsers((prev) => [...prev, created]);
+      setNewUsername("");
+      setNewDisplayName("");
+      setNewPassword("");
+      setNewPin("");
+      setShowCreate(false);
+      notify(`Created user @${created.username}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to create user");
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const openEdit = (u: AdminUserSummary) => {
+    setEditing(u);
+    setEditDisplayName(u.display_name);
+    setEditRole(u.role);
+    setEditCountry(u.preferred_country);
+    setEditColor(u.avatar_color);
+    setEditPassword("");
+    setEditPin("");
+    setError(null);
+  };
+
+  const handleSaveEdit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!editing) return;
+    setSavingEdit(true);
+    setError(null);
+    try {
+      const updated = await api.adminUpdateUser(editing.id, {
+        display_name: editDisplayName.trim(),
+        role: editRole,
+        preferred_country: editCountry,
+        avatar_color: editColor,
+        password: editPassword || undefined,
+        pin: editPin || undefined,
+      });
+      setUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
+      setEditing(null);
+      notify(`Updated @${updated.username}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Update failed");
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const toggleActive = async (u: AdminUserSummary) => {
+    setError(null);
+    try {
+      const updated = await api.adminUpdateUser(u.id, { is_active: !u.is_active });
+      setUsers((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
+      notify(updated.is_active ? `Reactivated @${updated.username}` : `Suspended @${updated.username}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Status update failed");
+    }
+  };
+
+  const handleDelete = async (u: AdminUserSummary) => {
+    if (!window.confirm(`Permanently delete @${u.username} and all their library data?`)) return;
+    setError(null);
+    try {
+      await api.adminDeleteUser(u.id);
+      setUsers((prev) => prev.filter((x) => x.id !== u.id));
+      notify(`Deleted @${u.username}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Delete failed");
+    }
+  };
+
+  const handleImpersonate = async (u: AdminUserSummary) => {
+    setError(null);
+    try {
+      const res = await api.adminImpersonate(u.id);
+      onImpersonated(res.user);
+      navigate("/");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Impersonation failed");
+    }
+  };
+
+  return (
+    <div className="mx-auto max-w-6xl space-y-8 px-4 py-8 sm:px-6 pb-16">
+      {toast && (
+        <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2 rounded-xl border border-amber-400/40 bg-[#11141D]/95 px-4 py-2.5 text-sm font-medium text-amber-200 shadow-2xl">
+          <Check className="h-4 w-4 text-amber-400" />
+          {toast}
+        </div>
+      )}
+
+      {currentUser.using_default_password && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm text-amber-200">
+          <div className="flex items-center gap-3">
+            <ShieldAlert className="h-5 w-5 shrink-0 text-amber-400" />
+            <div>
+              <p className="font-semibold">Default Admin Password Active</p>
+              <p className="text-xs text-amber-200/80">
+                You are still using the default <code className="font-mono-tech">tracktv</code> password. Update it in
+                your profile security settings.
+              </p>
+            </div>
+          </div>
+          <Link
+            to="/profile"
+            className="rounded-xl bg-amber-400 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-amber-300"
+          >
+            Change Password
+          </Link>
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="flex items-center gap-2.5 text-2xl font-bold text-white">
+            <Users className="h-6 w-6 text-amber-400" />
+            Household & Admin Controls
+          </h1>
+          <p className="mt-1 text-sm text-zinc-400">
+            Create household profiles, assign admin roles, reset passwords/PINs, or suspend access.
+          </p>
+        </div>
+        <button
+          onClick={() => {
+            setShowCreate((s) => !s);
+            setError(null);
+          }}
+          className="inline-flex items-center gap-2 rounded-xl bg-amber-400 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-amber-300"
+        >
+          <UserPlus className="h-4 w-4" />
+          {showCreate ? "Close Form" : "Add User"}
+        </button>
+      </div>
+
+      {error && (
+        <div className="flex items-center gap-2 rounded-xl border border-red-500/35 bg-red-500/10 px-4 py-3 text-sm text-red-300">
+          <AlertTriangle className="h-4 w-4 shrink-0" />
+          {error}
+        </div>
+      )}
+
+      {/* Create User Form */}
+      {showCreate && (
+        <form
+          onSubmit={handleCreate}
+          className="rounded-2xl border border-amber-400/30 bg-[#11141D] p-6 space-y-4"
+        >
+          <div className="flex items-center justify-between">
+            <h2 className="flex items-center gap-2 text-base font-semibold text-white">
+              <Plus className="h-4 w-4 text-amber-400" />
+              New Household Account
+            </h2>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-xs text-zinc-400">Username *</label>
+              <input
+                type="text"
+                required
+                value={newUsername}
+                onChange={(e) => setNewUsername(e.target.value)}
+                placeholder="e.g. alex"
+                className="mt-1 w-full rounded-xl border border-white/10 bg-[#090A0F] px-3 py-2 text-sm text-white focus:border-amber-400/60 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-zinc-400">Display Name *</label>
+              <input
+                type="text"
+                required
+                value={newDisplayName}
+                onChange={(e) => setNewDisplayName(e.target.value)}
+                placeholder="e.g. Alex"
+                className="mt-1 w-full rounded-xl border border-white/10 bg-[#090A0F] px-3 py-2 text-sm text-white focus:border-amber-400/60 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-zinc-400">Role</label>
+              <select
+                value={newRole}
+                onChange={(e) => setNewRole(e.target.value as "member" | "admin")}
+                className="mt-1 w-full rounded-xl border border-white/10 bg-[#090A0F] px-3 py-2 text-sm text-white focus:border-amber-400/60 focus:outline-none"
+              >
+                <option value="member">Member (Standard)</option>
+                <option value="admin">Admin (Full Controls)</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs text-zinc-400">Password (min 4 chars)</label>
+              <input
+                type="password"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                placeholder="Optional if PIN is set"
+                className="mt-1 w-full rounded-xl border border-white/10 bg-[#090A0F] px-3 py-2 text-sm text-white focus:border-amber-400/60 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-zinc-400">Quick PIN (4–8 digits)</label>
+              <input
+                type="password"
+                inputMode="numeric"
+                value={newPin}
+                onChange={(e) => setNewPin(e.target.value)}
+                placeholder="Optional quick PIN"
+                className="mt-1 w-full rounded-xl border border-white/10 bg-[#090A0F] px-3 py-2 text-sm text-white focus:border-amber-400/60 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs text-zinc-400">Default OTT Country</label>
+              <select
+                value={newCountry}
+                onChange={(e) => setNewCountry(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-white/10 bg-[#090A0F] px-3 py-2 text-sm text-white focus:border-amber-400/60 focus:outline-none"
+              >
+                {COUNTRIES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-zinc-400">Avatar Color:</span>
+              {AVATAR_COLORS.map((hex) => (
+                <button
+                  key={hex}
+                  type="button"
+                  onClick={() => setNewColor(hex)}
+                  className={`h-6 w-6 rounded-full transition ${
+                    newColor === hex ? "ring-2 ring-white ring-offset-2 ring-offset-[#11141D]" : "opacity-70"
+                  }`}
+                  style={{ backgroundColor: hex }}
+                  aria-label={`Color ${hex}`}
+                />
+              ))}
+            </div>
+            <button
+              type="submit"
+              disabled={creating}
+              className="rounded-xl bg-amber-400 px-5 py-2 text-xs font-semibold text-zinc-950 hover:bg-amber-300 disabled:opacity-60"
+            >
+              {creating ? "Creating..." : "Create User"}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* User List */}
+      {loading ? (
+        <div className="space-y-3">
+          {[1, 2].map((i) => (
+            <div key={i} className="h-20 rounded-2xl skeleton-shimmer" />
+          ))}
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {users.map((u) => {
+            const isSelf = u.id === currentUser.id;
+            return (
+              <div
+                key={u.id}
+                className={`flex flex-wrap items-center justify-between gap-4 rounded-2xl border p-4 transition ${
+                  u.is_active
+                    ? "border-white/10 bg-[#11141D]"
+                    : "border-red-500/20 bg-[#11141D]/60 opacity-75"
+                }`}
+              >
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <div
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-sm font-bold text-zinc-950"
+                    style={{ backgroundColor: u.avatar_color }}
+                  >
+                    {u.display_name.slice(0, 2).toUpperCase()}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-white">{u.display_name}</span>
+                      <span className="font-mono-tech text-xs text-zinc-400">@{u.username}</span>
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold uppercase ${
+                          u.role === "admin"
+                            ? "bg-amber-400/20 text-amber-300"
+                            : "bg-sky-400/15 text-sky-300"
+                        }`}
+                      >
+                        {u.role === "admin" && <Shield className="h-3 w-3" />}
+                        {u.role}
+                      </span>
+                      {!u.is_active && (
+                        <span className="rounded-md bg-red-500/20 px-2 py-0.5 text-[10px] font-bold uppercase text-red-300">
+                          Suspended
+                        </span>
+                      )}
+                      {isSelf && (
+                        <span className="rounded-md bg-white/10 px-2 py-0.5 text-[10px] text-zinc-300">You</span>
+                      )}
+                    </div>
+                    <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-zinc-400">
+                      <span>{u.library_count} library titles</span>
+                      <span>· {u.preferred_country} OTT</span>
+                      <span>
+                        · Auth:{" "}
+                        {[u.has_password && "Password", u.has_pin && "PIN"].filter(Boolean).join(" + ") || "None"}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {!isSelf && u.is_active && (
+                    <button
+                      onClick={() => void handleImpersonate(u)}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-sky-400/35 bg-sky-400/10 px-3 py-1.5 text-xs font-semibold text-sky-300 transition hover:bg-sky-400/20"
+                      title={`Sign in directly as @${u.username}`}
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                      Impersonate
+                    </button>
+                  )}
+                  <button
+                    onClick={() => openEdit(u)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:border-amber-400/40 hover:text-amber-300"
+                  >
+                    <Edit3 className="h-3.5 w-3.5" />
+                    Edit / Reset
+                  </button>
+                  {!isSelf && (
+                    <>
+                      <button
+                        onClick={() => void toggleActive(u)}
+                        className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+                          u.is_active
+                            ? "border-white/10 bg-white/[0.04] text-zinc-300 hover:border-amber-400/40"
+                            : "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                        }`}
+                      >
+                        {u.is_active ? (
+                          <>
+                            <UserX className="h-3.5 w-3.5" /> Suspend
+                          </>
+                        ) : (
+                          <>
+                            <UserCheck className="h-3.5 w-3.5" /> Activate
+                          </>
+                        )}
+                      </button>
+                      <button
+                        onClick={() => void handleDelete(u)}
+                        className="rounded-xl border border-red-500/25 bg-red-500/10 p-1.5 text-red-300 transition hover:bg-red-500/20"
+                        title={`Delete @${u.username}`}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Edit User Modal */}
+      {editing && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          onClick={() => setEditing(null)}
+        >
+          <form
+            onSubmit={handleSaveEdit}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md space-y-4 rounded-3xl border border-white/10 bg-[#11141D] p-6 shadow-2xl"
+          >
+            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+              <h2 className="text-base font-semibold text-white">Edit @{editing.username}</h2>
+              <button
+                type="button"
+                onClick={() => setEditing(null)}
+                className="rounded-lg p-1 text-zinc-400 hover:bg-white/10"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-xs text-zinc-400">Display Name</label>
+              <input
+                type="text"
+                required
+                value={editDisplayName}
+                onChange={(e) => setEditDisplayName(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-white/10 bg-[#090A0F] px-3 py-2 text-sm text-white"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs text-zinc-400">Role</label>
+                <select
+                  value={editRole}
+                  onChange={(e) => setEditRole(e.target.value as "member" | "admin")}
+                  className="mt-1 w-full rounded-xl border border-white/10 bg-[#090A0F] px-3 py-2 text-sm text-white"
+                >
+                  <option value="member">Member</option>
+                  <option value="admin">Admin</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs text-zinc-400">OTT Country</label>
+                <select
+                  value={editCountry}
+                  onChange={(e) => setEditCountry(e.target.value)}
+                  className="mt-1 w-full rounded-xl border border-white/10 bg-[#090A0F] px-3 py-2 text-sm text-white"
+                >
+                  {COUNTRIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs text-zinc-400">Reset Password (leave blank to keep)</label>
+              <input
+                type="password"
+                value={editPassword}
+                onChange={(e) => setEditPassword(e.target.value)}
+                placeholder="New password"
+                className="mt-1 w-full rounded-xl border border-white/10 bg-[#090A0F] px-3 py-2 text-sm text-white"
+              />
+            </div>
+
+            <div>
+              <label className="flex items-center gap-1 text-xs text-zinc-400">
+                <KeyRound className="h-3 w-3" /> Reset Quick PIN (4–8 digits, optional)
+              </label>
+              <input
+                type="password"
+                inputMode="numeric"
+                value={editPin}
+                onChange={(e) => setEditPin(e.target.value)}
+                placeholder="New PIN"
+                className="mt-1 w-full rounded-xl border border-white/10 bg-[#090A0F] px-3 py-2 text-sm text-white"
+              />
+            </div>
+
+            <div className="flex items-center gap-2 pt-1">
+              <span className="text-xs text-zinc-400">Avatar:</span>
+              {AVATAR_COLORS.map((hex) => (
+                <button
+                  key={hex}
+                  type="button"
+                  onClick={() => setEditColor(hex)}
+                  className={`h-6 w-6 rounded-full ${
+                    editColor === hex ? "ring-2 ring-white ring-offset-2 ring-offset-[#11141D]" : "opacity-70"
+                  }`}
+                  style={{ backgroundColor: hex }}
+                />
+              ))}
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditing(null)}
+                className="rounded-xl border border-white/10 px-4 py-2 text-xs font-medium text-zinc-300"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingEdit}
+                className="rounded-xl bg-amber-400 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-amber-300"
+              >
+                {savingEdit ? "Saving..." : "Save Changes"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}

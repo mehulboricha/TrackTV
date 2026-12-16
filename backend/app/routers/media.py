@@ -1,0 +1,210 @@
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.models import MediaCache, User, UserLibrary, utcnow
+from app.db.session import get_db
+from app.schemas.media import (
+    LibraryEntryResponse,
+    LibraryUpsertRequest,
+    MediaDetailResponse,
+    MediaType,
+    PersonDetailResponse,
+    SearchResponse,
+    SeasonDetailResponse,
+    TrendingResponse,
+)
+from app.services.auth import get_current_user, get_optional_user
+from app.services.tmdb_client import TMDBCircuitOpenError, TMDBNotConfiguredError, TMDBUpstreamError
+
+router = APIRouter(prefix="/api", tags=["media"])
+
+
+def _handle_tmdb_error(exc: Exception) -> HTTPException:
+    if isinstance(exc, TMDBNotConfiguredError):
+        return HTTPException(
+            status_code=503,
+            detail="TMDB_API_KEY is not configured. Add it to .env to fetch uncached titles.",
+        )
+    if isinstance(exc, TMDBCircuitOpenError):
+        return HTTPException(
+            status_code=503,
+            detail="TMDB circuit breaker is open due to rate limits. Please retry shortly.",
+        )
+    if isinstance(exc, TMDBUpstreamError):
+        status = 404 if exc.status_code == 404 else 502
+        return HTTPException(status_code=status, detail=str(exc))
+    return HTTPException(status_code=500, detail=str(exc))
+
+
+@router.get("/search", response_model=SearchResponse)
+async def search_titles(
+    request: Request,
+    q: str = Query(default="", max_length=120),
+    page: int = Query(default=1, ge=1, le=20),
+    local_only: bool = Query(default=False),
+    current_user: Optional[User] = Depends(get_optional_user),
+    db: AsyncSession = Depends(get_db),
+) -> SearchResponse:
+    service = request.app.state.media_service
+    uid = current_user.id if current_user else 0
+    try:
+        return await service.search_media(db, query=q, page=page, local_only=local_only, user_id=uid)
+    except (TMDBCircuitOpenError, TMDBUpstreamError) as exc:
+        raise _handle_tmdb_error(exc) from exc
+
+
+@router.get("/discover/trending", response_model=TrendingResponse)
+async def get_trending(
+    request: Request,
+    media_type: str = Query(default="all", pattern="^(all|movie|tv)$"),
+    time_window: str = Query(default="week", pattern="^(day|week)$"),
+    current_user: Optional[User] = Depends(get_optional_user),
+    db: AsyncSession = Depends(get_db),
+) -> TrendingResponse:
+    service = request.app.state.media_service
+    uid = current_user.id if current_user else 0
+    return await service.get_trending(db, media_type=media_type, time_window=time_window, user_id=uid)
+
+
+@router.get("/media/{media_type}/{tmdb_id}", response_model=MediaDetailResponse)
+async def get_media_detail(
+    request: Request,
+    media_type: MediaType,
+    tmdb_id: int,
+    country: str | None = Query(default=None, min_length=2, max_length=2),
+    current_user: Optional[User] = Depends(get_optional_user),
+    db: AsyncSession = Depends(get_db),
+) -> MediaDetailResponse:
+    service = request.app.state.media_service
+    uid = current_user.id if current_user else 0
+    effective_country = country or (current_user.preferred_country if current_user else None)
+    try:
+        return await service.get_media_detail(
+            db, media_type=media_type, tmdb_id=tmdb_id, country=effective_country, user_id=uid
+        )
+    except (TMDBNotConfiguredError, TMDBCircuitOpenError, TMDBUpstreamError) as exc:
+        raise _handle_tmdb_error(exc) from exc
+
+
+@router.get("/media/tv/{tmdb_id}/season/{season_number}", response_model=SeasonDetailResponse)
+async def get_season_detail(
+    request: Request,
+    tmdb_id: int,
+    season_number: int,
+    db: AsyncSession = Depends(get_db),
+) -> SeasonDetailResponse:
+    service = request.app.state.media_service
+    try:
+        return await service.get_season_detail(db, tmdb_id=tmdb_id, season_number=season_number)
+    except (TMDBNotConfiguredError, TMDBCircuitOpenError, TMDBUpstreamError) as exc:
+        raise _handle_tmdb_error(exc) from exc
+
+
+@router.get("/person/{person_id}", response_model=PersonDetailResponse)
+async def get_person_detail(
+    request: Request,
+    person_id: int,
+    current_user: Optional[User] = Depends(get_optional_user),
+    db: AsyncSession = Depends(get_db),
+) -> PersonDetailResponse:
+    service = request.app.state.media_service
+    uid = current_user.id if current_user else 0
+    try:
+        return await service.get_person_detail(db, person_id=person_id, user_id=uid)
+    except (TMDBNotConfiguredError, TMDBCircuitOpenError, TMDBUpstreamError) as exc:
+        raise _handle_tmdb_error(exc) from exc
+
+
+@router.get("/library", response_model=list[LibraryEntryResponse])
+async def list_library(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[LibraryEntryResponse]:
+    rows = (
+        await db.execute(
+            select(UserLibrary)
+            .where(UserLibrary.user_id == current_user.id)
+            .order_by(UserLibrary.updated_at.desc())
+        )
+    ).scalars().all()
+    return [LibraryEntryResponse.model_validate(r, from_attributes=True) for r in rows]
+
+
+@router.post("/library", response_model=LibraryEntryResponse)
+async def upsert_library_entry(
+    body: LibraryUpsertRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> LibraryEntryResponse:
+    cached = await db.get(MediaCache, (body.tmdb_id, body.media_type))
+    stmt = select(UserLibrary).where(
+        UserLibrary.user_id == current_user.id,
+        UserLibrary.tmdb_id == body.tmdb_id,
+        UserLibrary.media_type == body.media_type,
+    )
+    existing = (await db.execute(stmt)).scalar_one_or_none()
+    now = utcnow()
+
+    if existing is None:
+        title = body.title or "Untitled"
+        if title == "Untitled" and cached is not None:
+            import json
+
+            parsed = json.loads(cached.payload_json)
+            title = parsed.get("title") or parsed.get("name") or title
+
+        existing = UserLibrary(
+            user_id=current_user.id,
+            tmdb_id=body.tmdb_id,
+            media_type=body.media_type,
+            imdb_id=cached.imdb_id if cached else None,
+            tvdb_id=cached.tvdb_id if cached else None,
+            title=title,
+            poster_path=body.poster_path,
+            status=body.status,
+            rating=body.rating,
+            notes=body.notes,
+            added_at=now,
+            updated_at=now,
+        )
+        db.add(existing)
+    else:
+        existing.status = body.status
+        if body.title:
+            existing.title = body.title
+        if body.poster_path is not None:
+            existing.poster_path = body.poster_path
+        if body.rating is not None:
+            existing.rating = body.rating
+        if body.notes is not None:
+            existing.notes = body.notes
+        if cached:
+            existing.imdb_id = existing.imdb_id or cached.imdb_id
+            existing.tvdb_id = existing.tvdb_id or cached.tvdb_id
+        existing.updated_at = now
+
+    await db.commit()
+    await db.refresh(existing)
+    return LibraryEntryResponse.model_validate(existing, from_attributes=True)
+
+
+@router.delete("/library/{media_type}/{tmdb_id}", status_code=204)
+async def delete_library_entry(
+    media_type: MediaType,
+    tmdb_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    stmt = select(UserLibrary).where(
+        UserLibrary.user_id == current_user.id,
+        UserLibrary.tmdb_id == tmdb_id,
+        UserLibrary.media_type == media_type,
+    )
+    existing = (await db.execute(stmt)).scalar_one_or_none()
+    if existing:
+        await db.delete(existing)
+        await db.commit()
+    return Response(status_code=204)

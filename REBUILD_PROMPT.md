@@ -1,0 +1,223 @@
+# TrackTV — Complete Project Rebuild Prompt & Living Architecture Specification
+
+> **Purpose:** If the `tracktv` repository or local workspace is ever lost, feed this entire document to an AI coding agent (or follow it directly) to regenerate **TrackTV** cleanly from scratch up to its latest verified state.
+>
+> **Current Milestone:** Phase 1 Complete (Foundation, TMDB Proxy, Multi-User Auth, Admin Controls & Impersonation, Bespoke Cinema UI)
+> **Last Updated:** 2026-12-16
+
+---
+
+## 1. Mission & Hard Guardrails
+
+Build **TrackTV**, a self-hosted, privacy-first TV show, movie, miniseries, and anime tracker inspired by TV Time, targeting **macOS Apple Silicon (`arm64`)** for development and **Raspberry Pi 4 (`linux/arm64`)** for production via single-container Docker Compose.
+
+### Non-Negotiable Guardrails
+1. **Zero Bloat on Pi 4:** Single-container multi-stage Docker build (`node:22-alpine` builds the Vite static bundle -> `python:3.12-slim` runs a single `uvicorn` worker serving both `/api/*` and the compiled static SPA). Never run a separate Node SSR server in production.
+2. **Minimal External API Calls & 175-Day TMDB Cap:** Normal browsing makes **zero** external API calls. All cached metadata (`media_cache`, `season_cache`, `person_cache`) and local WebP image files (`image_cache`) enforce a strict `<= 175-day` TTL (safely under TMDB's 6-month limit).
+3. **Permanent, Portable User Data:** User profiles, libraries, episode logs, custom lists, and IMDb bulk ratings live in permanent SQLite tables strictly decoupled from cached third-party metadata.
+4. **SD Card Wear Reduction:** Persist SQLite WAL DB and WebP image cache under `/data`; mount `/tmp` as `tmpfs` (`64m`) in `docker-compose.yml`.
+
+---
+
+## 2. Repository Structure (Current State)
+
+```text
+tracktv/
+├── .env.example
+├── .gitignore
+├── Dockerfile
+├── docker-compose.yml
+├── REBUILD_PROMPT.md
+├── backend/
+│   ├── alembic.ini
+│   ├── pytest.ini
+│   ├── requirements.txt
+│   ├── alembic/
+│   │   ├── env.py
+│   │   └── versions/
+│   │       ├── 0001_initial_schema.py
+│   │       └── 0002_multi_user_admin.py
+│   ├── app/
+│   │   ├── __init__.py
+│   │   ├── config.py
+│   │   ├── main.py
+│   │   ├── db/
+│   │   │   ├── models.py
+│   │   │   └── session.py
+│   │   ├── schemas/
+│   │   │   ├── auth.py
+│   │   │   └── media.py
+│   │   ├── services/
+│   │   │   ├── auth.py
+│   │   │   ├── image_cache.py
+│   │   │   ├── media_service.py
+│   │   │   └── tmdb_client.py
+│   │   └── routers/
+│   │       ├── admin.py
+│   │       ├── auth.py
+│   │       ├── health.py
+│   │       ├── images.py
+│   │       └── media.py
+│   └── tests/
+│       ├── test_auth_and_admin.py
+│       └── test_tmdb_and_cache.py
+└── frontend/
+    ├── index.html
+    ├── package.json
+    ├── tsconfig.json
+    ├── vite.config.ts
+    └── src/
+        ├── App.tsx
+        ├── index.css
+        ├── main.tsx
+        ├── api/client.ts
+        ├── hooks/useKeyboardShortcuts.ts
+        └── components/
+            ├── AdminPage.tsx
+            ├── CacheStatsPage.tsx
+            ├── DetailPage.tsx
+            ├── HomePage.tsx
+            ├── LibraryPage.tsx
+            ├── LoginPage.tsx
+            ├── Logo.tsx
+            ├── MediaCard.tsx
+            ├── Navbar.tsx
+            ├── PersonModal.tsx
+            ├── ProfilePage.tsx
+            └── ShortcutModal.tsx
+```
+
+---
+
+## 3. Tech Stack & Packaging Specification
+
+- **Backend Dependencies (`backend/requirements.txt`):** `fastapi==0.115.12`, `uvicorn[standard]==0.34.0`, `sqlalchemy==2.0.40`, `aiosqlite==0.21.0`, `alembic==1.15.2`, `pydantic==2.11.3`, `pydantic-settings==2.8.1`, `httpx==0.28.1`, `pillow==11.2.1`, `python-multipart==0.0.20`, `pytest==8.3.5`, `pytest-asyncio==0.26.0`.
+- **Frontend Dependencies (`frontend/package.json`):** React 19, `react-router-dom` v7, `lucide-react`, Tailwind CSS v4 (`@tailwindcss/vite`), TypeScript 5.8, Vite 6.
+- **SQLite Pragmas (applied on every connection in `backend/app/db/session.py` & `alembic/env.py`):**
+  - `PRAGMA journal_mode=WAL;`
+  - `PRAGMA synchronous=NORMAL;`
+  - `PRAGMA foreign_keys=ON;`
+  - `PRAGMA busy_timeout=5000;`
+  - `PRAGMA cache_size=-16000;`
+  - `PRAGMA temp_store=MEMORY;`
+- **Environment Variables (`.env.example`):**
+  - `TMDB_API_KEY` (supports both TMDB v3 API key query param and v4 Bearer token automatically)
+  - `TMDB_RATE_LIMIT_RPS=10`
+  - `DEFAULT_COUNTRY=IN`
+  - `TZ=Asia/Kolkata`
+  - `METADATA_TTL_DAYS=175` (validated `1..175`)
+  - `WATCH_PROVIDERS_TTL_DAYS=14` (`1..30`)
+  - `IMAGE_CACHE_MAX_MB=500`
+  - `IMAGE_CACHE_TTL_DAYS=175` (`1..175`)
+  - `DATA_DIR=/data`, `PORT=8000`, `SECRET_KEY=` (auto-generated 32-byte key saved in `/data/.secret_key` if omitted).
+- **Container Entrypoint:** `alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1 --proxy-headers`.
+
+---
+
+## 4. Database Schema (SQLAlchemy 2.0 + Alembic + FTS5)
+
+### Permanent User Tables (Never Expire)
+- `users`: `id`, `username` (unique), `display_name`, `avatar_color`, `pin_hash`, `password_hash`, `role` (`admin` | `member`), `is_active` (bool), `spoiler_shield` (bool), `preferred_country`, `created_at`.
+  - **Default Admin Seeded on Startup:** username `"tracktv"`, password `"tracktv"`, role `"admin"`, display_name `"TrackTV Admin"` (seeded when no admin exists).
+- `user_library`: `id`, `user_id` (FK `users.id` cascade), `tmdb_id`, `media_type` (`movie` | `tv`), `imdb_id`, `tvdb_id`, `title`, `poster_path`, `status` (`Watching` | `Up Next` | `Plan to Watch` | `On Hold` | `Dropped` | `Completed`), `rating`, `rewatch_count`, `notes`, `added_at`, `updated_at`. Unique `(user_id, tmdb_id, media_type)`.
+- `episode_logs`: `id`, `user_id`, `tmdb_id`, `season_number`, `episode_number`, `watched_at`, `rewatch_number`, `rating`, `reaction_tag`, `favorite_character`, `notes`. Unique `(user_id, tmdb_id, season_number, episode_number, rewatch_number)`.
+- `custom_lists` & `custom_list_items`: prepared for user lists.
+- `imdb_ratings`: `tconst` (PK), `average_rating`, `num_votes`, `updated_at`.
+
+### Cached Metadata Tables (Max 175-Day TTL)
+- `media_cache`: PK `(tmdb_id, media_type)`, `payload_json`, `etag`, `status`, `imdb_id`, `tvdb_id`, `cached_at`, `expires_at`.
+- `season_cache`: PK `(tmdb_id, season_number)`, `media_type`, FK to `media_cache`, `payload_json`, `etag`, `cached_at`, `expires_at`.
+- `watch_providers_cache`: PK `(tmdb_id, media_type, country_code)`, `payload_json`, `cached_at`, `expires_at` (14-day TTL).
+- `person_cache`: PK `person_id`, `payload_json`, `etag`, `cached_at`, `expires_at`.
+- `image_meta`: PK `file_key`, `dominant_hex`, `muted_hex`, `width`, `height`, `size_bytes`, `cached_at`, `expires_at`.
+- `media_fts`: SQLite FTS5 virtual table (`tokenize='unicode61'`) indexing `title`, `original_title`, `overview`, `genres`, `year` with unindexed `tmdb_id`, `media_type`, `poster_path`, `vote_average`.
+
+---
+
+## 5. Core Backend Services & Caching Architecture
+
+1. **`TMDBClient` (`backend/app/services/tmdb_client.py`):**
+   - `TokenBucketRateLimiter`: async token bucket enforcing `TMDB_RATE_LIMIT_RPS`.
+   - Singleflight request coalescing (`_inflight` dict of `asyncio.Future`) deduplicating concurrent API and image CDN calls.
+   - Conditional `If-None-Match` `ETag` support handling `304 Not Modified` to refresh `cached_at`/`expires_at` without re-parsing JSON.
+   - `429` handling honoring `Retry-After` + jittered exponential backoff + circuit breaker (`failure_threshold=5`, `cooldown_seconds=30`).
+   - In-memory `TTLLRUCache`: 20-minute TTL (256 entries) for `/search/multi`, 6-hour TTL (32 entries) for `/trending`.
+
+2. **`MediaService` (`backend/app/services/media_service.py`):**
+   - Single-call enrichment: `append_to_response=credits,keywords,external_ids,recommendations,watch/providers`.
+   - Extracts `imdb_id` & `tvdb_id` for external-app importer matching (`TV Time` `tvdb_id`, `IMDb` `tt...`, `Trakt`, `Letterboxd`).
+   - Stale-While-Revalidate (SWR): serves expired (`>175d`) cache immediately as `stale_revalidating` and runs a background `ETag` revalidation task.
+   - Cast Cross-Reference ("Where Have I Seen Them?"): joins `user_library` (scoped to `current_user.id`) with `media_cache` to surface shared actors/creators across titles in the user's library.
+   - Binge-Time Calculator: computes total episodes, average runtime, total watch time label, `days_at_2h_per_day`, and `weekend_feasible`.
+   - Dual-mode search: instant SQLite `media_fts` prefix matches (`0` API calls) + debounced TMDB search.
+
+3. **`ImageCacheService` (`backend/app/services/image_cache.py`):**
+   - Whitelisted sizes (`w92`, `w154`, `w185`, `w300`, `w342`, `w500`, `w780`, `w1280`, `original`) and strict filename regex preventing path traversal.
+   - Converts/resizes via Pillow (`quality=82`, `method=4`) in `asyncio.to_thread` to `/data/image_cache/{size}_{stem}.webp`.
+   - Samples vibrant `dominant_hex` & `muted_hex` cinema accents stored in `image_meta`.
+   - Enforces `IMAGE_CACHE_MAX_MB` LRU eviction (by `st_atime`) and 175-day max TTL (by `st_mtime`).
+
+4. **Multi-User Auth, Admin Controls & Impersonation (`backend/app/services/auth.py`, `routers/auth.py`, `routers/admin.py`):**
+   - Stdlib `hashlib.scrypt` password/PIN hashing + `HMAC-SHA256` signed `HttpOnly` cookie `tracktv_session` (also accepts `Authorization: Bearer`).
+   - Auth endpoints:
+     - `GET /api/auth/profiles` (active household profile picker)
+     - `POST /api/auth/login` (supports password or 4–8 digit PIN)
+     - `POST /api/auth/logout`
+     - `GET /api/auth/me`, `PATCH /api/auth/me`
+     - `POST /api/auth/stop-impersonate` (verifies cryptographic `imp_by` claim and restores original active admin session)
+   - Admin endpoints (`require_admin`):
+     - `GET /api/admin/users` (list all users + library/episode counts)
+     - `POST /api/admin/users` (create user with password/PIN, role `admin`|`member`, avatar color, country)
+     - `PATCH /api/admin/users/{user_id}` (edit user, reset password/PIN, suspend/activate, guard against self-lockout/last-admin demotion)
+     - `DELETE /api/admin/users/{user_id}` (cannot delete self)
+     - `POST /api/admin/users/{user_id}/impersonate` (issues signed impersonation cookie with `imp_by=admin.id`)
+     - `GET /api/admin/cache-stats` (admin-only telemetry)
+   - Public health endpoint: `GET /api/health`.
+
+---
+
+## 6. Frontend UX & Visual System
+
+- **Aesthetic:** Midnight Screening Room (`#090A0F` canvas, `#11141D` elevated cards, `Instrument Serif` display titles, `Plus Jakarta Sans` UI, `JetBrains Mono` metrics, warm amber `#F59E0B` accent + adaptive backdrop color radial glow on detail pages).
+- **Custom SVG Logo (`Logo.tsx`):** Cinema-frame sprocket mark with pulse trackline.
+- **Keyboard Shortcuts:** `/` focuses search, `m` toggles library status on detail page, `Esc` closes dropdowns/modals, `?` opens shortcut cheat sheet.
+- **Pages:**
+  - `LoginPage.tsx`: Household profile cards + password/PIN login + default `tracktv`/`tracktv` hint.
+  - `HomePage.tsx`: Spotlight hero + Discover grid (`All` / `TV Series` / `Movies`) + skeleton loaders.
+  - `DetailPage.tsx`: Adaptive backdrop glow, OTT streaming badges by country, Binge-Time Calculator, Cast Cross-Reference strip, `PersonModal`, lazy-loaded Seasons & Episodes explorer, Similar recommendations.
+  - `LibraryPage.tsx`: Personal isolated library filtered by status.
+  - `ProfilePage.tsx`: Self-service display name, avatar color, OTT country, password & PIN management.
+  - `AdminPage.tsx`: Default-password security warning, Add User form, user roster with Edit/Reset, Suspend/Activate, Delete, and **Impersonate** button.
+  - `CacheStatsPage.tsx`: Live hit ratio, outbound call count, coalescing/304 saves, circuit breaker state, SQLite row counts, and WebP disk quota meter.
+  - **Impersonation Banner (`App.tsx`):** Persistent top banner when impersonating with one-click **Return to Admin**.
+
+---
+
+## 7. Importer Research Notes (Planned for Phase 3)
+
+Researched real-world backup formats to ensure full feasibility in Phase 3:
+- **TV Time GDPR ZIP:** Contains `tracking-prod-records*.csv` / `shows.json` / `movies.json` / `watchlist.csv` keyed primarily by `tvdb_id` + UTC timestamps -> matches `media_cache.tvdb_id` or TMDB `/find/{tvdb_id}?external_source=tvdb_id`.
+- **IMDb CSV:** Columns `Const` (`tt...`), `Your Rating`, `Date Rated`, `Title`, `Title Type` -> matches `imdb_id` via TMDB `/find/{imdb_id}?external_source=imdb_id`.
+- **Letterboxd ZIP:** `watched.csv`, `diary.csv`, `ratings.csv`, `watchlist.csv`, `reviews.csv`, custom lists.
+- **Trakt Raw Export ZIP:** JSON files for watched history, ratings, watchlist (free for all Trakt users).
+- **Simkl JSON/CSV & MyAnimeList `.xml.gz`:** `<anime>` nodes (`series_animedb_id`, `my_watched_episodes`, `my_score`, `my_status`).
+
+---
+
+## 8. Build & Verification Commands
+
+```bash
+# Build & run backend tests inside ARM64 container
+docker-compose build
+docker run --rm -e PYTHONPATH=/app -v "$(pwd)/backend/tests:/app/tests:ro" -v "$(pwd)/backend/pytest.ini:/app/pytest.ini:ro" tracktv-tracktv:latest python -m pytest -v /app/tests
+
+# Start production single-container stack
+docker-compose up -d --build
+curl -sf http://127.0.0.1:8000/api/health
+```
+
+---
+
+## 9. Phase History Changelog
+
+- **Phase 1 (2026-12-16):** Scaffolded multi-stage ARM64 Dockerfile + Compose (`/data` + `/tmp` tmpfs), SQLite WAL + Alembic (`0001`, `0002`), centralized `TMDBClient` (token-bucket, singleflight, ETag `304`, `429` + circuit breaker, 20m search LRU), WebP image cache with 500MB LRU + accent sampling, SQLite FTS5 instant search, Cast Cross-Reference, Binge Calculator, OTT badges, multi-user scrypt/HMAC-cookie auth (`tracktv`/`tracktv` default admin), full Admin Controls + one-click User Impersonation, and bespoke React/Vite UI. Verified 6/6 pytest + live Docker Compose smoke checks.
