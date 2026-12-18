@@ -6,14 +6,17 @@ import {
   Bookmark,
   Calendar,
   ChevronDown,
+  Clock,
   Compass,
   Database,
   Download,
   Eye,
   EyeOff,
+  Film,
   Globe,
   Keyboard,
   ListPlus,
+  Loader2,
   LogOut,
   Menu,
   Play,
@@ -21,6 +24,7 @@ import {
   Server,
   Shield,
   Sparkles,
+  Tv,
   Upload,
   User as UserIcon,
   Users,
@@ -43,6 +47,20 @@ interface NavbarProps {
 }
 
 const COUNTRIES = ["IN", "US", "GB", "CA", "AU", "DE", "JP"];
+const RECENT_SEARCHES_KEY = "tracktv_recent_searches";
+
+type SearchFilter = "all" | "tv" | "movie" | "local";
+
+function loadRecentSearches(): MediaSummary[] {
+  try {
+    const raw = localStorage.getItem(RECENT_SEARCHES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.slice(0, 5) : [];
+  } catch {
+    return [];
+  }
+}
 
 export function Navbar({
   user,
@@ -57,10 +75,13 @@ export function Navbar({
   closeDropdownSignal,
 }: NavbarProps) {
   const [query, setQuery] = useState("");
+  const [searchFilter, setSearchFilter] = useState<SearchFilter>("all");
   const [results, setResults] = useState<SearchResponse | null>(null);
   const [loadingLocal, setLoadingLocal] = useState(false);
   const [loadingRemote, setLoadingRemote] = useState(false);
   const [open, setOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(-1);
+  const [recentItems, setRecentItems] = useState<MediaSummary[]>(() => loadRecentSearches());
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [moreSheetOpen, setMoreSheetOpen] = useState(false);
 
@@ -133,17 +154,65 @@ export function Navbar({
     };
   }, [query]);
 
+  useEffect(() => {
+    setActiveIndex(-1);
+  }, [query, searchFilter, open]);
+
   const goToItem = (item: MediaSummary) => {
+    setRecentItems((prev) => {
+      const next = [
+        item,
+        ...prev.filter((p) => !(p.tmdb_id === item.tmdb_id && p.media_type === item.media_type)),
+      ].slice(0, 5);
+      try {
+        localStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage quota
+      }
+      return next;
+    });
     setOpen(false);
     setQuery("");
+    setActiveIndex(-1);
     navigate(`/${item.media_type}/${item.tmdb_id}`);
   };
 
+  const filterList = (items: MediaSummary[] | undefined) => {
+    if (!items) return [];
+    if (searchFilter === "tv" || searchFilter === "movie") {
+      return items.filter((item) => item.media_type === searchFilter);
+    }
+    return items;
+  };
+
+  const visibleLocal = filterList(results?.local_results);
+  const visibleRemote = searchFilter === "local" ? [] : filterList(results?.remote_results).slice(0, 8);
+  const keyboardSelectable =
+    query.trim().length > 0 ? [...visibleLocal, ...visibleRemote] : recentItems;
+
+  const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "ArrowDown") {
+      if (!keyboardSelectable.length) return;
+      e.preventDefault();
+      setOpen(true);
+      setActiveIndex((idx) => (idx + 1) % keyboardSelectable.length);
+    } else if (e.key === "ArrowUp") {
+      if (!keyboardSelectable.length) return;
+      e.preventDefault();
+      setOpen(true);
+      setActiveIndex((idx) => (idx <= 0 ? keyboardSelectable.length - 1 : idx - 1));
+    } else if (e.key === "Enter" && open && keyboardSelectable.length > 0) {
+      e.preventDefault();
+      const target = keyboardSelectable[activeIndex >= 0 ? activeIndex : 0];
+      if (target) goToItem(target);
+    }
+  };
+
   const navLinkClass = (path: string) =>
-    `flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm font-medium transition ${
+    `inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 rounded-lg px-3 py-1.5 text-[13px] font-medium transition ${
       location.pathname === path
         ? "bg-amber-400/15 text-amber-300 ring-1 ring-amber-400/30"
-        : "text-zinc-400 hover:bg-white/5 hover:text-zinc-100"
+        : "text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100"
     }`;
 
   const mobileTabClass = (path: string) =>
@@ -153,141 +222,223 @@ export function Navbar({
 
   return (
     <>
-      <header className="sticky top-0 z-40 border-b border-white/[0.07] bg-[#090A0F]/90 backdrop-blur-xl pt-[env(safe-area-inset-top)]">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-3">
-            <Link to="/" className="shrink-0">
-              <Logo />
-            </Link>
-            <nav className="hidden lg:flex items-center gap-0.5">
-              <Link to="/" className={navLinkClass("/")}>
-                <Compass className="h-4 w-4" />
-                Discover
-              </Link>
-              <Link to="/up-next" className={navLinkClass("/up-next")}>
-                <Play className="h-4 w-4" />
-                Up Next
-              </Link>
-              <Link to="/picks" className={navLinkClass("/picks")}>
-                <Sparkles className="h-4 w-4" />
-                Picks
-              </Link>
-              <Link to="/library" className={navLinkClass("/library")}>
-                <Bookmark className="h-4 w-4" />
-                Library
-              </Link>
-              <Link to="/lists" className={navLinkClass("/lists")}>
-                <ListPlus className="h-4 w-4" />
-                Lists
-              </Link>
-              <Link to="/calendar" className={navLinkClass("/calendar")}>
-                <Calendar className="h-4 w-4" />
-                Calendar
-              </Link>
-              <Link to="/stats" className={navLinkClass("/stats")}>
-                <BarChart3 className="h-4 w-4" />
-                Stats
-              </Link>
-              <Link to="/import" className={navLinkClass("/import")}>
-                <Upload className="h-4 w-4" />
-                Import
-              </Link>
-            </nav>
-          </div>
+      <header className="sticky top-0 z-40 border-b border-white/[0.08] bg-[#090A0F]/92 backdrop-blur-xl pt-[env(safe-area-inset-top)]">
+        {/* Tier 1: Brand + Spacious Command Search Bar + Region/Controls/Profile */}
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-2.5 px-4 py-2.5 sm:px-6 md:flex-nowrap">
+          <Link to="/" className="order-1 shrink-0">
+            <Logo />
+          </Link>
 
-          {/* Global Instant Dual-Mode Search */}
-          <div ref={containerRef} className="relative flex-1 max-w-md">
+          {/* Global Instant Dual-Mode Command Search (Full-width on mobile, spacious centered bar on tablet/desktop) */}
+          <div
+            ref={containerRef}
+            className="order-3 relative w-full md:order-2 md:flex-1 md:max-w-2xl"
+          >
             <div className="relative flex items-center">
-              <Search className="pointer-events-none absolute left-3.5 h-4 w-4 text-zinc-400" />
+              <Search className="pointer-events-none absolute left-4 h-4 w-4 text-amber-400/80" />
               <input
                 ref={searchInputRef}
                 type="text"
                 value={query}
                 onFocus={() => setOpen(true)}
+                onKeyDown={handleSearchKeyDown}
                 onChange={(e) => {
                   setQuery(e.target.value);
                   setOpen(true);
                 }}
-                placeholder="Search shows, movies..."
-                className="w-full rounded-xl border border-white/10 bg-[#11141D] py-2 pl-10 pr-10 text-sm text-white placeholder-zinc-500 transition focus:border-amber-400/60 focus:outline-none focus:ring-2 focus:ring-amber-400/20"
+                placeholder="Search shows, movies, or instant local cache..."
+                className="h-10 md:h-11 w-full rounded-2xl border border-white/12 bg-[#11141D]/95 pl-11 pr-20 text-sm text-white placeholder-zinc-400 shadow-inner shadow-black/30 transition focus:border-amber-400/70 focus:bg-[#141824] focus:outline-none focus:ring-2 focus:ring-amber-400/20"
               />
-              {query ? (
-                <button
-                  onClick={() => {
-                    setQuery("");
-                    setResults(null);
-                    searchInputRef.current?.focus();
-                  }}
-                  className="absolute right-2.5 rounded p-1 text-zinc-400 hover:bg-white/10 hover:text-white"
-                  aria-label="Clear search"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              ) : (
-                <kbd className="pointer-events-none absolute right-2.5 hidden sm:inline-block rounded border border-white/15 bg-white/5 px-1.5 py-0.5 font-mono-tech text-[11px] text-zinc-400">
-                  /
-                </kbd>
-              )}
+              <div className="absolute right-3 flex items-center gap-1.5">
+                {(loadingLocal || loadingRemote) && query.trim().length > 0 && (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-400" />
+                )}
+                {query ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuery("");
+                      setResults(null);
+                      searchInputRef.current?.focus();
+                    }}
+                    className="rounded-lg p-1 text-zinc-400 hover:bg-white/10 hover:text-white"
+                    aria-label="Clear search"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                ) : (
+                  <kbd className="pointer-events-none hidden sm:inline-flex items-center rounded-md border border-white/15 bg-white/[0.06] px-2 py-0.5 font-mono-tech text-[11px] text-zinc-300">
+                    /
+                  </kbd>
+                )}
+              </div>
             </div>
 
-            {open && query.trim().length > 0 && (
-              <div className="absolute left-0 right-0 top-full mt-2 max-h-[75vh] overflow-y-auto rounded-2xl border border-white/10 bg-[#11141D]/98 p-2 shadow-2xl backdrop-blur-xl">
-                {results?.local_results && results.local_results.length > 0 && (
-                  <div className="mb-2">
-                    <div className="flex items-center justify-between px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-emerald-400">
-                      <span className="flex items-center gap-1.5">
-                        <Database className="h-3 w-3" /> Instant Local Cache (0 API Calls)
+            {open && (
+              <div className="absolute left-0 right-0 top-full z-50 mt-2 max-h-[75vh] overflow-y-auto rounded-2xl border border-white/12 bg-[#11141D]/98 p-2.5 shadow-[0_24px_64px_rgba(0,0,0,0.75)] backdrop-blur-xl">
+                {query.trim().length > 0 ? (
+                  <>
+                    {/* Filter Pills */}
+                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] px-1.5 pb-2">
+                      <div className="flex items-center gap-1">
+                        {(
+                          [
+                            { id: "all", label: "All", icon: null },
+                            { id: "tv", label: "TV Shows", icon: Tv },
+                            { id: "movie", label: "Movies", icon: Film },
+                            { id: "local", label: "Cached Only", icon: Database },
+                          ] as const
+                        ).map((tab) => {
+                          const Icon = tab.icon;
+                          const active = searchFilter === tab.id;
+                          return (
+                            <button
+                              key={tab.id}
+                              type="button"
+                              onClick={() => setSearchFilter(tab.id)}
+                              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+                                active
+                                  ? "bg-amber-400/20 text-amber-300 ring-1 ring-amber-400/40"
+                                  : "text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-200"
+                              }`}
+                            >
+                              {Icon && <Icon className="h-3 w-3" />}
+                              {tab.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <span className="hidden sm:inline font-mono-tech text-[10px] text-zinc-500">
+                        ↑↓ navigate · ↵ open
                       </span>
-                      <span className="font-mono-tech text-[10px] text-zinc-500">SQLite FTS5</span>
                     </div>
-                    {results.local_results.map((item) => (
-                      <SearchResultRow
-                        key={`local-${item.media_type}-${item.tmdb_id}`}
-                        item={item}
-                        onSelect={goToItem}
-                      />
-                    ))}
+
+                    {visibleLocal.length > 0 && (
+                      <div className="mb-2">
+                        <div className="flex items-center justify-between px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-emerald-400">
+                          <span className="flex items-center gap-1.5">
+                            <Database className="h-3 w-3" /> Instant Local Cache (0 API Calls)
+                          </span>
+                          <span className="font-mono-tech text-[10px] text-zinc-500">SQLite FTS5</span>
+                        </div>
+                        {visibleLocal.map((item, idx) => (
+                          <SearchResultRow
+                            key={`local-${item.media_type}-${item.tmdb_id}`}
+                            item={item}
+                            highlighted={idx === activeIndex}
+                            onSelect={goToItem}
+                          />
+                        ))}
+                      </div>
+                    )}
+
+                    {searchFilter !== "local" && (
+                      <div>
+                        <div className="flex items-center justify-between px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-amber-400">
+                          <span className="flex items-center gap-1.5">
+                            <Sparkles className="h-3 w-3" /> TMDB Catalog
+                          </span>
+                          {loadingRemote && <span className="text-[10px] text-zinc-400">Searching...</span>}
+                        </div>
+
+                        {results?.notice && (
+                          <p className="mx-3 mb-2 rounded-lg border border-amber-500/20 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                            {results.notice}
+                          </p>
+                        )}
+
+                        {visibleRemote.length > 0 ? (
+                          visibleRemote.map((item, idx) => (
+                            <SearchResultRow
+                              key={`remote-${item.media_type}-${item.tmdb_id}`}
+                              item={item}
+                              highlighted={visibleLocal.length + idx === activeIndex}
+                              onSelect={goToItem}
+                            />
+                          ))
+                        ) : !loadingLocal &&
+                          !loadingRemote &&
+                          visibleLocal.length === 0 ? (
+                          <div className="px-4 py-6 text-center text-sm text-zinc-400">
+                            No matching {searchFilter === "tv" ? "TV shows" : searchFilter === "movie" ? "movies" : "titles"} found for "{query.trim()}".
+                          </div>
+                        ) : null}
+                      </div>
+                    )}
+
+                    {searchFilter === "local" && !loadingLocal && visibleLocal.length === 0 && (
+                      <div className="px-4 py-6 text-center text-sm text-zinc-400">
+                        No cached local matches for "{query.trim()}". Switch to <button type="button" onClick={() => setSearchFilter("all")} className="text-amber-300 underline">All</button> to query TMDB.
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div className="space-y-3 p-1">
+                    {recentItems.length > 0 && (
+                      <div>
+                        <div className="flex items-center justify-between px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                          <span className="flex items-center gap-1.5">
+                            <Clock className="h-3 w-3 text-amber-400" /> Recently Opened
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRecentItems([]);
+                              localStorage.removeItem(RECENT_SEARCHES_KEY);
+                            }}
+                            className="text-[10px] font-medium text-zinc-500 hover:text-zinc-300"
+                          >
+                            Clear
+                          </button>
+                        </div>
+                        {recentItems.map((item, idx) => (
+                          <SearchResultRow
+                            key={`recent-${item.media_type}-${item.tmdb_id}`}
+                            item={item}
+                            highlighted={idx === activeIndex}
+                            onSelect={goToItem}
+                          />
+                        ))}
+                      </div>
+                    )}
+
+                    <div>
+                      <div className="px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                        Quick Jump
+                      </div>
+                      <div className="mt-1 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                        {[
+                          { to: "/up-next", label: "Up Next", icon: Play },
+                          { to: "/picks", label: "Tonight's Pick", icon: Sparkles },
+                          { to: "/library", label: "My Library", icon: Bookmark },
+                          { to: "/calendar", label: "Calendar", icon: Calendar },
+                        ].map((qlink) => {
+                          const Icon = qlink.icon;
+                          return (
+                            <button
+                              key={qlink.to}
+                              type="button"
+                              onClick={() => {
+                                setOpen(false);
+                                navigate(qlink.to);
+                              }}
+                              className="flex items-center gap-2 rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 py-2 text-xs font-medium text-zinc-200 transition hover:border-amber-400/40 hover:bg-amber-400/10 hover:text-amber-200"
+                            >
+                              <Icon className="h-3.5 w-3.5 text-amber-400" />
+                              <span className="truncate">{qlink.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
                   </div>
                 )}
-
-                <div>
-                  <div className="flex items-center justify-between px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-amber-400">
-                    <span className="flex items-center gap-1.5">
-                      <Sparkles className="h-3 w-3" /> TMDB Catalog
-                    </span>
-                    {loadingRemote && <span className="text-[10px] text-zinc-400">Searching...</span>}
-                  </div>
-
-                  {results?.notice && (
-                    <p className="mx-3 mb-2 rounded-lg border border-amber-500/20 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
-                      {results.notice}
-                    </p>
-                  )}
-
-                  {results?.remote_results && results.remote_results.length > 0 ? (
-                    results.remote_results
-                      .slice(0, 8)
-                      .map((item) => (
-                        <SearchResultRow
-                          key={`remote-${item.media_type}-${item.tmdb_id}`}
-                          item={item}
-                          onSelect={goToItem}
-                        />
-                      ))
-                  ) : !loadingLocal &&
-                    !loadingRemote &&
-                    (!results?.local_results || results.local_results.length === 0) ? (
-                    <div className="px-4 py-6 text-center text-sm text-zinc-400">
-                      No matching shows or movies found for "{query.trim()}".
-                    </div>
-                  ) : null}
-                </div>
               </div>
             )}
           </div>
 
           {/* Region, Spoiler Shield & User Menu */}
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="order-2 md:order-3 flex items-center gap-1.5 shrink-0">
             <div className="hidden sm:flex items-center gap-1 rounded-xl border border-white/10 bg-[#11141D] px-2 py-1.5 text-xs text-zinc-300">
               <Globe className="h-3.5 w-3.5 text-amber-400" />
               <select
@@ -407,6 +558,79 @@ export function Navbar({
             </div>
           </div>
         </div>
+
+        {/* Tier 2 (Desktop): Spacious Cinema Navigation Rail */}
+        <div className="hidden lg:block border-t border-white/[0.05] bg-[#0B0D14]/70">
+          <nav
+            aria-label="Primary navigation"
+            className="mx-auto flex max-w-7xl items-center justify-between px-6 py-1.5"
+          >
+            <div className="flex items-center gap-1">
+              <Link to="/" className={navLinkClass("/")}>
+                <Compass className="h-3.5 w-3.5" />
+                Discover
+              </Link>
+              <Link to="/up-next" className={navLinkClass("/up-next")}>
+                <Play className="h-3.5 w-3.5" />
+                Up Next
+              </Link>
+              <Link to="/picks" className={navLinkClass("/picks")}>
+                <Sparkles className="h-3.5 w-3.5" />
+                Picks
+              </Link>
+              <Link to="/library" className={navLinkClass("/library")}>
+                <Bookmark className="h-3.5 w-3.5" />
+                Library
+              </Link>
+
+              <span className="mx-2 h-4 w-px bg-white/10" aria-hidden="true" />
+
+              <Link to="/lists" className={navLinkClass("/lists")}>
+                <ListPlus className="h-3.5 w-3.5" />
+                Lists
+              </Link>
+              <Link to="/calendar" className={navLinkClass("/calendar")}>
+                <Calendar className="h-3.5 w-3.5" />
+                Calendar
+              </Link>
+              <Link to="/stats" className={navLinkClass("/stats")}>
+                <BarChart3 className="h-3.5 w-3.5" />
+                Stats
+              </Link>
+              <Link to="/import" className={navLinkClass("/import")}>
+                <Upload className="h-3.5 w-3.5" />
+                Import
+              </Link>
+            </div>
+
+            <div className="flex items-center gap-2 text-[11px] text-zinc-500">
+              {user.role === "admin" && (
+                <Link
+                  to="/cache"
+                  className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-mono-tech transition ${
+                    location.pathname === "/cache"
+                      ? "bg-sky-400/15 text-sky-300"
+                      : "text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-200"
+                  }`}
+                >
+                  <Activity className="h-3 w-3 text-sky-400" />
+                  Cache Lab
+                </Link>
+              )}
+              <Link
+                to="/integrations"
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 transition ${
+                  location.pathname === "/integrations"
+                    ? "bg-amber-400/15 text-amber-300"
+                    : "text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-200"
+                }`}
+              >
+                <Server className="h-3 w-3 text-amber-400" />
+                Scrobble
+              </Link>
+            </div>
+          </nav>
+        </div>
       </header>
 
       {/* Mobile-First Fixed Bottom Navigation Bar */}
@@ -490,12 +714,25 @@ export function Navbar({
   );
 }
 
-function SearchResultRow({ item, onSelect }: { item: MediaSummary; onSelect: (m: MediaSummary) => void }) {
+function SearchResultRow({
+  item,
+  highlighted = false,
+  onSelect,
+}: {
+  item: MediaSummary;
+  highlighted?: boolean;
+  onSelect: (m: MediaSummary) => void;
+}) {
   const thumb = imageProxyUrl(item.poster_path, "w185");
   return (
     <button
+      type="button"
       onClick={() => onSelect(item)}
-      className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition hover:bg-white/[0.06]"
+      className={`flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition ${
+        highlighted
+          ? "bg-amber-400/15 ring-1 ring-amber-400/40"
+          : "hover:bg-white/[0.06]"
+      }`}
     >
       <div className="h-12 w-8 shrink-0 overflow-hidden rounded-md bg-zinc-800">
         {thumb ? (

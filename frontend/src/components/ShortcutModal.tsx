@@ -7,6 +7,7 @@ interface ShortcutModalProps {
 
 const SHORTCUTS = [
   { key: "/", desc: "Focus global instant search (FTS5 + TMDB)" },
+  { key: "↑ / ↓ / ↵", desc: "Navigate and open search results" },
   { key: "m", desc: "Quick toggle Watched / Watching on detail view" },
   { key: "Esc", desc: "Close search dropdown or modal overlay" },
   { key: "?", desc: "Toggle this keyboard shortcuts reference" },
