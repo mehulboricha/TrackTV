@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 from typing import Optional
+import weakref
 
 from PIL import Image, ImageOps
 from sqlalchemy import select
@@ -100,6 +101,14 @@ class ImageCacheService:
         self.cache_dir = settings.image_cache_dir
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self._prune_lock = asyncio.Lock()
+        self._image_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
+
+    def _get_image_lock(self, file_key: str) -> asyncio.Lock:
+        lock = self._image_locks.get(file_key)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._image_locks[file_key] = lock
+        return lock
 
     def validate_request(self, size: str, filename: str) -> tuple[str, str]:
         if size not in ALLOWED_IMAGE_SIZES:
@@ -140,42 +149,59 @@ class ImageCacheService:
                     meta.muted_hex if meta else None,
                 )
 
-        # Fetch from TMDB CDN via rate-limited + singleflight TMDBClient
-        raw_bytes = await self.tmdb_client.fetch_image_bytes(size, clean_name)
-        max_width = ALLOWED_IMAGE_SIZES[size]
-        webp_bytes, width, height, dominant_hex, muted_hex = await asyncio.to_thread(
-            _convert_to_webp_sync, raw_bytes, max_width
-        )
+        img_lock = self._get_image_lock(file_key)
+        async with img_lock:
+            now = utcnow()
+            if disk_path.exists():
+                stat = disk_path.stat()
+                age_seconds = now.timestamp() - stat.st_mtime
+                if age_seconds < ttl_delta.total_seconds():
+                    os.utime(disk_path, None)
+                    data = await asyncio.to_thread(disk_path.read_bytes)
+                    meta = await cache_db.get(ImageMeta, file_key)
+                    return (
+                        data,
+                        file_key,
+                        meta.dominant_hex if meta else None,
+                        meta.muted_hex if meta else None,
+                    )
 
-        # Write atomically via temp file
-        tmp_path = disk_path.with_suffix(".webp.tmp")
-        await asyncio.to_thread(tmp_path.write_bytes, webp_bytes)
-        await asyncio.to_thread(tmp_path.replace, disk_path)
-
-        expires_at = now + ttl_delta
-        existing_meta = await cache_db.get(ImageMeta, file_key)
-        if existing_meta is None:
-            cache_db.add(
-                ImageMeta(
-                    file_key=file_key,
-                    dominant_hex=dominant_hex,
-                    muted_hex=muted_hex,
-                    width=width,
-                    height=height,
-                    size_bytes=len(webp_bytes),
-                    cached_at=now,
-                    expires_at=expires_at,
-                )
+            # Fetch from TMDB CDN via rate-limited + singleflight TMDBClient
+            raw_bytes = await self.tmdb_client.fetch_image_bytes(size, clean_name)
+            max_width = ALLOWED_IMAGE_SIZES[size]
+            webp_bytes, width, height, dominant_hex, muted_hex = await asyncio.to_thread(
+                _convert_to_webp_sync, raw_bytes, max_width
             )
-        else:
-            existing_meta.dominant_hex = dominant_hex
-            existing_meta.muted_hex = muted_hex
-            existing_meta.width = width
-            existing_meta.height = height
-            existing_meta.size_bytes = len(webp_bytes)
-            existing_meta.cached_at = now
-            existing_meta.expires_at = expires_at
-        await cache_db.commit()
+
+            # Write atomically via temp file
+            tmp_path = disk_path.with_suffix(".webp.tmp")
+            await asyncio.to_thread(tmp_path.write_bytes, webp_bytes)
+            await asyncio.to_thread(tmp_path.replace, disk_path)
+
+            expires_at = now + ttl_delta
+            existing_meta = await cache_db.get(ImageMeta, file_key)
+            if existing_meta is None:
+                cache_db.add(
+                    ImageMeta(
+                        file_key=file_key,
+                        dominant_hex=dominant_hex,
+                        muted_hex=muted_hex,
+                        width=width,
+                        height=height,
+                        size_bytes=len(webp_bytes),
+                        cached_at=now,
+                        expires_at=expires_at,
+                    )
+                )
+            else:
+                existing_meta.dominant_hex = dominant_hex
+                existing_meta.muted_hex = muted_hex
+                existing_meta.width = width
+                existing_meta.height = height
+                existing_meta.size_bytes = len(webp_bytes)
+                existing_meta.cached_at = now
+                existing_meta.expires_at = expires_at
+            await cache_db.commit()
 
         await self.enforce_lru_and_ttl(cache_db)
         return webp_bytes, file_key, dominant_hex, muted_hex

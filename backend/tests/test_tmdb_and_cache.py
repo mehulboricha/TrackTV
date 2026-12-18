@@ -231,9 +231,13 @@ async def test_swr_etag_304_cast_crossref_and_fts5(tmp_path: Path):
 
     try:
         async with session_factory() as db, cache_session_factory() as cache_db:
-            # 1) Cold fetch Breaking Bad (1 outbound call)
-            bb = await service.get_media_detail(db, cache_db, "tv", 1396, country="IN")
-            assert bb.cache_status == "fetched"
+            # 1) Cold fetch Breaking Bad concurrently (e.g. detail + progress) -> 1 outbound call, zero IntegrityError
+            async with session_factory() as db2, cache_session_factory() as cache_db2:
+                bb, bb_concurrent = await asyncio.gather(
+                    service.get_media_detail(db, cache_db, "tv", 1396, country="IN"),
+                    service.get_media_detail(db2, cache_db2, "tv", 1396, country="IN"),
+                )
+            assert {bb.cache_status, bb_concurrent.cache_status} == {"fetched", "fresh"}
             assert bb.external_ids.imdb_id == "tt0903747"
             assert bb.external_ids.tvdb_id == 81189
             assert bb.watch_providers.flatrate[0].provider_name == "Netflix"
@@ -313,10 +317,13 @@ async def test_image_cache_webp_and_lru_eviction(tmp_path: Path):
     image_cache = ImageCacheService(settings=settings, tmdb_client=client)
 
     try:
-        async with cache_session_factory() as cache_db:
-            webp_bytes, file_key, dom_hex, muted_hex = await image_cache.get_or_fetch_webp(
-                cache_db, "w342", "poster_abc.jpg"
+        async with cache_session_factory() as cache_db, cache_session_factory() as cache_db2:
+            res1, res2 = await asyncio.gather(
+                image_cache.get_or_fetch_webp(cache_db, "w342", "poster_abc.jpg"),
+                image_cache.get_or_fetch_webp(cache_db2, "w342", "poster_abc.jpg"),
             )
+            webp_bytes, file_key, dom_hex, muted_hex = res1
+            assert res2[0] == webp_bytes
             assert file_key == "w342_poster_abc.webp"
             assert webp_bytes[:4] == b"RIFF"
             assert dom_hex and dom_hex.startswith("#")

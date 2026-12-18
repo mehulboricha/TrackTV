@@ -3,6 +3,7 @@ from datetime import timedelta
 import json
 import logging
 from typing import Any, Optional
+import weakref
 
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -209,6 +210,20 @@ class MediaService:
         self.session_factory = session_factory
         self.cache_session_factory = cache_session_factory or session_factory
         self._bg_tasks: set[asyncio.Task[Any]] = set()
+        self._media_locks: weakref.WeakValueDictionary[tuple[str, int], asyncio.Lock] = (
+            weakref.WeakValueDictionary()
+        )
+        self._season_locks: weakref.WeakValueDictionary[tuple[int, int], asyncio.Lock] = (
+            weakref.WeakValueDictionary()
+        )
+        self._person_locks: weakref.WeakValueDictionary[int, asyncio.Lock] = weakref.WeakValueDictionary()
+
+    def _get_lock(self, store: weakref.WeakValueDictionary, key: Any) -> asyncio.Lock:
+        lock = store.get(key)
+        if lock is None:
+            lock = asyncio.Lock()
+            store[key] = lock
+        return lock
 
     def _schedule_background(self, coro) -> None:
         task = asyncio.create_task(coro)
@@ -341,24 +356,26 @@ class MediaService:
         if not self.tmdb_client.allow_background_calls():
             return
         try:
-            async with self.cache_session_factory() as cache_db:
-                row = await cache_db.get(MediaCache, (tmdb_id, media_type))
-                if row is None:
-                    return
-                resp = await self.tmdb_client.get_json(
-                    f"/{media_type}/{tmdb_id}",
-                    params={"append_to_response": APPEND_DETAIL_PARAMS},
-                    etag=row.etag,
-                )
-                now = utcnow()
-                if resp.not_modified:
-                    row.cached_at = now
-                    row.expires_at = now + timedelta(days=self.settings.metadata_ttl_days)
-                    if resp.etag:
-                        row.etag = resp.etag
-                    await cache_db.commit()
-                elif resp.data is not None:
-                    await self._upsert_media_cache(cache_db, tmdb_id, media_type, resp.data, resp.etag)
+            media_lock = self._get_lock(self._media_locks, (media_type, tmdb_id))
+            async with media_lock:
+                async with self.cache_session_factory() as cache_db:
+                    row = await cache_db.get(MediaCache, (tmdb_id, media_type))
+                    if row is None:
+                        return
+                    resp = await self.tmdb_client.get_json(
+                        f"/{media_type}/{tmdb_id}",
+                        params={"append_to_response": APPEND_DETAIL_PARAMS},
+                        etag=row.etag,
+                    )
+                    now = utcnow()
+                    if resp.not_modified:
+                        row.cached_at = now
+                        row.expires_at = now + timedelta(days=self.settings.metadata_ttl_days)
+                        if resp.etag:
+                            row.etag = resp.etag
+                        await cache_db.commit()
+                    elif resp.data is not None:
+                        await self._upsert_media_cache(cache_db, tmdb_id, media_type, resp.data, resp.etag)
         except Exception as exc:
             logger.debug("Background media revalidation skipped for %s/%s: %s", media_type, tmdb_id, exc)
 
@@ -489,7 +506,29 @@ class MediaService:
         row = await cache_db.get(MediaCache, (tmdb_id, media_type))
         cache_status = "fresh"
 
-        if row is not None:
+        if row is None:
+            media_lock = self._get_lock(self._media_locks, (media_type, tmdb_id))
+            async with media_lock:
+                row = await cache_db.get(MediaCache, (tmdb_id, media_type))
+                if row is not None:
+                    expires_at = ensure_utc(row.expires_at)
+                    if expires_at and now < expires_at:
+                        self.tmdb_client.metrics.db_cache_hits += 1
+                        cache_status = "fresh"
+                    else:
+                        self.tmdb_client.metrics.db_stale_hits += 1
+                        cache_status = "stale_revalidating"
+                        self._schedule_background(self._revalidate_media_background(tmdb_id, media_type))
+                else:
+                    resp = await self.tmdb_client.get_json(
+                        f"/{media_type}/{tmdb_id}",
+                        params={"append_to_response": APPEND_DETAIL_PARAMS},
+                    )
+                    if resp.data is None:
+                        raise ValueError("Empty TMDB detail payload")
+                    row = await self._upsert_media_cache(cache_db, tmdb_id, media_type, resp.data, resp.etag)
+                    cache_status = "fetched"
+        else:
             expires_at = ensure_utc(row.expires_at)
             if expires_at and now < expires_at:
                 self.tmdb_client.metrics.db_cache_hits += 1
@@ -498,15 +537,6 @@ class MediaService:
                 self.tmdb_client.metrics.db_stale_hits += 1
                 cache_status = "stale_revalidating"
                 self._schedule_background(self._revalidate_media_background(tmdb_id, media_type))
-        else:
-            resp = await self.tmdb_client.get_json(
-                f"/{media_type}/{tmdb_id}",
-                params={"append_to_response": APPEND_DETAIL_PARAMS},
-            )
-            if resp.data is None:
-                raise ValueError("Empty TMDB detail payload")
-            row = await self._upsert_media_cache(cache_db, tmdb_id, media_type, resp.data, resp.etag)
-            cache_status = "fetched"
 
         payload: dict[str, Any] = json.loads(row.payload_json)
         lib_map = await self._library_status_map(db, user_id)
@@ -698,7 +728,37 @@ class MediaService:
         row = await cache_db.get(SeasonCache, (tmdb_id, season_number))
         cache_status = "fresh"
 
-        if row is not None:
+        if row is None:
+            season_lock = self._get_lock(self._season_locks, (tmdb_id, season_number))
+            async with season_lock:
+                row = await cache_db.get(SeasonCache, (tmdb_id, season_number))
+                if row is not None:
+                    exp = ensure_utc(row.expires_at)
+                    if exp and now < exp:
+                        self.tmdb_client.metrics.db_cache_hits += 1
+                        cache_status = "fresh"
+                    else:
+                        self.tmdb_client.metrics.db_stale_hits += 1
+                        cache_status = "stale_revalidating"
+                        self._schedule_background(self._revalidate_season_background(tmdb_id, season_number))
+                else:
+                    resp = await self.tmdb_client.get_json(f"/tv/{tmdb_id}/season/{season_number}")
+                    if resp.data is None:
+                        raise ValueError("Empty TMDB season payload")
+                    expires_at = now + timedelta(days=self.settings.metadata_ttl_days)
+                    row = SeasonCache(
+                        tmdb_id=tmdb_id,
+                        season_number=season_number,
+                        media_type="tv",
+                        payload_json=json.dumps(resp.data),
+                        etag=resp.etag,
+                        cached_at=now,
+                        expires_at=expires_at,
+                    )
+                    cache_db.add(row)
+                    await cache_db.commit()
+                    cache_status = "fetched"
+        else:
             exp = ensure_utc(row.expires_at)
             if exp and now < exp:
                 self.tmdb_client.metrics.db_cache_hits += 1
@@ -707,23 +767,6 @@ class MediaService:
                 self.tmdb_client.metrics.db_stale_hits += 1
                 cache_status = "stale_revalidating"
                 self._schedule_background(self._revalidate_season_background(tmdb_id, season_number))
-        else:
-            resp = await self.tmdb_client.get_json(f"/tv/{tmdb_id}/season/{season_number}")
-            if resp.data is None:
-                raise ValueError("Empty TMDB season payload")
-            expires_at = now + timedelta(days=self.settings.metadata_ttl_days)
-            row = SeasonCache(
-                tmdb_id=tmdb_id,
-                season_number=season_number,
-                media_type="tv",
-                payload_json=json.dumps(resp.data),
-                etag=resp.etag,
-                cached_at=now,
-                expires_at=expires_at,
-            )
-            cache_db.add(row)
-            await cache_db.commit()
-            cache_status = "fetched"
 
         payload = json.loads(row.payload_json)
         episodes = [
@@ -759,7 +802,37 @@ class MediaService:
         row = await cache_db.get(PersonCache, person_id)
         cache_status = "fresh"
 
-        if row is not None:
+        if row is None:
+            person_lock = self._get_lock(self._person_locks, person_id)
+            async with person_lock:
+                row = await cache_db.get(PersonCache, person_id)
+                if row is not None:
+                    exp = ensure_utc(row.expires_at)
+                    if exp and now < exp:
+                        self.tmdb_client.metrics.db_cache_hits += 1
+                        cache_status = "fresh"
+                    else:
+                        self.tmdb_client.metrics.db_stale_hits += 1
+                        cache_status = "stale_revalidating"
+                else:
+                    resp = await self.tmdb_client.get_json(
+                        f"/person/{person_id}",
+                        params={"append_to_response": "combined_credits"},
+                    )
+                    if resp.data is None:
+                        raise ValueError("Empty TMDB person payload")
+                    expires_at = now + timedelta(days=self.settings.metadata_ttl_days)
+                    row = PersonCache(
+                        person_id=person_id,
+                        payload_json=json.dumps(resp.data),
+                        etag=resp.etag,
+                        cached_at=now,
+                        expires_at=expires_at,
+                    )
+                    cache_db.add(row)
+                    await cache_db.commit()
+                    cache_status = "fetched"
+        else:
             exp = ensure_utc(row.expires_at)
             if exp and now < exp:
                 self.tmdb_client.metrics.db_cache_hits += 1
@@ -767,24 +840,6 @@ class MediaService:
             else:
                 self.tmdb_client.metrics.db_stale_hits += 1
                 cache_status = "stale_revalidating"
-        else:
-            resp = await self.tmdb_client.get_json(
-                f"/person/{person_id}",
-                params={"append_to_response": "combined_credits"},
-            )
-            if resp.data is None:
-                raise ValueError("Empty TMDB person payload")
-            expires_at = now + timedelta(days=self.settings.metadata_ttl_days)
-            row = PersonCache(
-                person_id=person_id,
-                payload_json=json.dumps(resp.data),
-                etag=resp.etag,
-                cached_at=now,
-                expires_at=expires_at,
-            )
-            cache_db.add(row)
-            await cache_db.commit()
-            cache_status = "fetched"
 
         payload = json.loads(row.payload_json)
         lib_map = await self._library_status_map(db, user_id)
