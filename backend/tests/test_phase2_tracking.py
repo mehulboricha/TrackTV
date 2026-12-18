@@ -363,11 +363,13 @@ def test_up_next_bulk_watch_rewatch_reactions_and_lists(tmp_path: Path):
             removed = client.delete(f"/api/lists/{list_id}/items/movie/550").json()
             assert removed["items"] == []
             assert client.delete(f"/api/lists/{list_id}").status_code == 204
-            # 8) Returning Series with all regular episodes watched stays Watching & rejects manual Completed
+            # 8) Returning Series: test full-season catch-up (season_number=1 with episode_number omitted) keeps Watching & rejects Completed
             assert client.post(
-                "/api/tracking/episodes/mark-season",
-                json={"tmdb_id": 94997, "season_number": 1, "watched": True},
+                "/api/tracking/episodes/mark-up-to",
+                json={"tmdb_id": 94997, "season_number": 1},
             ).status_code == 200
+            hotd_prog = client.get("/api/tracking/shows/94997/progress").json()
+            assert hotd_prog["watched_regular_count"] == 2
             hotd_lib = next(x for x in client.get("/api/library").json() if x["tmdb_id"] == 94997)
             assert hotd_lib["status"] == "Watching"
             assert client.post(

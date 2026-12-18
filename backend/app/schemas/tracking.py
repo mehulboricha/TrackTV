@@ -81,7 +81,7 @@ class BulkSeasonWatchRequest(BaseModel):
 class MarkUpToHereRequest(BaseModel):
     tmdb_id: int
     season_number: int = Field(ge=1)
-    episode_number: int = Field(ge=1)
+    episode_number: Optional[int] = Field(default=None, ge=1)
 
 
 class RewatchCycleResponse(BaseModel):

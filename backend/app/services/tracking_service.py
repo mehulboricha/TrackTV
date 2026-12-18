@@ -525,7 +525,7 @@ class TrackingService:
             episodes = await self._season_episodes(db, cache_db, req.tmdb_id, s_num, fallback_count)
             for ep in episodes:
                 ep_num = int(ep["episode_number"])
-                if s_num == req.season_number and ep_num > req.episode_number:
+                if req.episode_number is not None and s_num == req.season_number and ep_num > req.episode_number:
                     continue
                 if (s_num, ep_num) not in existing_set:
                     existing_set.add((s_num, ep_num))

@@ -676,10 +676,14 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ tmdb_id: tmdbId, season_number: seasonNumber, watched }),
     }),
-  markUpToHere: (tmdbId: number, seasonNumber: number, episodeNumber: number) =>
+  markUpToHere: (tmdbId: number, seasonNumber: number, episodeNumber?: number) =>
     apiFetch<ShowProgressResponse>("/api/tracking/episodes/mark-up-to", {
       method: "POST",
-      body: JSON.stringify({ tmdb_id: tmdbId, season_number: seasonNumber, episode_number: episodeNumber }),
+      body: JSON.stringify({
+        tmdb_id: tmdbId,
+        season_number: seasonNumber,
+        ...(episodeNumber !== undefined ? { episode_number: episodeNumber } : {}),
+      }),
     }),
   rewatchCycles: (mediaType: MediaType, tmdbId: number) =>
     apiFetch<RewatchCycle[]>(`/api/tracking/rewatch/${mediaType}/${tmdbId}`),

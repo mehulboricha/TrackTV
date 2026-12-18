@@ -21,6 +21,7 @@ import {
   Trash2,
   Tv,
   User,
+  X,
   Zap,
 } from "lucide-react";
 import {
@@ -51,6 +52,19 @@ interface DetailPageProps {
   user: UserProfile;
   onUserUpdated: (u: UserProfile) => void;
 }
+
+type PriorWatchPrompt =
+  | {
+      kind: "episode";
+      ep: EpisodeItem;
+      priorSeasons: number[];
+      priorEpisodesCount: number;
+    }
+  | {
+      kind: "season";
+      seasonNumber: number;
+      priorSeasons: number[];
+    };
 
 const STATUS_OPTIONS: LibraryStatus[] = [
   "Watching",
@@ -83,6 +97,8 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
 
   const [journalEp, setJournalEp] = useState<EpisodeItem | null>(null);
   const [activePersonId, setActivePersonId] = useState<number | null>(null);
+  const [priorWatchPrompt, setPriorWatchPrompt] = useState<PriorWatchPrompt | null>(null);
+  const [applyingPriorWatch, setApplyingPriorWatch] = useState(false);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -228,27 +244,133 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
     }
   };
 
-  const toggleEpisode = async (ep: EpisodeItem, watched: boolean) => {
+  const getPriorUnwatchedSeasons = (targetSeason: number): number[] => {
+    if (!detail || targetSeason <= 1) return [];
+    const incomplete: number[] = [];
+    for (const s of detail.seasons) {
+      if (s.season_number < 1 || s.season_number >= targetSeason || s.episode_count <= 0) {
+        continue;
+      }
+      const sp = progress?.season_progress.find((item) => item.season_number === s.season_number);
+      const watchedCount = sp?.watched_count ?? 0;
+      if (watchedCount < s.episode_count) {
+        incomplete.push(s.season_number);
+      }
+    }
+    return incomplete.sort((a, b) => a - b);
+  };
+
+  const watchSingleEpisode = async (ep: EpisodeItem) => {
     if (!detail) return;
-    const nextProgress = watched
-      ? await api.unwatchEpisode(detail.tmdb_id, ep.season_number, ep.episode_number)
-      : await api.watchEpisode({
-          tmdb_id: detail.tmdb_id,
-          season_number: ep.season_number,
-          episode_number: ep.episode_number,
-        });
+    const nextProgress = await api.watchEpisode({
+      tmdb_id: detail.tmdb_id,
+      season_number: ep.season_number,
+      episode_number: ep.episode_number,
+    });
     setProgress(nextProgress);
     const updatedDetail = await api.detail(validType, tmdbId, country);
     setDetail(updatedDetail);
   };
 
-  const handleMarkSeason = async (watched: boolean) => {
-    if (!detail || selectedSeason === null) return;
-    const nextProgress = await api.markSeason(detail.tmdb_id, selectedSeason, watched);
+  const markSingleSeason = async (seasonNumber: number, watched: boolean) => {
+    if (!detail) return;
+    const nextProgress = await api.markSeason(detail.tmdb_id, seasonNumber, watched);
     setProgress(nextProgress);
     const updatedDetail = await api.detail(validType, tmdbId, country);
     setDetail(updatedDetail);
-    showToast(watched ? `Marked Season ${selectedSeason} watched` : `Cleared Season ${selectedSeason}`);
+    showToast(watched ? `Marked Season ${seasonNumber} watched` : `Cleared Season ${seasonNumber}`);
+  };
+
+  const toggleEpisode = async (ep: EpisodeItem, watched: boolean) => {
+    if (!detail) return;
+    if (watched) {
+      const nextProgress = await api.unwatchEpisode(detail.tmdb_id, ep.season_number, ep.episode_number);
+      setProgress(nextProgress);
+      const updatedDetail = await api.detail(validType, tmdbId, country);
+      setDetail(updatedDetail);
+      return;
+    }
+
+    if (ep.season_number >= 1) {
+      const watchedKeys = new Set(
+        (progress?.watched_episodes ?? []).map((l) => `${l.season_number}-${l.episode_number}`)
+      );
+      const priorSeasons = getPriorUnwatchedSeasons(ep.season_number);
+      const priorEpisodesCount = (seasonData?.episodes ?? []).filter(
+        (prev) =>
+          prev.season_number === ep.season_number &&
+          prev.episode_number >= 1 &&
+          prev.episode_number < ep.episode_number &&
+          !watchedKeys.has(`${prev.season_number}-${prev.episode_number}`)
+      ).length;
+
+      if (priorSeasons.length > 0 || priorEpisodesCount > 0) {
+        setPriorWatchPrompt({
+          kind: "episode",
+          ep,
+          priorSeasons,
+          priorEpisodesCount,
+        });
+        return;
+      }
+    }
+
+    await watchSingleEpisode(ep);
+  };
+
+  const handleMarkSeason = async (watched: boolean) => {
+    if (!detail || selectedSeason === null) return;
+    if (watched && selectedSeason >= 1) {
+      const priorSeasons = getPriorUnwatchedSeasons(selectedSeason);
+      if (priorSeasons.length > 0) {
+        setPriorWatchPrompt({
+          kind: "season",
+          seasonNumber: selectedSeason,
+          priorSeasons,
+        });
+        return;
+      }
+    }
+    await markSingleSeason(selectedSeason, watched);
+  };
+
+  const handleConfirmPriorWatch = async (markAllEarlier: boolean) => {
+    if (!detail || !priorWatchPrompt || applyingPriorWatch) return;
+    setApplyingPriorWatch(true);
+    try {
+      if (priorWatchPrompt.kind === "episode") {
+        const { ep } = priorWatchPrompt;
+        if (markAllEarlier) {
+          const nextProgress = await api.markUpToHere(detail.tmdb_id, ep.season_number, ep.episode_number);
+          setProgress(nextProgress);
+          const updatedDetail = await api.detail(validType, tmdbId, country);
+          setDetail(updatedDetail);
+          showToast(
+            `Marked all regular episodes up to S${String(ep.season_number).padStart(2, "0")}E${String(
+              ep.episode_number
+            ).padStart(2, "0")}`
+          );
+        } else {
+          await watchSingleEpisode(ep);
+        }
+      } else {
+        const { seasonNumber } = priorWatchPrompt;
+        if (markAllEarlier) {
+          const nextProgress = await api.markUpToHere(detail.tmdb_id, seasonNumber);
+          setProgress(nextProgress);
+          const updatedDetail = await api.detail(validType, tmdbId, country);
+          setDetail(updatedDetail);
+          showToast(`Marked Seasons 1–${seasonNumber} watched`);
+        } else {
+          await markSingleSeason(seasonNumber, true);
+        }
+      }
+      setPriorWatchPrompt(null);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Update failed");
+    } finally {
+      setApplyingPriorWatch(false);
+    }
   };
 
   const handleMarkUpToHere = async (ep: EpisodeItem) => {
@@ -1105,6 +1227,102 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
       </div>
 
       <PersonModal personId={activePersonId} onClose={() => setActivePersonId(null)} />
+      {priorWatchPrompt && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          onClick={() => !applyingPriorWatch && setPriorWatchPrompt(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl border border-white/12 bg-[#11141D] p-6 shadow-2xl space-y-4"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5 text-amber-400">
+                <CheckCheck className="h-5 w-5 shrink-0" />
+                <h3 className="text-base font-bold text-white">
+                  {priorWatchPrompt.kind === "episode"
+                    ? "Mark earlier episodes & seasons as watched?"
+                    : "Mark earlier seasons as watched?"}
+                </h3>
+              </div>
+              <button
+                type="button"
+                disabled={applyingPriorWatch}
+                onClick={() => setPriorWatchPrompt(null)}
+                className="rounded-lg p-1 text-zinc-400 hover:bg-white/10 hover:text-white"
+                aria-label="Close confirmation"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {priorWatchPrompt.kind === "episode" ? (
+              <p className="text-sm leading-relaxed text-zinc-300">
+                You are marking{" "}
+                <span className="font-mono-tech font-semibold text-amber-300">
+                  S{String(priorWatchPrompt.ep.season_number).padStart(2, "0")}E
+                  {String(priorWatchPrompt.ep.episode_number).padStart(2, "0")}
+                </span>{" "}
+                as watched, and earlier{" "}
+                {priorWatchPrompt.priorSeasons.length > 0 && priorWatchPrompt.priorEpisodesCount > 0
+                  ? `seasons (${priorWatchPrompt.priorSeasons.map((s) => `S${s}`).join(", ")}) and ${priorWatchPrompt.priorEpisodesCount} earlier episode(s) in Season ${priorWatchPrompt.ep.season_number}`
+                  : priorWatchPrompt.priorSeasons.length > 0
+                    ? `seasons (${priorWatchPrompt.priorSeasons.map((s) => `S${s}`).join(", ")})`
+                    : `${priorWatchPrompt.priorEpisodesCount} earlier episode(s) in Season ${priorWatchPrompt.ep.season_number}`}{" "}
+                are not watched yet.{" "}
+                <span className="text-xs text-zinc-400">(Specials & bonus episodes are excluded.)</span>
+              </p>
+            ) : (
+              <p className="text-sm leading-relaxed text-zinc-300">
+                You are marking{" "}
+                <span className="font-semibold text-amber-300">Season {priorWatchPrompt.seasonNumber}</span> as
+                watched, and earlier seasons (
+                {priorWatchPrompt.priorSeasons.map((s) => `S${s}`).join(", ")}) still have unwatched episodes.{" "}
+                <span className="text-xs text-zinc-400">(Specials & bonus episodes are excluded.)</span>
+              </p>
+            )}
+
+            <div className="flex flex-col gap-2 pt-1">
+              <button
+                type="button"
+                disabled={applyingPriorWatch}
+                onClick={() => void handleConfirmPriorWatch(true)}
+                className="w-full rounded-xl bg-amber-400 px-4 py-2.5 text-xs font-bold text-zinc-950 transition hover:bg-amber-300 disabled:opacity-50"
+              >
+                {applyingPriorWatch
+                  ? "Updating..."
+                  : priorWatchPrompt.kind === "episode"
+                    ? `Yes, mark earlier episodes & seasons up to S${String(
+                        priorWatchPrompt.ep.season_number
+                      ).padStart(2, "0")}E${String(priorWatchPrompt.ep.episode_number).padStart(2, "0")}`
+                    : `Yes, mark Seasons 1–${priorWatchPrompt.seasonNumber} as watched`}
+              </button>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={applyingPriorWatch}
+                  onClick={() => void handleConfirmPriorWatch(false)}
+                  className="rounded-xl border border-white/12 bg-white/[0.04] px-3 py-2 text-xs font-semibold text-zinc-200 transition hover:border-amber-400/40 hover:text-white disabled:opacity-50"
+                >
+                  {priorWatchPrompt.kind === "episode"
+                    ? `Only S${String(priorWatchPrompt.ep.season_number).padStart(2, "0")}E${String(
+                        priorWatchPrompt.ep.episode_number
+                      ).padStart(2, "0")}`
+                    : `Only Season ${priorWatchPrompt.seasonNumber}`}
+                </button>
+                <button
+                  type="button"
+                  disabled={applyingPriorWatch}
+                  onClick={() => setPriorWatchPrompt(null)}
+                  className="rounded-xl border border-white/10 px-3 py-2 text-xs font-medium text-zinc-400 transition hover:bg-white/[0.05] hover:text-white disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
       {journalEp && (
         <EpisodeJournalModal
           tmdbId={detail.tmdb_id}
