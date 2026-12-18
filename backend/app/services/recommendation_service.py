@@ -214,7 +214,7 @@ class RecommendationService:
                 weight = -1.4
             elif lib.status == "Completed":
                 weight = 1.0
-            elif lib.status in ("Watching", "Up Next"):
+            elif lib.status == "Watching":
                 weight = 0.85
             elif lib.status == "On Hold":
                 weight = 0.3

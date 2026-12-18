@@ -4,7 +4,7 @@ import { Bookmark, Dices, Film, Trash2, Tv } from "lucide-react";
 import { api, imageProxyUrl, LibraryEntry } from "../api/client";
 import { WatchlistWheelModal } from "./WatchlistWheelModal";
 
-const FILTERS = ["All", "Watching", "Up Next", "Plan to Watch", "On Hold", "Completed", "Dropped"];
+const FILTERS = ["All", "Watching", "Plan to Watch", "On Hold", "Completed", "Dropped"];
 
 export function LibraryPage() {
   const [entries, setEntries] = useState<LibraryEntry[]>([]);
@@ -26,7 +26,7 @@ export function LibraryPage() {
   }, []);
 
   const filtered = filter === "All" ? entries : entries.filter((e) => e.status === filter);
-  const watchlistEntries = entries.filter((e) => e.status === "Plan to Watch" || e.status === "Up Next");
+  const watchlistEntries = entries.filter((e) => e.status === "Plan to Watch");
 
   const handleRemove = async (e: LibraryEntry) => {
     await api.removeLibrary(e.media_type, e.tmdb_id);

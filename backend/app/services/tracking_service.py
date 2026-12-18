@@ -40,6 +40,8 @@ from app.services.media_service import MediaService
 
 logger = logging.getLogger(__name__)
 
+ENDED_TV_STATUSES = frozenset({"Ended", "Canceled"})
+
 
 class TrackingService:
     """Manages Up Next queue, episode logs, bulk marking, rewatch cycles, and custom lists."""
@@ -167,33 +169,80 @@ class TrackingService:
             for idx in range(1, fallback_count + 1)
         ]
 
-    async def _reconcile_tv_completion(
-        self, db: AsyncSession, cache_db: AsyncSession, lib: UserLibrary
-    ) -> None:
-        payload, seasons = await self._regular_seasons_from_cache(db, cache_db, lib.tmdb_id)
-        if not seasons:
-            return
-        total_regular = sum(int(s.get("episode_count") or 0) for s in seasons)
-        if total_regular <= 0:
-            return
+    async def can_tv_be_completed(
+        self,
+        db: AsyncSession,
+        cache_db: AsyncSession,
+        user_id: int,
+        tmdb_id: int,
+        rewatch_number: int = 0,
+    ) -> tuple[bool, Optional[str]]:
+        """Check whether a TV series has Ended/Canceled and all regular seasons (>=1) are watched."""
+        payload, seasons = await self._regular_seasons_from_cache(db, cache_db, tmdb_id)
+        if not payload or not seasons:
+            return False, "Season metadata is not available yet for this series."
+
+        show_status = str(payload.get("status") or "").strip()
+        if show_status not in ENDED_TV_STATUSES:
+            label = show_status or "Ongoing"
+            return (
+                False,
+                f"Only Ended or Canceled series can be marked Completed (current status: {label}).",
+            )
 
         logs = (
             await db.execute(
                 select(EpisodeLog.season_number, EpisodeLog.episode_number).where(
-                    EpisodeLog.user_id == lib.user_id,
-                    EpisodeLog.tmdb_id == lib.tmdb_id,
-                    EpisodeLog.rewatch_number == lib.current_rewatch,
+                    EpisodeLog.user_id == user_id,
+                    EpisodeLog.tmdb_id == tmdb_id,
+                    EpisodeLog.rewatch_number == rewatch_number,
                     EpisodeLog.season_number >= 1,
                 )
             )
         ).all()
-        if len(logs) >= total_regular:
+        watched_by_season: dict[int, set[int]] = {}
+        for sn, ep_n in logs:
+            watched_by_season.setdefault(int(sn), set()).add(int(ep_n))
+
+        incomplete_seasons: list[str] = []
+        remaining_eps = 0
+        for s in seasons:
+            s_num = int(s["season_number"])
+            s_total = int(s.get("episode_count") or 0)
+            s_watched = len(watched_by_season.get(s_num, set()))
+            if s_watched < s_total:
+                incomplete_seasons.append(f"S{s_num}")
+                remaining_eps += s_total - s_watched
+
+        if incomplete_seasons:
+            preview = ", ".join(incomplete_seasons[:4])
+            if len(incomplete_seasons) > 4:
+                preview += f" (+{len(incomplete_seasons) - 4} more)"
+            return (
+                False,
+                f"Mark all regular seasons as watched first ({remaining_eps} episodes left in {preview}).",
+            )
+        return True, None
+
+    async def _reconcile_tv_completion(
+        self,
+        db: AsyncSession,
+        cache_db: AsyncSession,
+        lib: UserLibrary,
+        promote_to_watching: bool = True,
+    ) -> None:
+        can_complete, _ = await self.can_tv_be_completed(
+            db, cache_db, lib.user_id, lib.tmdb_id, lib.current_rewatch
+        )
+        if can_complete:
             lib.status = "Completed"
             lib.rewatch_count = max(lib.rewatch_count, lib.current_rewatch)
             cycle = await self._ensure_cycle(db, lib.user_id, "tv", lib.tmdb_id, lib.current_rewatch)
             if cycle.completed_at is None:
                 cycle.completed_at = utcnow()
-        elif lib.status in ("Plan to Watch", "Up Next", "Completed"):
+        elif promote_to_watching and lib.status in ("Plan to Watch", "On Hold", "Dropped", "Completed"):
+            lib.status = "Watching"
+        elif lib.status == "Completed":
             lib.status = "Watching"
         lib.updated_at = utcnow()
 
@@ -340,7 +389,7 @@ class TrackingService:
             )
         )
         if lib is not None:
-            await self._reconcile_tv_completion(db, cache_db, lib)
+            await self._reconcile_tv_completion(db, cache_db, lib, promote_to_watching=False)
         await db.commit()
         return await self.get_show_progress(db, cache_db, user_id, tmdb_id)
 
@@ -407,7 +456,7 @@ class TrackingService:
                     EpisodeLog.rewatch_number == rewatch_num,
                 )
             )
-            await self._reconcile_tv_completion(db, cache_db, lib)
+            await self._reconcile_tv_completion(db, cache_db, lib, promote_to_watching=False)
             await db.commit()
             return await self.get_show_progress(db, cache_db, user_id, req.tmdb_id)
 
@@ -518,7 +567,21 @@ class TrackingService:
         tmdb_id: int,
         req: RewatchCompleteRequest,
     ) -> list[RewatchCycleResponse]:
-        lib = await self._get_or_create_library_entry(db, cache_db, user_id, media_type, tmdb_id, default_status="Completed")
+        if media_type == "tv":
+            stmt = select(UserLibrary).where(
+                UserLibrary.user_id == user_id,
+                UserLibrary.tmdb_id == tmdb_id,
+                UserLibrary.media_type == media_type,
+            )
+            existing = (await db.execute(stmt)).scalar_one_or_none()
+            rewatch_num = existing.current_rewatch if existing else 0
+            ok, reason = await self.can_tv_be_completed(db, cache_db, user_id, tmdb_id, rewatch_num)
+            if not ok:
+                raise ValueError(reason or "Series cannot be marked Completed yet.")
+
+        lib = await self._get_or_create_library_entry(
+            db, cache_db, user_id, media_type, tmdb_id, default_status="Completed"
+        )
         cycle = await self._ensure_cycle(db, user_id, media_type, tmdb_id, lib.current_rewatch)
         cycle.completed_at = utcnow()
         if req.rating is not None:
@@ -557,7 +620,7 @@ class TrackingService:
                 .where(
                     UserLibrary.user_id == user.id,
                     UserLibrary.media_type == "tv",
-                    UserLibrary.status.in_(("Watching", "Up Next")),
+                    UserLibrary.status == "Watching",
                 )
                 .order_by(UserLibrary.updated_at.desc())
             )

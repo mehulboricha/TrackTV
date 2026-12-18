@@ -49,7 +49,8 @@ tracktv/
 │   │       ├── 0003_phase2_tracking.py
 │   │       ├── 0004_phase3_importers_calendar_stats.py
 │   │       ├── 0005_phase5_scrobble_ecosystem.py
-│   │       └── 0006_split_cache_db.py
+│   │       ├── 0006_split_cache_db.py
+│   │       └── 0007_remove_up_next_status.py
 │   ├── app/
 │   │   ├── __init__.py
 │   │   ├── config.py
@@ -167,7 +168,7 @@ tracktv/
 ### Permanent Config & User Database (`/data/config/tracktv.db` — `Base`, Managed by Alembic)
 - `users`: `id`, `username` (unique), `display_name`, `avatar_color`, `pin_hash`, `password_hash`, `role` (`admin` | `member`), `is_active` (bool), `spoiler_shield` (bool), `preferred_country`, `created_at`.
   - **Default Admin Seeded on Startup:** username `"tracktv"`, password `"tracktv"`, role `"admin"`, display_name `"TrackTV Admin"` (seeded when no admin exists).
-- `user_library`: `id`, `user_id` (FK `users.id` cascade), `tmdb_id`, `media_type` (`movie` | `tv`), `imdb_id`, `tvdb_id`, `title`, `poster_path`, `status` (`Watching` | `Up Next` | `Plan to Watch` | `On Hold` | `Dropped` | `Completed`), `rating` (half-star `0.5–5.0`), `reaction_tag`, `rewatch_count`, `current_rewatch`, `notes`, `added_at`, `updated_at`. Unique `(user_id, tmdb_id, media_type)`.
+- `user_library`: `id`, `user_id` (FK `users.id` cascade), `tmdb_id`, `media_type` (`movie` | `tv`), `imdb_id`, `tvdb_id`, `title`, `poster_path`, `status` (`Watching` | `Plan to Watch` | `On Hold` | `Dropped` | `Completed`), `rating` (half-star `0.5–5.0`), `reaction_tag`, `rewatch_count`, `current_rewatch`, `notes`, `added_at`, `updated_at`. Unique `(user_id, tmdb_id, media_type)`.
 - `episode_logs`: `id`, `user_id`, `tmdb_id`, `season_number`, `episode_number`, `watched_at`, `rewatch_number`, `rating`, `reaction_tag`, `favorite_character`, `notes`. Unique `(user_id, tmdb_id, season_number, episode_number, rewatch_number)`.
 - `rewatch_cycles`: `id`, `user_id`, `tmdb_id`, `media_type`, `cycle_number`, `started_at`, `completed_at`, `rating`, `notes`. Unique `(user_id, tmdb_id, media_type, cycle_number)`.
 - `custom_lists` & `custom_list_items`: user collections of movies/shows with ordering (`position`, `added_at`).
@@ -231,7 +232,7 @@ tracktv/
    - Public health endpoint: `GET /api/health`.
 
 5. **Phase 2 Tracking, Up Next, Rewatches & Custom Lists (`backend/app/services/tracking_service.py`, `routers/tracking.py`):**
-   - `GET /api/tracking/up-next`: Smart queue finding the next aired unwatched regular episode per active (`Watching` / `Up Next`) TV show, returning progress %, remaining minutes, and user's `spoiler_shield` preference.
+   - `GET /api/tracking/up-next`: Smart queue finding the next aired unwatched regular episode per active (`Watching`) TV show, returning progress %, remaining minutes, and user's `spoiler_shield` preference.
    - `GET /api/tracking/shows/{tmdb_id}/progress`: Watched logs for active `current_rewatch`, per-season progress counts, and all `rewatch_cycles`.
    - `POST /api/tracking/episodes/watch` & `DELETE /api/tracking/episodes/watch/{tmdb_id}/{season}/{ep}`: One-tap episode logging & auto-completion check.
    - `PATCH /api/tracking/episodes/log`: Half-star rating (`0.5–5.0`), mood reaction (`Mind-Blown`, `Cozy`, `Cried`, `Tense`, `Hilarious`, `Slow Burn`), `favorite_character`, and private notes.
@@ -320,3 +321,4 @@ curl -sf http://127.0.0.1:4567/api/health
 - **Port & GitHub Polish (2026-12-16):** Standardized default port to `4567` globally (`Dockerfile`, `docker-compose.yml`, `.env.example`, `vite.config.ts`), and added `README.md`, `LICENSE`, `.dockerignore`, `.github/workflows/ci.yml`, and `.github/ISSUE_TEMPLATE/*`.
 - **Storage Split & 4 GB Image Cache (2026-12-16):** Set `IMAGE_CACHE_MAX_MB=4096` (4 GB) as default across code, Compose, and `.env*`; split SQLite and storage into `./data/config` (`tracktv.db`, `.secret_key`, `imports/`) and `./data/cache` (`cache.db`, `image_cache/`) with Alembic `0006_split_cache_db` and two separate Docker Compose volume mounts so `data/cache` is safely wipeable/excludable from scheduled backups.
 - **Header & Command Search Redesign (2026-12-19):** Redesigned `Navbar.tsx` into a two-tier Cinema header on desktop (`TrackTV` brand + generous `max-w-2xl` centered Command Search bar + utility/profile controls in Tier 1; spacious non-wrapping navigation rail in Tier 2) and a full-width search bar row on mobile; added instant search filter tabs (`All`, `TV Shows`, `Movies`, `Cached Only`), `↑`/`↓`/`Enter` keyboard navigation, and Recently Opened + Quick Jump panel on empty focus. Also added per-key `WeakValueDictionary` async locks in `MediaService` and `ImageCacheService` to prevent `UNIQUE constraint failed` races when `DetailPage` fires concurrent cold fetches.
+- **Library Status & Completion Rules (2026-12-19):** Removed `"Up Next"` from library statuses (kept the `/up-next` queue fed by `"Watching"` shows, with Alembic `0007_remove_up_next_status` migrating existing `"Up Next"` rows to `"Watching"`); enforced strict TV completion rules blocking `Completed` unless the series is `Ended` or `Canceled` and every regular season (`>= 1`, excluding Specials/Bonus) has all episodes watched; auto-moves new/paused/dropped TV series to `"Watching"` whenever an episode is marked watched.

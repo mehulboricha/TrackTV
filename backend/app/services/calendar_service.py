@@ -70,7 +70,7 @@ class CalendarService:
             await db.execute(
                 select(UserLibrary).where(
                     UserLibrary.user_id == user_id,
-                    UserLibrary.status.in_(("Watching", "Up Next", "Plan to Watch", "On Hold")),
+                    UserLibrary.status.in_(("Watching", "Plan to Watch", "On Hold")),
                 )
             )
         ).scalars().all()

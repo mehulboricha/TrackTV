@@ -149,7 +149,10 @@ async def complete_rewatch(
     cache_db: AsyncSession = Depends(get_cache_db),
 ) -> list[RewatchCycleResponse]:
     service = request.app.state.tracking_service
-    return await service.complete_watch_cycle(db, cache_db, current_user.id, media_type, tmdb_id, body)
+    try:
+        return await service.complete_watch_cycle(db, cache_db, current_user.id, media_type, tmdb_id, body)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 # =============================================================================

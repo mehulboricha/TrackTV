@@ -145,7 +145,6 @@ class LibraryUpsertRequest(BaseModel):
     status: Optional[
         Literal[
             "Watching",
-            "Up Next",
             "Plan to Watch",
             "On Hold",
             "Dropped",

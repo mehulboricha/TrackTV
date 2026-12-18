@@ -189,7 +189,7 @@ def test_recommendations_signals_tonight_filters_and_blend(tmp_path: Path):
                     "tmdb_id": 70523,
                     "media_type": "tv",
                     "title": "Dark",
-                    "status": "Completed",
+                    "status": "Watching",
                     "rating": 5.0,
                     "reaction_tag": "Mind-Blown",
                 },

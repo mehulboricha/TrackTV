@@ -144,6 +144,90 @@ def _setup_app(tmp_path: Path):
                     expires_at=exp,
                 )
             )
+            # Ongoing returning show with 1 season x 2 eps -> cannot be Completed manually or automatically
+            db.add(
+                MediaCache(
+                    tmdb_id=94997,
+                    media_type="tv",
+                    payload_json=json.dumps(
+                        {
+                            "id": 94997,
+                            "name": "House of the Dragon",
+                            "first_air_date": "2022-08-21",
+                            "status": "Returning Series",
+                            "episode_run_time": [60],
+                            "number_of_seasons": 1,
+                            "number_of_episodes": 2,
+                            "seasons": [{"season_number": 1, "name": "Season 1", "episode_count": 2}],
+                            "vote_average": 8.4,
+                        }
+                    ),
+                    status="Returning Series",
+                    cached_at=now,
+                    expires_at=exp,
+                )
+            )
+            db.add(
+                SeasonCache(
+                    tmdb_id=94997,
+                    season_number=1,
+                    media_type="tv",
+                    payload_json=json.dumps(
+                        {
+                            "season_number": 1,
+                            "episodes": [
+                                {"id": 9101, "season_number": 1, "episode_number": 1, "name": "E1", "air_date": "2022-08-21"},
+                                {"id": 9102, "season_number": 1, "episode_number": 2, "name": "E2", "air_date": "2022-08-28"},
+                            ],
+                        }
+                    ),
+                    cached_at=now,
+                    expires_at=exp,
+                )
+            )
+            # Canceled show with 1 season x 1 ep -> allowed to complete once regular season watched
+            db.add(
+                MediaCache(
+                    tmdb_id=1899,
+                    media_type="tv",
+                    payload_json=json.dumps(
+                        {
+                            "id": 1899,
+                            "name": "1899",
+                            "first_air_date": "2022-11-17",
+                            "status": "Canceled",
+                            "episode_run_time": [50],
+                            "number_of_seasons": 1,
+                            "number_of_episodes": 1,
+                            "seasons": [
+                                {"season_number": 0, "name": "Specials", "episode_count": 1},
+                                {"season_number": 1, "name": "Season 1", "episode_count": 1},
+                            ],
+                            "vote_average": 7.6,
+                        }
+                    ),
+                    status="Canceled",
+                    cached_at=now,
+                    expires_at=exp,
+                )
+            )
+            db.add(
+                SeasonCache(
+                    tmdb_id=1899,
+                    season_number=1,
+                    media_type="tv",
+                    payload_json=json.dumps(
+                        {
+                            "season_number": 1,
+                            "episodes": [
+                                {"id": 18991, "season_number": 1, "episode_number": 1, "name": "The Ship", "air_date": "2022-11-17"},
+                            ],
+                        }
+                    ),
+                    cached_at=now,
+                    expires_at=exp,
+                )
+            )
             await db.commit()
 
     asyncio.run(_seed_cache())
@@ -162,21 +246,22 @@ def test_up_next_bulk_watch_rewatch_reactions_and_lists(tmp_path: Path):
         with TestClient(app) as client:
             assert client.post("/api/auth/login", json={"username": "tracktv", "password": "tracktv"}).status_code == 200
 
-            # 1) Add Breaking Bad as Watching -> Up Next shows S01E01
-            assert client.post(
+            # Reject "Up Next" status (removed from library statuses)
+            up_next_rejected = client.post(
                 "/api/library",
-                json={"tmdb_id": 1396, "media_type": "tv", "title": "Breaking Bad", "status": "Watching"},
-            ).status_code == 200
+                json={"tmdb_id": 1396, "media_type": "tv", "title": "Breaking Bad", "status": "Up Next"},
+            )
+            assert up_next_rejected.status_code == 422
 
-            q1 = client.get("/api/tracking/up-next").json()
-            assert q1["spoiler_shield"] is True
-            assert len(q1["items"]) == 1
-            assert q1["items"][0]["next_season"] == 1
-            assert q1["items"][0]["next_episode"] == 1
-            assert q1["items"][0]["total_episodes"] == 4
+            # Reject manual Completed on Ended show before all regular seasons are watched
+            early_complete = client.post(
+                "/api/library",
+                json={"tmdb_id": 1396, "media_type": "tv", "title": "Breaking Bad", "status": "Completed"},
+            )
+            assert early_complete.status_code == 400
 
-            # 2) One-tap watch S01E01 with half-star rating + reaction + character -> Up Next advances to S01E02
-            w1 = client.post(
+            # 1) Watching an episode of a new series automatically puts it in Watching (even without /api/library first!)
+            assert client.post(
                 "/api/tracking/episodes/watch",
                 json={
                     "tmdb_id": 1396,
@@ -187,10 +272,22 @@ def test_up_next_bulk_watch_rewatch_reactions_and_lists(tmp_path: Path):
                     "favorite_character": "Walter White",
                     "notes": "Pilot hooked me!",
                 },
-            )
-            assert w1.status_code == 200
-            assert w1.json()["watched_regular_count"] == 1
-            assert w1.json()["watched_episodes"][0]["reaction_tag"] == "Mind-Blown"
+            ).status_code == 200
+            lib_after_first_ep = client.get("/api/library").json()
+            assert lib_after_first_ep[0]["status"] == "Watching"
+
+            # Still rejects manual Completed while S1E2 & S2 remain unwatched
+            assert client.post(
+                "/api/library",
+                json={"tmdb_id": 1396, "media_type": "tv", "title": "Breaking Bad", "status": "Completed"},
+            ).status_code == 400
+
+            q1 = client.get("/api/tracking/up-next").json()
+            assert q1["spoiler_shield"] is True
+            assert len(q1["items"]) == 1
+            assert q1["items"][0]["next_season"] == 1
+            assert q1["items"][0]["next_episode"] == 2
+            assert q1["items"][0]["total_episodes"] == 4
 
             # Reject invalid non-half-star rating
             bad = client.patch(
@@ -198,10 +295,6 @@ def test_up_next_bulk_watch_rewatch_reactions_and_lists(tmp_path: Path):
                 json={"tmdb_id": 1396, "season_number": 1, "episode_number": 1, "rating": 4.3},
             )
             assert bad.status_code == 422
-
-            q2 = client.get("/api/tracking/up-next").json()
-            assert q2["items"][0]["next_season"] == 1
-            assert q2["items"][0]["next_episode"] == 2
 
             # 3) Bulk Mark Season 1 -> advances Up Next to S02E01
             ms = client.post(
@@ -270,6 +363,26 @@ def test_up_next_bulk_watch_rewatch_reactions_and_lists(tmp_path: Path):
             removed = client.delete(f"/api/lists/{list_id}/items/movie/550").json()
             assert removed["items"] == []
             assert client.delete(f"/api/lists/{list_id}").status_code == 204
+            # 8) Returning Series with all regular episodes watched stays Watching & rejects manual Completed
+            assert client.post(
+                "/api/tracking/episodes/mark-season",
+                json={"tmdb_id": 94997, "season_number": 1, "watched": True},
+            ).status_code == 200
+            hotd_lib = next(x for x in client.get("/api/library").json() if x["tmdb_id"] == 94997)
+            assert hotd_lib["status"] == "Watching"
+            assert client.post(
+                "/api/library",
+                json={"tmdb_id": 94997, "media_type": "tv", "status": "Completed"},
+            ).status_code == 400
+            assert client.post("/api/tracking/rewatch/tv/94997/complete", json={}).status_code == 400
+
+            # 9) Canceled show with regular season watched (ignoring Specials season 0!) completes properly
+            assert client.post(
+                "/api/tracking/episodes/watch",
+                json={"tmdb_id": 1899, "season_number": 1, "episode_number": 1},
+            ).status_code == 200
+            c_lib = next(x for x in client.get("/api/library").json() if x["tmdb_id"] == 1899)
+            assert c_lib["status"] == "Completed"
     finally:
         asyncio.run(cache_engine.dispose())
         asyncio.run(engine.dispose())

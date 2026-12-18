@@ -110,8 +110,8 @@ export function UpNextPage({ user, onUserUpdated }: UpNextPageProps) {
           <Sparkles className="mx-auto h-8 w-8 text-amber-400/70" />
           <p className="mt-3 text-base font-semibold text-white">You’re all caught up!</p>
           <p className="mt-1 text-sm text-zinc-400">
-            Add a TV show to <span className="text-amber-300">Watching</span> or{" "}
-            <span className="text-amber-300">Up Next</span> to track episodes here.
+            Add a TV show to <span className="text-amber-300">Watching</span> (or mark any episode watched) to track
+            episodes here.
           </p>
           <Link
             to="/"

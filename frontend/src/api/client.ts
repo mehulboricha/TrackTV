@@ -2,7 +2,6 @@ export type MediaType = "movie" | "tv";
 
 export type LibraryStatus =
   | "Watching"
-  | "Up Next"
   | "Plan to Watch"
   | "On Hold"
   | "Dropped"

@@ -54,7 +54,6 @@ interface DetailPageProps {
 
 const STATUS_OPTIONS: LibraryStatus[] = [
   "Watching",
-  "Up Next",
   "Plan to Watch",
   "On Hold",
   "Completed",
@@ -190,16 +189,29 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
     [detail, savingLib, showToast]
   );
 
+  const isTvEndedOrCanceled =
+    detail?.media_type === "tv" && (detail.status === "Ended" || detail.status === "Canceled");
+  const allRegularSeasonsWatched = Boolean(
+    progress &&
+      progress.total_regular_episodes > 0 &&
+      progress.season_progress.every((sp) => sp.watched_count >= sp.episode_count)
+  );
+  const canMarkTvCompleted = isTvEndedOrCanceled && allRegularSeasonsWatched;
+
   useEffect(() => {
     if (markSignal === 0 || !detail) return;
-    const nextStatus: LibraryStatus =
-      detail.library_entry?.status === "Completed"
-        ? "Watching"
-        : detail.media_type === "movie"
-          ? "Completed"
-          : detail.library_entry?.status === "Watching"
-            ? "Completed"
-            : "Watching";
+    let nextStatus: LibraryStatus;
+    if (detail.media_type === "movie") {
+      nextStatus = detail.library_entry?.status === "Completed" ? "Watching" : "Completed";
+    } else if (detail.library_entry?.status === "Completed") {
+      nextStatus = "Watching";
+    } else if (detail.library_entry?.status === "Watching" && canMarkTvCompleted) {
+      nextStatus = "Completed";
+    } else if (detail.library_entry?.status === "Watching") {
+      nextStatus = "Plan to Watch";
+    } else {
+      nextStatus = "Watching";
+    }
     void upsertTitleMeta({ status: nextStatus });
   }, [markSignal]);
 
@@ -515,15 +527,25 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
                   </span>
                   {STATUS_OPTIONS.map((st) => {
                     const active = detail.library_entry?.status === st;
+                    const tvCompleteBlocked =
+                      detail.media_type === "tv" && st === "Completed" && !canMarkTvCompleted;
+                    const disabledReason = !tvCompleteBlocked
+                      ? undefined
+                      : !isTvEndedOrCanceled
+                        ? `Series is ${detail.status || "ongoing"} — only Ended or Canceled series can be marked Completed`
+                        : "Mark all regular seasons as watched (excluding Specials) before marking Completed";
                     return (
                       <button
                         key={st}
-                        disabled={savingLib}
+                        disabled={savingLib || tvCompleteBlocked}
+                        title={disabledReason}
                         onClick={() => void upsertTitleMeta({ status: st })}
                         className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
                           active
                             ? "bg-amber-400 text-zinc-950 shadow-lg shadow-amber-500/20"
-                            : "border border-white/10 bg-white/[0.04] text-zinc-300 hover:border-amber-400/40 hover:text-white"
+                            : tvCompleteBlocked
+                              ? "cursor-not-allowed border border-white/5 bg-white/[0.02] text-zinc-600"
+                              : "border border-white/10 bg-white/[0.04] text-zinc-300 hover:border-amber-400/40 hover:text-white"
                         }`}
                       >
                         {st}

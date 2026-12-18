@@ -108,7 +108,7 @@ def test_default_admin_and_multi_user_isolation(tmp_path: Path):
             # 5) Admin adds a show to their own library
             add_admin = client.post(
                 "/api/library",
-                json={"tmdb_id": 1396, "media_type": "tv", "title": "Breaking Bad", "status": "Completed"},
+                json={"tmdb_id": 1396, "media_type": "tv", "title": "Breaking Bad", "status": "Watching"},
             )
             assert add_admin.status_code == 200
             assert len(client.get("/api/library").json()) == 1

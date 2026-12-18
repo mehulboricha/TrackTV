@@ -141,6 +141,7 @@ async def list_library(
 @router.post("/library", response_model=LibraryEntryResponse)
 async def upsert_library_entry(
     body: LibraryUpsertRequest,
+    request: Request,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     cache_db: AsyncSession = Depends(get_cache_db),
@@ -153,6 +154,18 @@ async def upsert_library_entry(
     )
     existing = (await db.execute(stmt)).scalar_one_or_none()
     now = utcnow()
+
+    if body.media_type == "tv" and body.status == "Completed":
+        tracking_service = request.app.state.tracking_service
+        rewatch_num = existing.current_rewatch if existing else 0
+        can_complete, reason = await tracking_service.can_tv_be_completed(
+            db, cache_db, current_user.id, body.tmdb_id, rewatch_num
+        )
+        if not can_complete:
+            raise HTTPException(
+                status_code=400,
+                detail=reason or "Cannot mark series as Completed yet.",
+            )
 
     if existing is None:
         title = body.title or "Untitled"

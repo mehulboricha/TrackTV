@@ -77,7 +77,7 @@ class UserLibrary(Base):
     poster_path: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     status: Mapped[str] = mapped_column(
         String(32), default="Plan to Watch", nullable=False
-    )  # Watching, Up Next, Plan to Watch, On Hold, Dropped, Completed
+    )  # Watching, Plan to Watch, On Hold, Dropped, Completed
     rating: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     reaction_tag: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     rewatch_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
