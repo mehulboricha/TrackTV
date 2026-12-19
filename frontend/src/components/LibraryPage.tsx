@@ -1,16 +1,31 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { Bookmark, Dices, Film, Trash2, Tv } from "lucide-react";
 import { api, imageProxyUrl, LibraryEntry } from "../api/client";
 import { WatchlistWheelModal } from "./WatchlistWheelModal";
 
 const FILTERS = ["All", "Watching", "Plan to Watch", "On Hold", "Completed", "Dropped"];
 
+function parseLibraryFilter(raw: string | null): string {
+  return raw && FILTERS.includes(raw) ? raw : "All";
+}
+
 export function LibraryPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const filter = parseLibraryFilter(searchParams.get("status"));
   const [entries, setEntries] = useState<LibraryEntry[]>([]);
-  const [filter, setFilter] = useState("All");
   const [loading, setLoading] = useState(true);
   const [wheelOpen, setWheelOpen] = useState(false);
+
+  const setFilter = (next: string) => {
+    const nextParams = new URLSearchParams(searchParams);
+    if (next === "All") {
+      nextParams.delete("status");
+    } else {
+      nextParams.set("status", next);
+    }
+    setSearchParams(nextParams);
+  };
 
   const load = () => {
     setLoading(true);

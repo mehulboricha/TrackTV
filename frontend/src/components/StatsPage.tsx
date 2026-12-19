@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { BarChart3, Flame, Sparkles } from "lucide-react";
 import { api, StatsBreakdownItem, StatsOverviewResponse } from "../api/client";
 
@@ -10,9 +11,21 @@ const YEAR_OPTIONS = [
 ];
 
 export function StatsPage() {
-  const [year, setYear] = useState<number | undefined>(undefined);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const rawYear = Number(searchParams.get("year"));
+  const year = YEAR_OPTIONS.some((o) => o.value === rawYear) ? rawYear : undefined;
   const [stats, setStats] = useState<StatsOverviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
+
+  const setYear = (next: number | undefined) => {
+    const nextParams = new URLSearchParams(searchParams);
+    if (next === undefined) {
+      nextParams.delete("year");
+    } else {
+      nextParams.set("year", String(next));
+    }
+    setSearchParams(nextParams);
+  };
 
   useEffect(() => {
     setLoading(true);

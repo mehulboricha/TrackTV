@@ -1,5 +1,5 @@
-import { FormEvent, useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { FormEvent, useEffect, useMemo, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   Bell,
   Calendar as CalendarIcon,
@@ -20,12 +20,31 @@ import {
   WebhookProvider,
 } from "../api/client";
 
+function parseMonthParam(raw: string | null): Date {
+  if (raw && /^\d{4}-\d{2}$/.test(raw)) {
+    const [y, m] = raw.split("-").map(Number);
+    if (m >= 1 && m <= 12) return new Date(y, m - 1, 1);
+  }
+  const d = new Date();
+  return new Date(d.getFullYear(), d.getMonth(), 1);
+}
+
 export function CalendarPage() {
-  const [cursor, setCursor] = useState(() => {
-    const d = new Date();
-    return new Date(d.getFullYear(), d.getMonth(), 1);
-  });
+  const [searchParams, setSearchParams] = useSearchParams();
+  const monthParam = searchParams.get("month");
+  const cursor = useMemo(() => parseMonthParam(monthParam), [monthParam]);
   const [cal, setCal] = useState<CalendarResponse | null>(null);
+
+  const setCursor = (next: Date) => {
+    const nextParams = new URLSearchParams(searchParams);
+    const now = new Date();
+    if (next.getFullYear() === now.getFullYear() && next.getMonth() === now.getMonth()) {
+      nextParams.delete("month");
+    } else {
+      nextParams.set("month", `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, "0")}`);
+    }
+    setSearchParams(nextParams);
+  };
   const [icsPath, setIcsPath] = useState<string>("");
   const [copied, setCopied] = useState(false);
 

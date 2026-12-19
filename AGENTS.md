@@ -1,9 +1,11 @@
-# TrackTV — Complete Project Rebuild Prompt & Living Architecture Specification
+# TrackTV — Living Project Blueprint, Agent Guidelines & Rebuild Prompt
 
-> **Purpose:** If the `tracktv` repository or local workspace is ever lost, feed this entire document to an AI coding agent (or follow it directly) to regenerate **TrackTV** cleanly from scratch up to its latest verified state.
+> **Purpose:** This file serves both as **`AGENTS.md`** (persistent instructions and architectural context for coding agents working on this repo) and as the complete **rebuild specification** — if the `tracktv` repository or workspace is ever lost, feed this entire document to an AI coding agent to regenerate **TrackTV** cleanly from scratch up to its latest verified state.
 >
-> **Current Milestone:** Phase 5 Complete — All 5 Phases Delivered (v1.0.0: Scrobble Webhooks, App-Grade No-Zoom PWA, Mobile Bottom Nav & Creative Extras)
-> **Last Updated:** 2026-12-16
+> **Living Maintenance Rule:** Update `AGENTS.md` automatically whenever architecture, schema/migrations, API routes, frontend UX conventions, env vars, or important operational quirks change, and push to `origin/main` when network permits.
+>
+> **Current Milestone:** Phase 5 Complete + Production Polish (v1.0.0)
+> **Last Updated:** 2026-12-20
 
 ---
 
@@ -35,7 +37,7 @@ tracktv/
 ├── Dockerfile
 ├── LICENSE
 ├── README.md
-├── REBUILD_PROMPT.md
+├── AGENTS.md
 ├── docker-compose.yml
 ├── backend/
 │   ├── alembic.ini
@@ -103,9 +105,11 @@ tracktv/
     ├── tsconfig.json
     ├── vite.config.ts
     ├── public/
+    │   ├── favicon.ico
+    │   ├── logo.png
     │   ├── manifest.webmanifest
     │   ├── sw.js
-    │   └── icons/ (icon.svg, icon-192.png, icon-512.png, icon-maskable.png)
+    │   └── icons/ (apple-touch-icon.png, favicon-32.png, icon-192.png, icon-512.png, icon-maskable.png)
     └── src/
         ├── App.tsx
         ├── index.css
@@ -159,14 +163,20 @@ tracktv/
   - `WATCH_PROVIDERS_TTL_DAYS=14` (`1..30`)
   - `IMAGE_CACHE_MAX_MB=4096` (4 GB default)
   - `IMAGE_CACHE_TTL_DAYS=175` (`1..175`)
+  - `IMDB_SYNC_INTERVAL_HOURS=24` (`1..168`)
   - `DATA_DIR=/data`, `CONFIG_DIR=/data/config`, `CACHE_DIR=/data/cache`, `PORT=4567`, `SECRET_KEY=` (auto-generated 32-byte key saved in `/data/config/.secret_key` if omitted).
 - **Container Entrypoint:** `alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 4567 --workers 1 --proxy-headers`.
+- **Host Tooling Quirks (macOS dev machine):**
+  - Use standalone `docker-compose` binary (not `docker compose`).
+  - Use `/Library/Developer/CommandLineTools/usr/bin/git` inside sandboxed shells if `/usr/bin/git` fails on `xcode_select_link`.
+  - Keep `.env` secrets (`TMDB_API_KEY`, etc.) intact and never print them in logs or responses.
 
 ---
 
 ## 4. Database Schema (Dual-Engine SQLAlchemy 2.0 + Alembic + FTS5)
 
 ### Permanent Config & User Database (`/data/config/tracktv.db` — `Base`, Managed by Alembic)
+- `app_settings`: `key` (PK), `value`, `updated_at` — persistent runtime admin flags (`debug_mode`).
 - `users`: `id`, `username` (unique), `display_name`, `avatar_color`, `pin_hash`, `password_hash`, `role` (`admin` | `member`), `is_active` (bool), `spoiler_shield` (bool), `preferred_country`, `created_at`.
   - **Default Admin Seeded on Startup:** username `"tracktv"`, password `"tracktv"`, role `"admin"`, display_name `"TrackTV Admin"` (seeded when no admin exists).
 - `user_library`: `id`, `user_id` (FK `users.id` cascade), `tmdb_id`, `media_type` (`movie` | `tv`), `imdb_id`, `tvdb_id`, `title`, `poster_path`, `status` (`Watching` | `Plan to Watch` | `On Hold` | `Dropped` | `Completed`), `rating` (half-star `0.5–5.0`), `reaction_tag`, `rewatch_count`, `current_rewatch`, `notes`, `added_at`, `updated_at`. Unique `(user_id, tmdb_id, media_type)`.
@@ -199,6 +209,7 @@ tracktv/
    - Singleflight request coalescing (`_inflight` dict of `asyncio.Future`) deduplicating concurrent API and image CDN calls.
    - Conditional `If-None-Match` `ETag` support handling `304 Not Modified` to refresh `cached_at`/`expires_at` without re-parsing JSON.
    - `429` handling honoring `Retry-After` + jittered exponential backoff + circuit breaker (`failure_threshold=5`, `cooldown_seconds=30`).
+   - Automatic IPv4 fallback transport (`local_address="0.0.0.0"`) on `ConnectTimeout`/`ConnectError` (fixes broken IPv6 routes on mobile hotspots).
    - In-memory `TTLLRUCache`: 20-minute TTL (256 entries) for `/search/multi`, 6-hour TTL (32 entries) for `/trending`.
 
 2. **`MediaService` (`backend/app/services/media_service.py`):**
@@ -244,7 +255,7 @@ tracktv/
 6. **Phase 3 Importers, Backups, IMDb Sync, Calendar, Webhooks & Analytics (`backend/app/routers/phase3.py`):**
    - `ImporterService` (`app/services/importer_service.py`): Throttled (5 req/s) resumable worker supporting TV Time GDPR (`.zip`/`.csv`/`.json` via `tvdb_id`), IMDb CSV (`Const`), Letterboxd (`.zip`/`.csv`), Trakt JSON, Simkl JSON, MyAnimeList (`.xml`/`.xml.gz`), and TrackTV JSON backups.
    - `backup_service.py`: `GET /api/backup/export.json` & Admin `GET /api/admin/backup/sqlite` (`sqlite3.Connection.backup()` online snapshot).
-   - `imdb_sync_service.py`: APScheduler nightly (`03:15`) streaming gzip TSV loader for `title.ratings.tsv.gz` + daily (`04:00`) TMDB `/tv/changes` intersection refresh & status-change webhook alerts.
+   - `imdb_sync_service.py`: Non-blocking conditional startup IMDb bulk sync (`24h` TTL via `imdb_sync_interval_hours`, `If-None-Match`/`If-Modified-Since` `304`, 1h error cooldown, async lock, IPv4 fallback) + APScheduler nightly (`03:15`) streaming gzip TSV loader for `title.ratings.tsv.gz` + daily (`04:00`) TMDB `/tv/changes` intersection refresh & status-change webhook alerts.
    - `calendar_service.py`: Local TZ calendar (`GET /api/calendar`), Next Airing Countdown, RFC 5545 `.ics` feed (`GET /api/calendar/feed/{token}.ics`), and `ntfy`/`Telegram`/`Discord`/`Home Assistant` webhooks + daily (`08:00`) airing alerts.
    - `stats_service.py`: `GET /api/stats/overview` returning Yearly Wrapped, total watch hours, 365-day activity heatmap, genre/decade/country/mood/rating breakdowns, binge velocity, longest streak, and completion vs. drop rates.
 
@@ -263,7 +274,15 @@ tracktv/
 ## 6. Frontend UX & Visual System
 
 - **Aesthetic:** Midnight Screening Room (`#090A0F` canvas, `#11141D` elevated cards, `Instrument Serif` display titles, `Plus Jakarta Sans` UI, `JetBrains Mono` metrics, warm amber `#F59E0B` accent + adaptive backdrop color radial glow on detail pages).
-- **Custom SVG Logo (`Logo.tsx`):** Cinema-frame sprocket mark with pulse trackline.
+- **Custom Brand Logo & Icons (`Logo.tsx`, `frontend/public/`):** Cropped `logo.png` (without `"LOCAL"` badge) plus generated `favicon.ico`, `favicon-32.png`, `apple-touch-icon.png`, `icon-192.png`, `icon-512.png`, and `icon-maskable.png`.
+- **Two-Tier Command Navbar (`Navbar.tsx`):** Centered `max-w-2xl` Command Search bar (`All`/`TV Shows`/`Movies`/`Cached Only`, `↑`/`↓`/`Enter`, Recently Opened & Quick Jump) in Tier 1; spacious non-wrapping desktop navigation rail in Tier 2; mobile full-width search bar + fixed bottom nav bar.
+- **URL Query Parameter State Sync (Browser Back/Forward + Deep Links):**
+  - `HomePage.tsx` (`/`): `?type=tv|movie`
+  - `RecommendationsPage.tsx` (`/picks`): `?tab=tonight|blend`
+  - `LibraryPage.tsx` (`/library`): `?status=Watching|Plan+to+Watch|On+Hold|Completed|Dropped`
+  - `StatsPage.tsx` (`/stats`): `?year=2026|2025|2024`
+  - `CalendarPage.tsx` (`/calendar`): `?month=YYYY-MM` (memoized `cursor` via `useMemo` to avoid re-fetch loops)
+  - `DetailPage.tsx` (`/:mediaType/:id`): `?season=N` (`replace: true` on season click; defaults to first incomplete regular season when omitted)
 - **Keyboard Shortcuts:** `/` focuses search, `m` toggles library status on detail page, `Esc` closes dropdowns/modals, `?` opens shortcut cheat sheet.
 - **Pages:**
   - `LoginPage.tsx`: Household profile cards + password/PIN login + default `tracktv`/`tracktv` hint.
@@ -324,3 +343,4 @@ curl -sf http://127.0.0.1:4567/api/health
 - **Header & Command Search Redesign (2026-12-19):** Redesigned `Navbar.tsx` into a two-tier Cinema header on desktop (`TrackTV` brand + generous `max-w-2xl` centered Command Search bar + utility/profile controls in Tier 1; spacious non-wrapping navigation rail in Tier 2) and a full-width search bar row on mobile; added instant search filter tabs (`All`, `TV Shows`, `Movies`, `Cached Only`), `↑`/`↓`/`Enter` keyboard navigation, and Recently Opened + Quick Jump panel on empty focus. Also added per-key `WeakValueDictionary` async locks in `MediaService` and `ImageCacheService` to prevent `UNIQUE constraint failed` races when `DetailPage` fires concurrent cold fetches.
 - **Library Status & Completion Rules (2026-12-19):** Removed `"Up Next"` from library statuses (kept the `/up-next` queue fed by `"Watching"` shows, with Alembic `0007_remove_up_next_status` migrating existing `"Up Next"` rows to `"Watching"`); enforced strict TV completion rules blocking `Completed` unless the series is `Ended` or `Canceled` and every regular season (`>= 1`, excluding Specials/Bonus) has all episodes watched; auto-moves new/paused/dropped TV series to `"Watching"` whenever an episode is marked watched; added confirmation modal in `DetailPage.tsx` (and optional `episode_number` in `POST /api/tracking/episodes/mark-up-to`) prompting to mark earlier regular episodes & seasons when marking a later episode or season (excluding Specials/Bonus).
 - **Cinema Polish, Performance, Startup IMDb & Admin Debug Mode (2026-12-19):** Replaced SVG wordmark logo with custom cropped `logo.png` + generated full app/PWA/Apple icon set (removing `"LOCAL"` badge); hardened no-zoom app behavior across mobile touch and macOS trackpad/keyboard; removed technical jargon copy across pages and gated cache/SWR/FTS5 telemetry behind a persistent Admin-only `debug_mode` (`app_settings` + Alembic `0008_app_settings`); synced `Discover` & `Picks` tabs to URL query params for flawless browser Back/Forward navigation; balanced `HomePage` trending grid via `ResizeObserver` so rows never leave a single orphan card at any viewport; upgraded `Up Next` "Surprise Me Tonight" to an interactive Spotlight Modal; defaulted `DetailPage` TV season selector to the user's current unwatched regular season; made TMDB/IMDb rating pills clickable external links; added conditional non-blocking startup IMDb bulk sync (`24h` TTL + `If-None-Match`/`If-Modified-Since` `304` + 1h error cooldown + async lock), IPv4 fallback on `ConnectTimeout`/`ConnectError` in `TMDBClient` & IMDb sync for mobile hotspots, FastAPI `GZipMiddleware`, and client CPU/GPU optimizations (removed `blur-3xl`/per-card `backdrop-blur-md`, parallelized detail+progress load, added `decoding="async"` & `content-visibility: auto`).
+- **URL Query Sync Across All Tabbed Views & `AGENTS.md` (2026-12-20):** Extended `useSearchParams` state persistence to `LibraryPage` (`?status=`), `StatsPage` (`?year=`), `CalendarPage` (`?month=`, memoized to avoid re-fetch loops), and `DetailPage` (`?season=`); renamed `REBUILD_PROMPT.md` to `AGENTS.md` with complete rebuild instructions, environment quirks, and auto-update convention.

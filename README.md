@@ -109,9 +109,9 @@ curl -sf http://127.0.0.1:4567/api/health
 
 ---
 
-## Rebuild Prompt
+## Project Blueprint & Agent Guide
 
-See [REBUILD_PROMPT.md](REBUILD_PROMPT.md) for the complete, living architectural specification capable of regenerating the entire project from scratch.
+See [AGENTS.md](AGENTS.md) for the complete, living architectural specification and rebuild guide capable of regenerating the entire project from scratch.
 
 ---
 

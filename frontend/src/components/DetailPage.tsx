@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft,
   Bookmark,
@@ -77,6 +77,7 @@ const STATUS_OPTIONS: LibraryStatus[] = [
 export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailPageProps) {
   const { mediaType, id } = useParams<{ mediaType: string; id: string }>();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const validType: MediaType = mediaType === "movie" ? "movie" : "tv";
   const tmdbId = Number(id);
 
@@ -143,9 +144,16 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
           const regular = res.seasons
             .filter((s) => s.season_number >= 1 && s.episode_count > 0)
             .sort((a, b) => a.season_number - b.season_number);
-          let targetSeason = regular[0]?.season_number ?? res.seasons[0]?.season_number ?? null;
+          const urlSeasonRaw = searchParams.get("season");
+          const urlSeasonNum = urlSeasonRaw !== null ? Number(urlSeasonRaw) : NaN;
+          const urlSeasonValid =
+            !Number.isNaN(urlSeasonNum) && res.seasons.some((s) => s.season_number === urlSeasonNum);
 
-          if (prog && regular.length > 0 && prog.watched_regular_count > 0) {
+          let targetSeason = urlSeasonValid
+            ? urlSeasonNum
+            : regular[0]?.season_number ?? res.seasons[0]?.season_number ?? null;
+
+          if (!urlSeasonValid && prog && regular.length > 0 && prog.watched_regular_count > 0) {
             const firstIncomplete = regular.find((s) => {
               const sp = prog.season_progress.find((x) => x.season_number === s.season_number);
               return (sp?.watched_count ?? 0) < s.episode_count;
@@ -1043,6 +1051,9 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
                     onClick={() => {
                       userPickedSeasonRef.current = true;
                       setSelectedSeason(s.season_number);
+                      const nextParams = new URLSearchParams(searchParams);
+                      nextParams.set("season", String(s.season_number));
+                      setSearchParams(nextParams, { replace: true });
                     }}
                     className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${
                       selectedSeason === s.season_number
