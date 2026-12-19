@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Check, Clock, Dices, Eye, EyeOff, Play, RotateCcw, Sparkles, Tv } from "lucide-react";
+import { Check, Clock, Dices, Eye, EyeOff, Play, RotateCcw, Sparkles, Tv, X } from "lucide-react";
 import { api, imageProxyUrl, UpNextItem, UserProfile } from "../api/client";
 
 interface UpNextPageProps {
@@ -21,6 +21,9 @@ export function UpNextPage({ user, onUserUpdated }: UpNextPageProps) {
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [peeked, setPeeked] = useState<Record<number, boolean>>({});
   const [pickedId, setPickedId] = useState<number | null>(null);
+  const [spotlightOpen, setSpotlightOpen] = useState(false);
+
+  const pickedItem = items.find((item) => item.tmdb_id === pickedId) ?? null;
 
   const loadQueue = () => {
     setLoading(true);
@@ -58,8 +61,10 @@ export function UpNextPage({ user, onUserUpdated }: UpNextPageProps) {
 
   const spinPick = () => {
     if (items.length === 0) return;
-    const choice = items[Math.floor(Math.random() * items.length)];
+    const pool = items.length > 1 && pickedId !== null ? items.filter((i) => i.tmdb_id !== pickedId) : items;
+    const choice = pool[Math.floor(Math.random() * pool.length)];
     setPickedId(choice.tmdb_id);
+    setSpotlightOpen(true);
   };
 
   return (
@@ -68,10 +73,10 @@ export function UpNextPage({ user, onUserUpdated }: UpNextPageProps) {
         <div>
           <h1 className="flex items-center gap-2.5 text-2xl font-bold text-white">
             <Play className="h-6 w-6 text-amber-400" />
-            Smart Up Next Queue
+            Up Next
           </h1>
           <p className="mt-1 text-sm text-zinc-400">
-            Your next unwatched episode per active series — one tap marks it watched and advances automatically.
+            Pick up right where you left off across your active series.
           </p>
         </div>
 
@@ -253,6 +258,146 @@ export function UpNextPage({ user, onUserUpdated }: UpNextPageProps) {
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* Surprise Me Tonight Cinema Spotlight Modal */}
+      {spotlightOpen && pickedItem && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          onClick={() => setSpotlightOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative w-full max-w-xl overflow-hidden rounded-3xl border border-amber-400/50 bg-[#11141D] shadow-[0_25px_70px_-10px_rgba(245,158,11,0.45)]"
+          >
+            {/* Hero Episode Still / Show Backdrop */}
+            <div className="relative h-52 sm:h-60 w-full overflow-hidden bg-zinc-900">
+              {(imageProxyUrl(pickedItem.next_episode_still, "w780") ||
+                imageProxyUrl(pickedItem.backdrop_path, "w780")) && (
+                <img
+                  src={
+                    (imageProxyUrl(pickedItem.next_episode_still, "w780") ||
+                      imageProxyUrl(pickedItem.backdrop_path, "w780"))!
+                  }
+                  alt=""
+                  className={`h-full w-full object-cover transition duration-500 ${
+                    user.spoiler_shield && !peeked[pickedItem.tmdb_id] ? "blur-lg scale-110 opacity-60" : ""
+                  }`}
+                />
+              )}
+              <div className="absolute inset-0 bg-gradient-to-t from-[#11141D] via-[#11141D]/55 to-black/30" />
+
+              <div className="absolute left-5 right-5 top-4 flex items-center justify-between">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-400 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-zinc-950 shadow">
+                  <Dices className="h-3.5 w-3.5" /> Surprise Pick Tonight
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSpotlightOpen(false)}
+                  className="rounded-xl bg-black/60 p-1.5 text-zinc-200 hover:bg-black/80"
+                  aria-label="Close spotlight"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="absolute bottom-4 left-5 right-5 flex items-end justify-between gap-3">
+                <div>
+                  <span className="rounded-md bg-amber-400/20 px-2 py-0.5 font-mono-tech text-xs font-bold text-amber-300 ring-1 ring-amber-400/35">
+                    S{String(pickedItem.next_season).padStart(2, "0")}E
+                    {String(pickedItem.next_episode).padStart(2, "0")}
+                  </span>
+                  <h2 className="mt-1.5 font-display text-3xl text-white drop-shadow">{pickedItem.title}</h2>
+                </div>
+                {pickedItem.next_episode_runtime && (
+                  <span className="shrink-0 inline-flex items-center gap-1 rounded-lg bg-black/65 px-2.5 py-1 font-mono-tech text-xs text-zinc-200">
+                    <Clock className="h-3.5 w-3.5 text-amber-400" /> {pickedItem.next_episode_runtime}m
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Body & Instant Actions */}
+            <div className="space-y-4 p-6">
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <div
+                    className={`text-base font-semibold text-white transition ${
+                      user.spoiler_shield && !peeked[pickedItem.tmdb_id] ? "blur-[5px] select-none" : ""
+                    }`}
+                  >
+                    {pickedItem.next_episode_name}
+                  </div>
+                  {user.spoiler_shield && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPeeked((p) => ({ ...p, [pickedItem.tmdb_id]: !p[pickedItem.tmdb_id] }))
+                      }
+                      className="shrink-0 rounded-lg border border-white/10 px-2.5 py-1 text-[11px] text-zinc-400 hover:text-white"
+                    >
+                      {peeked[pickedItem.tmdb_id] ? "Hide" : "Reveal"}
+                    </button>
+                  )}
+                </div>
+                {pickedItem.next_episode_overview && (
+                  <p
+                    className={`mt-1.5 line-clamp-3 text-xs leading-relaxed text-zinc-400 transition ${
+                      user.spoiler_shield && !peeked[pickedItem.tmdb_id] ? "blur-[5px] select-none" : ""
+                    }`}
+                  >
+                    {pickedItem.next_episode_overview}
+                  </p>
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex justify-between font-mono-tech text-[11px] text-zinc-400">
+                  <span>
+                    {pickedItem.watched_count}/{pickedItem.total_episodes} episodes ({pickedItem.progress_percent}%)
+                  </span>
+                  <span>{formatRemaining(pickedItem.remaining_minutes)}</span>
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                  <div
+                    className="h-full rounded-full bg-amber-400 transition-all"
+                    style={{ width: `${Math.max(3, pickedItem.progress_percent)}%` }}
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={
+                    busyKey === `${pickedItem.tmdb_id}-${pickedItem.next_season}-${pickedItem.next_episode}`
+                  }
+                  onClick={async () => {
+                    await handleMarkWatched(pickedItem);
+                    setSpotlightOpen(false);
+                  }}
+                  className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-amber-400 px-4 py-2.5 text-xs font-bold text-zinc-950 transition hover:bg-amber-300"
+                >
+                  <Check className="h-4 w-4" /> Mark Watched
+                </button>
+                <button
+                  type="button"
+                  onClick={spinPick}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-400/10 px-4 py-2.5 text-xs font-semibold text-amber-300 transition hover:bg-amber-400/20"
+                >
+                  <Dices className="h-4 w-4" /> Roll Again
+                </button>
+                <Link
+                  to={`/tv/${pickedItem.tmdb_id}`}
+                  onClick={() => setSpotlightOpen(false)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.04] px-4 py-2.5 text-xs font-semibold text-zinc-200 hover:border-white/30"
+                >
+                  Open Series
+                </Link>
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </div>

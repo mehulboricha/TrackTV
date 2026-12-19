@@ -2,10 +2,17 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import EpisodeLog, User, UserLibrary, utcnow
+from app.db.models import AppSetting, EpisodeLog, User, UserLibrary, utcnow
 from app.db.session import get_db
-from app.routers.auth import to_user_response
-from app.schemas.auth import AdminCreateUserRequest, AdminUpdateUserRequest, AdminUserSummary, LoginResponse
+from app.routers.auth import get_debug_mode_flag, to_user_response
+from app.schemas.auth import (
+    AdminCreateUserRequest,
+    AdminSettingsResponse,
+    AdminSettingsUpdateRequest,
+    AdminUpdateUserRequest,
+    AdminUserSummary,
+    LoginResponse,
+)
 from app.services.auth import SESSION_COOKIE_NAME, create_session_token, hash_secret, require_admin
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -176,11 +183,39 @@ async def impersonate_user(
         max_age=settings.session_ttl_days * 86400,
         path="/",
     )
+    debug_mode = await get_debug_mode_flag(db)
     return LoginResponse(
         user=to_user_response(
             target,
             impersonated_by_id=admin.id,
             impersonated_by_username=admin.username,
+            debug_mode=debug_mode,
         ),
         access_token=token,
     )
+
+
+@router.get("/settings", response_model=AdminSettingsResponse)
+async def get_admin_settings(
+    _admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> AdminSettingsResponse:
+    return AdminSettingsResponse(debug_mode=await get_debug_mode_flag(db))
+
+
+@router.patch("/settings", response_model=AdminSettingsResponse)
+async def update_admin_settings(
+    body: AdminSettingsUpdateRequest,
+    _admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> AdminSettingsResponse:
+    row = await db.get(AppSetting, "debug_mode")
+    val = "true" if body.debug_mode else "false"
+    if row is None:
+        row = AppSetting(key="debug_mode", value=val, updated_at=utcnow())
+        db.add(row)
+    else:
+        row.value = val
+        row.updated_at = utcnow()
+    await db.commit()
+    return AdminSettingsResponse(debug_mode=body.debug_mode)

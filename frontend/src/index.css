@@ -11,15 +11,25 @@
     font-family: var(--font-sans);
     background-color: #090a0f;
     color: #f4f4f5;
-    touch-action: manipulation;
-    overscroll-behavior-y: none;
+    touch-action: pan-x pan-y;
+    overscroll-behavior: none;
     -webkit-tap-highlight-color: transparent;
     -webkit-text-size-adjust: 100%;
+    user-select: none;
+    -webkit-user-select: none;
   }
 
   body {
     overflow-x: clip;
-    touch-action: manipulation;
+    touch-action: pan-x pan-y;
+    overscroll-behavior: none;
+  }
+
+  input,
+  textarea,
+  select {
+    user-select: text;
+    -webkit-user-select: text;
   }
 
   /* Prevent iOS Safari auto-zoom on input focus (<16px triggers zoom) */
@@ -64,7 +74,7 @@
   }
 }
 
-.skeleton-shimmer {
+  .skeleton-shimmer {
   background: linear-gradient(
     90deg,
     rgba(255, 255, 255, 0.03) 25%,
@@ -73,4 +83,15 @@
   );
   background-size: 200% 100%;
   animation: shimmer 1.6s infinite linear;
+}
+
+.cv-auto {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 260px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-shimmer {
+    animation: none;
+  }
 }

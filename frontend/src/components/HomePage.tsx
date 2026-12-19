@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { AlertTriangle, Check, Film, Flame, Play, Sparkles, Star, Tv } from "lucide-react";
 import { api, imageProxyUrl, MediaSummary, UpNextItem, UserProfile } from "../api/client";
 import { MediaCard, MediaCardSkeleton } from "./MediaCard";
@@ -8,13 +8,49 @@ interface HomePageProps {
   user: UserProfile;
 }
 
+type DiscoverFilter = "all" | "tv" | "movie";
+
+function parseDiscoverFilter(raw: string | null): DiscoverFilter {
+  return raw === "tv" || raw === "movie" ? raw : "all";
+}
+
 export function HomePage({ user }: HomePageProps) {
-  const [filter, setFilter] = useState<"all" | "tv" | "movie">("all");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const filter = parseDiscoverFilter(searchParams.get("type"));
+
   const [items, setItems] = useState<MediaSummary[]>([]);
   const [upNextItems, setUpNextItems] = useState<UpNextItem[]>([]);
   const [source, setSource] = useState<"tmdb_cached" | "local_fallback">("tmdb_cached");
   const [tmdbConfigured, setTmdbConfigured] = useState(true);
   const [loading, setLoading] = useState(true);
+  const gridRef = useRef<HTMLDivElement>(null);
+  const [gridCols, setGridCols] = useState<number>(6);
+
+  const setFilter = (next: DiscoverFilter) => {
+    const nextParams = new URLSearchParams(searchParams);
+    if (next === "all") {
+      nextParams.delete("type");
+    } else {
+      nextParams.set("type", next);
+    }
+    setSearchParams(nextParams);
+  };
+
+  useEffect(() => {
+    const el = gridRef.current;
+    if (!el) return;
+
+    const measure = () => {
+      const style = window.getComputedStyle(el);
+      const cols = style.gridTemplateColumns.split(" ").filter(Boolean).length;
+      if (cols > 0) setGridCols(cols);
+    };
+
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [loading]);
 
   useEffect(() => {
     let cancelled = false;
@@ -56,6 +92,12 @@ export function HomePage({ user }: HomePageProps) {
 
   const hero = items[0];
   const heroBackdrop = imageProxyUrl(hero?.backdrop_path, "w1280");
+  const gridCandidates = items.slice(1);
+  const evenLimit =
+    gridCandidates.length >= gridCols
+      ? Math.floor(gridCandidates.length / gridCols) * gridCols
+      : gridCandidates.length;
+  const visibleGridItems = gridCandidates.slice(0, evenLimit);
 
   return (
     <div className="mx-auto max-w-7xl space-y-10 px-4 py-6 sm:px-6 pb-16">
@@ -93,7 +135,7 @@ export function HomePage({ user }: HomePageProps) {
                   className="flex items-center gap-3 rounded-2xl border border-white/10 bg-[#11141D] p-3"
                 >
                   <Link to={`/tv/${ep.tmdb_id}`} className="h-16 w-11 shrink-0 overflow-hidden rounded-lg bg-zinc-900">
-                    {poster && <img src={poster} alt={ep.title} className="h-full w-full object-cover" />}
+                    {poster && <img src={poster} alt={ep.title} decoding="async" className="h-full w-full object-cover" />}
                   </Link>
                   <div className="min-w-0 flex-1">
                     <Link
@@ -140,7 +182,13 @@ export function HomePage({ user }: HomePageProps) {
           <div className="relative z-10 max-w-2xl space-y-4 p-7 sm:p-10">
             <div className="inline-flex items-center gap-2 rounded-full border border-amber-400/30 bg-amber-400/10 px-3 py-1 text-xs font-medium text-amber-300">
               <Sparkles className="h-3.5 w-3.5" />
-              {source === "tmdb_cached" ? "Trending This Week · Cached" : "Local Cache Spotlight"}
+              {user.debug_mode
+                ? source === "tmdb_cached"
+                  ? "Trending This Week · Cached"
+                  : "Local Cache Spotlight"
+                : source === "tmdb_cached"
+                  ? "Trending This Week"
+                  : "Featured From Library"}
             </div>
             <h1 className="font-display text-4xl sm:text-5xl tracking-tight text-white">{hero.title}</h1>
             <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-300">
@@ -210,10 +258,10 @@ export function HomePage({ user }: HomePageProps) {
           </div>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
+        <div ref={gridRef} className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
           {loading
-            ? Array.from({ length: 12 }).map((_, i) => <MediaCardSkeleton key={i} />)
-            : items.slice(1).map((item) => <MediaCard key={`${item.media_type}-${item.tmdb_id}`} item={item} />)}
+            ? Array.from({ length: gridCols * 2 }).map((_, i) => <MediaCardSkeleton key={i} />)
+            : visibleGridItems.map((item) => <MediaCard key={`${item.media_type}-${item.tmdb_id}`} item={item} />)}
         </div>
       </section>
     </div>

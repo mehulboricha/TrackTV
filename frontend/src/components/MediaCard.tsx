@@ -15,7 +15,8 @@ export function MediaCard({ item }: { item: MediaSummary }) {
             src={poster}
             alt={item.title}
             loading="lazy"
-            className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+            decoding="async"
+            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
           />
         ) : (
           <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-zinc-600">
@@ -27,11 +28,11 @@ export function MediaCard({ item }: { item: MediaSummary }) {
 
         {/* Type & Rating pills */}
         <div className="absolute left-2.5 right-2.5 top-2.5 flex items-center justify-between gap-2">
-          <span className="rounded-md bg-black/65 px-2 py-0.5 font-mono-tech text-[10px] font-semibold uppercase tracking-wider text-zinc-200 backdrop-blur-md">
+          <span className="rounded-md bg-black/75 px-2 py-0.5 font-mono-tech text-[10px] font-semibold uppercase tracking-wider text-zinc-200">
             {item.media_type}
           </span>
           {item.vote_average > 0 && (
-            <span className="flex items-center gap-1 rounded-md bg-black/65 px-1.5 py-0.5 font-mono-tech text-[11px] font-semibold text-amber-300 backdrop-blur-md">
+            <span className="flex items-center gap-1 rounded-md bg-black/75 px-1.5 py-0.5 font-mono-tech text-[11px] font-semibold text-amber-300">
               <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
               {item.vote_average.toFixed(1)}
             </span>

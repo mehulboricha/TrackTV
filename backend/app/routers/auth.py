@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import User
+from app.db.models import AppSetting, User
 from app.db.session import get_db
 from app.schemas.auth import (
     LoginRequest,
@@ -23,12 +23,19 @@ from app.services.auth import (
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 
+async def get_debug_mode_flag(db: AsyncSession) -> bool:
+    row = await db.get(AppSetting, "debug_mode")
+    return bool(row and row.value.strip().lower() == "true")
+
+
 def to_user_response(
     user: User,
     impersonated_by_id: int | None = None,
     impersonated_by_username: str | None = None,
+    debug_mode: bool = False,
 ) -> UserResponse:
     using_default = user.username == "tracktv" and verify_secret("tracktv", user.password_hash)
+    effective_debug = bool(debug_mode and user.role == "admin")
     return UserResponse(
         id=user.id,
         username=user.username,
@@ -41,6 +48,7 @@ def to_user_response(
         has_password=bool(user.password_hash),
         has_pin=bool(user.pin_hash),
         using_default_password=using_default,
+        debug_mode=effective_debug,
         impersonated_by_id=impersonated_by_id,
         impersonated_by_username=impersonated_by_username,
         created_at=user.created_at,
@@ -104,7 +112,8 @@ async def login(
         max_age=settings.session_ttl_days * 86400,
         path="/",
     )
-    return LoginResponse(user=to_user_response(user), access_token=token)
+    debug_mode = await get_debug_mode_flag(db)
+    return LoginResponse(user=to_user_response(user, debug_mode=debug_mode), access_token=token)
 
 
 @router.post("/logout", status_code=204)
@@ -125,10 +134,12 @@ async def get_me(
     if imp_id:
         imp_user = await db.get(User, int(imp_id))
         imp_username = imp_user.username if imp_user else None
+    debug_mode = await get_debug_mode_flag(db)
     return to_user_response(
         current_user,
         impersonated_by_id=int(imp_id) if imp_id else None,
         impersonated_by_username=imp_username,
+        debug_mode=debug_mode,
     )
 
 
@@ -163,7 +174,8 @@ async def stop_impersonate(
         max_age=settings.session_ttl_days * 86400,
         path="/",
     )
-    return LoginResponse(user=to_user_response(admin_user), access_token=token)
+    debug_mode = await get_debug_mode_flag(db)
+    return LoginResponse(user=to_user_response(admin_user, debug_mode=debug_mode), access_token=token)
 
 
 @router.patch("/me", response_model=UserResponse)
@@ -199,4 +211,5 @@ async def update_me(
 
     await db.commit()
     await db.refresh(user)
-    return to_user_response(user)
+    debug_mode = await get_debug_mode_flag(db)
+    return to_user_response(user, debug_mode=debug_mode)

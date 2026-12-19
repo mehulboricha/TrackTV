@@ -1,4 +1,5 @@
 import asyncio
+from datetime import timedelta
 import gzip
 import json
 import logging
@@ -12,12 +13,14 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import Settings
-from app.db.models import ImdbRating, MediaCache, NotificationChannel, SyncState, UserLibrary, utcnow
+from app.db.models import ImdbRating, MediaCache, NotificationChannel, SyncState, UserLibrary, ensure_utc, utcnow
 from app.services.media_service import APPEND_DETAIL_PARAMS, MediaService
 
 logger = logging.getLogger(__name__)
 
 IMDB_RATINGS_URL = "https://datasets.imdbws.com/title.ratings.tsv.gz"
+IMDB_ERROR_COOLDOWN_MINUTES = 60
+_imdb_sync_lock = asyncio.Lock()
 
 
 def _load_imdb_tsv_gz_sync(db_path: Path, gz_path: Path) -> int:
@@ -79,34 +82,152 @@ async def _set_sync_state(db: AsyncSession, key: str, status: str, details: dict
     await db.commit()
 
 
+async def _download_imdb_gz(
+    dest: Path, etag: Optional[str] = None, last_modified: Optional[str] = None
+) -> tuple[bool, Optional[str], Optional[str]]:
+    """Download title.ratings.tsv.gz conditionally with IPv4 fallback for hotspots. Returns (downloaded, etag, last_modified)."""
+    req_headers: dict[str, str] = {}
+    if etag:
+        req_headers["If-None-Match"] = etag
+    if last_modified:
+        req_headers["If-Modified-Since"] = last_modified
+
+    timeout = httpx.Timeout(connect=8.0, read=120.0, write=10.0, pool=8.0)
+
+    async def _attempt(transport: Optional[httpx.AsyncHTTPTransport] = None) -> tuple[bool, Optional[str], Optional[str]]:
+        async with httpx.AsyncClient(timeout=timeout, transport=transport, follow_redirects=True) as client:
+            async with client.stream("GET", IMDB_RATINGS_URL, headers=req_headers) as resp:
+                if resp.status_code == 304:
+                    return False, resp.headers.get("ETag") or etag, resp.headers.get("Last-Modified") or last_modified
+                resp.raise_for_status()
+                with dest.open("wb") as out:
+                    async for chunk in resp.aiter_bytes(chunk_size=65536):
+                        out.write(chunk)
+                return True, resp.headers.get("ETag"), resp.headers.get("Last-Modified")
+
+    try:
+        return await _attempt()
+    except (httpx.ConnectTimeout, httpx.ConnectError):
+        return await _attempt(httpx.AsyncHTTPTransport(local_address="0.0.0.0", retries=1))
+
+
 async def run_imdb_bulk_sync(
     settings: Settings,
     cache_session_factory: async_sessionmaker[AsyncSession],
     raw_gz_bytes: Optional[bytes] = None,
+    force: bool = True,
 ) -> int:
-    tmp_gz = Path(tempfile.mktemp(prefix="imdb-ratings-", suffix=".tsv.gz"))
-    try:
-        if raw_gz_bytes is not None:
-            tmp_gz.write_bytes(raw_gz_bytes)
-        else:
-            async with httpx.AsyncClient(timeout=httpx.Timeout(120.0), follow_redirects=True) as client:
-                async with client.stream("GET", IMDB_RATINGS_URL) as resp:
-                    resp.raise_for_status()
-                    with tmp_gz.open("wb") as out:
-                        async for chunk in resp.aiter_bytes(chunk_size=65536):
-                            out.write(chunk)
+    async with _imdb_sync_lock:
+        tmp_gz = Path(tempfile.mktemp(prefix="imdb-ratings-", suffix=".tsv.gz"))
+        try:
+            prev_etag: Optional[str] = None
+            prev_lm: Optional[str] = None
+            existing_count = 0
+            async with cache_session_factory() as cache_db:
+                existing_count = int(
+                    (await cache_db.execute(select(func.count()).select_from(ImdbRating))).scalar_one()
+                )
+                prev_row = await cache_db.get(SyncState, "imdb_ratings_last_sync")
+                if prev_row and not force:
+                    try:
+                        meta = json.loads(prev_row.details_json)
+                        prev_etag = meta.get("etag")
+                        prev_lm = meta.get("last_modified")
+                    except Exception:
+                        pass
 
-        count = await asyncio.to_thread(_load_imdb_tsv_gz_sync, settings.cache_db_path, tmp_gz)
+            if raw_gz_bytes is not None:
+                tmp_gz.write_bytes(raw_gz_bytes)
+                new_etag, new_lm = None, None
+                downloaded = True
+            else:
+                downloaded, new_etag, new_lm = await _download_imdb_gz(
+                    tmp_gz,
+                    etag=prev_etag if existing_count > 0 else None,
+                    last_modified=prev_lm if existing_count > 0 else None,
+                )
+
+            if not downloaded and existing_count > 0:
+                async with cache_session_factory() as cache_db:
+                    await _set_sync_state(
+                        cache_db,
+                        "imdb_ratings_last_sync",
+                        "ok",
+                        {
+                            "rows_loaded": existing_count,
+                            "etag": new_etag,
+                            "last_modified": new_lm,
+                            "not_modified": True,
+                        },
+                    )
+                logger.info("IMDb dataset unchanged (304 Not Modified); kept %d existing rows", existing_count)
+                return existing_count
+
+            count = await asyncio.to_thread(_load_imdb_tsv_gz_sync, settings.cache_db_path, tmp_gz)
+            async with cache_session_factory() as cache_db:
+                await _set_sync_state(
+                    cache_db,
+                    "imdb_ratings_last_sync",
+                    "ok",
+                    {
+                        "rows_loaded": count,
+                        "etag": new_etag,
+                        "last_modified": new_lm,
+                        "not_modified": False,
+                    },
+                )
+            logger.info("IMDb bulk sync complete: %d rows indexed", count)
+            return count
+        except Exception as exc:
+            logger.warning("IMDb bulk sync failed: %s", exc)
+            async with cache_session_factory() as cache_db:
+                await _set_sync_state(cache_db, "imdb_ratings_last_sync", "error", {"error": str(exc)})
+            raise
+        finally:
+            tmp_gz.unlink(missing_ok=True)
+
+
+async def maybe_sync_imdb_on_startup(
+    settings: Settings,
+    cache_session_factory: async_sessionmaker[AsyncSession],
+    delay_seconds: float = 4.0,
+) -> Optional[int]:
+    """Run non-blocking IMDb sync on container startup only if cache is empty or expired (> interval)."""
+    try:
+        if delay_seconds > 0:
+            await asyncio.sleep(delay_seconds)
+
         async with cache_session_factory() as cache_db:
-            await _set_sync_state(cache_db, "imdb_ratings_last_sync", "ok", {"rows_loaded": count})
-        return count
+            existing_count = int(
+                (await cache_db.execute(select(func.count()).select_from(ImdbRating))).scalar_one()
+            )
+            state_row = await cache_db.get(SyncState, "imdb_ratings_last_sync")
+
+        now = utcnow()
+        if state_row is not None and state_row.last_run_at is not None:
+            last_dt = ensure_utc(state_row.last_run_at)
+            if last_dt is not None:
+                if state_row.status == "ok" and existing_count > 0:
+                    if now - last_dt < timedelta(hours=settings.imdb_sync_interval_hours):
+                        logger.info(
+                            "Skipping startup IMDb sync (%d rows cached; synced %.1fh ago < %dh TTL)",
+                            existing_count,
+                            (now - last_dt).total_seconds() / 3600.0,
+                            settings.imdb_sync_interval_hours,
+                        )
+                        return None
+                elif state_row.status == "error":
+                    if now - last_dt < timedelta(minutes=IMDB_ERROR_COOLDOWN_MINUTES):
+                        logger.info("Skipping startup IMDb sync (error cooldown active)")
+                        return None
+
+        logger.info("Triggering automatic startup IMDb ratings sync (interval=%dh)", settings.imdb_sync_interval_hours)
+        return await run_imdb_bulk_sync(settings, cache_session_factory, force=False)
+    except asyncio.CancelledError:
+        return None
     except Exception as exc:
-        logger.warning("IMDb bulk sync failed: %s", exc)
-        async with cache_session_factory() as cache_db:
-            await _set_sync_state(cache_db, "imdb_ratings_last_sync", "error", {"error": str(exc)})
-        raise
-    finally:
-        tmp_gz.unlink(missing_ok=True)
+        logger.debug("Startup IMDb sync skipped/failed cleanly: %s", exc)
+        return None
 
 
 async def run_returning_tv_changes_sync(

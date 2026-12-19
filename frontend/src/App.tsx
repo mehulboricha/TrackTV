@@ -194,6 +194,7 @@ export function App() {
                 user.role === "admin" ? (
                   <AdminPage
                     currentUser={user}
+                    onUserUpdated={setUser}
                     onImpersonated={(impersonatedUser) => {
                       setUser(impersonatedUser);
                       if (impersonatedUser.preferred_country) {

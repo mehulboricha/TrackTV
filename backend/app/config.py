@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     watch_providers_ttl_days: int = Field(default=14, ge=1, le=30)
     image_cache_max_mb: int = Field(default=4096, ge=32, le=10000)
     image_cache_ttl_days: int = Field(default=175, ge=1, le=175)
+    imdb_sync_interval_hours: int = Field(default=24, ge=1, le=168)
 
     data_dir: Path = Path("/data")
     config_dir: Optional[Path] = None

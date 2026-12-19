@@ -70,8 +70,7 @@ export function ImporterPage({ user }: { user: UserProfile }) {
             Import & Portable Backups
           </h1>
           <p className="mt-1 text-sm text-zinc-400">
-            Migrate your history from TV Time, IMDb, Letterboxd, Trakt, Simkl, or MyAnimeList via our 5 req/s
-            resumable background worker.
+            Import your watch history from TV Time, IMDb, Letterboxd, Trakt, Simkl, or MyAnimeList.
           </p>
         </div>
       </div>
@@ -85,7 +84,7 @@ export function ImporterPage({ user }: { user: UserProfile }) {
               Portable JSON Backup
             </div>
             <p className="mt-1 text-xs text-zinc-400">
-              Exports your library, episode logs, rewatch cycles, and custom lists—zero cached metadata bloat.
+              Exports your watchlist, episode history, ratings, and custom lists as a portable file.
             </p>
           </div>
           <a
@@ -105,8 +104,7 @@ export function ImporterPage({ user }: { user: UserProfile }) {
                 Full SQLite WAL Snapshot (Admin)
               </div>
               <p className="mt-1 text-xs text-zinc-400">
-                Creates an atomic online <code className="font-mono-tech">sqlite3.backup()</code> snapshot of the entire
-                database.
+                Creates an atomic snapshot of your entire TrackTV database.
               </p>
             </div>
             <a

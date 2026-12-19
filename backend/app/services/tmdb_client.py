@@ -164,15 +164,42 @@ class TMDBClient:
         self._inflight: dict[str, asyncio.Future[Any]] = {}
         self._inflight_lock = asyncio.Lock()
 
+        self._custom_transport = transport is not None
+        self._prefer_ipv4 = False
+        timeout_cfg = httpx.Timeout(connect=6.0, read=15.0, write=5.0, pool=5.0)
+        limits_cfg = httpx.Limits(max_connections=20, max_keepalive_connections=10)
         self._http = httpx.AsyncClient(
-            timeout=httpx.Timeout(connect=5.0, read=15.0, write=5.0, pool=5.0),
-            limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+            timeout=timeout_cfg,
+            limits=limits_cfg,
             transport=transport,
             follow_redirects=True,
+        )
+        self._http_ipv4: Optional[httpx.AsyncClient] = (
+            None
+            if self._custom_transport
+            else httpx.AsyncClient(
+                timeout=timeout_cfg,
+                limits=limits_cfg,
+                transport=httpx.AsyncHTTPTransport(local_address="0.0.0.0", retries=1),
+                follow_redirects=True,
+            )
         )
 
     async def close(self) -> None:
         await self._http.aclose()
+        if self._http_ipv4 is not None:
+            await self._http_ipv4.aclose()
+
+    async def _http_get(self, url: str, **kwargs: Any) -> httpx.Response:
+        client = self._http_ipv4 if (self._prefer_ipv4 and self._http_ipv4 is not None) else self._http
+        try:
+            return await client.get(url, **kwargs)
+        except (httpx.ConnectTimeout, httpx.ConnectError) as exc:
+            if self._http_ipv4 is not None and client is self._http:
+                logger.warning("TMDB primary HTTP connect failed (%s); falling back to IPv4 transport", exc)
+                self._prefer_ipv4 = True
+                return await self._http_ipv4.get(url, **kwargs)
+            raise
 
     def allow_background_calls(self) -> bool:
         return self.metrics.circuit_state != "open" and self.settings.tmdb_configured
@@ -284,7 +311,7 @@ class TMDBClient:
                 await self.rate_limiter.acquire()
                 self.metrics.outbound_api_calls += 1
                 try:
-                    resp = await self._http.get(url, params=req_params, headers=headers)
+                    resp = await self._http_get(url, params=req_params, headers=headers)
                 except httpx.HTTPError as exc:
                     self.metrics.upstream_errors += 1
                     self._record_failure()
@@ -352,7 +379,7 @@ class TMDBClient:
                 await self.rate_limiter.acquire()
                 self.metrics.outbound_image_calls += 1
                 try:
-                    resp = await self._http.get(url)
+                    resp = await self._http_get(url)
                 except httpx.HTTPError as exc:
                     self.metrics.upstream_errors += 1
                     self._record_failure()

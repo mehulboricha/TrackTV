@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   BookmarkPlus,
   Check,
@@ -32,10 +32,27 @@ const RUNTIME_OPTIONS = [
   { label: "≤ 150m", value: 150 },
 ];
 
+type PicksMode = "for_you" | "tonight" | "blend";
+
+function parsePicksMode(raw: string | null): PicksMode {
+  return raw === "tonight" || raw === "blend" ? raw : "for_you";
+}
+
 export function RecommendationsPage({ user }: { user: UserProfile }) {
-  const [mode, setMode] = useState<"for_you" | "tonight" | "blend">("for_you");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const mode = parsePicksMode(searchParams.get("tab"));
   const [data, setData] = useState<RecommendationsResponse | null>(null);
   const [loading, setLoading] = useState(true);
+
+  const setMode = (next: PicksMode) => {
+    const nextParams = new URLSearchParams(searchParams);
+    if (next === "for_you") {
+      nextParams.delete("tab");
+    } else {
+      nextParams.set("tab", next);
+    }
+    setSearchParams(nextParams);
+  };
 
   // Tonight's Pick filters
   const [mediaType, setMediaType] = useState<"all" | "movie" | "tv">("all");
@@ -139,10 +156,10 @@ export function RecommendationsPage({ user }: { user: UserProfile }) {
         <div>
           <h1 className="flex items-center gap-2.5 text-2xl font-bold text-white">
             <Sparkles className="h-6 w-6 text-amber-400" />
-            Local Hybrid Picks
+            Picks For You
           </h1>
           <p className="mt-1 text-sm text-zinc-400">
-            TF-IDF cosine scoring across your ratings, reactions, rewatches, and explicit Dropped/≤2★ exclusions.
+            Personalized recommendations shaped by your ratings, moods, and rewatches.
           </p>
         </div>
 
@@ -321,7 +338,7 @@ export function RecommendationsPage({ user }: { user: UserProfile }) {
           <div>
             <div className="text-sm font-semibold text-white">Watch-Together Household Blend</div>
             <p className="text-xs text-zinc-400">
-              Intersects your taste vector and watchlist with another household profile.
+              Combines both of your ratings and watchlists to find something great to watch together.
             </p>
           </div>
           {profiles.length === 0 ? (
@@ -378,7 +395,7 @@ export function RecommendationsPage({ user }: { user: UserProfile }) {
                   className="h-36 w-24 shrink-0 overflow-hidden rounded-xl bg-zinc-900"
                 >
                   {poster ? (
-                    <img src={poster} alt={card.title} className="h-full w-full object-cover" loading="lazy" />
+                    <img src={poster} alt={card.title} decoding="async" className="h-full w-full object-cover" loading="lazy" />
                   ) : (
                     <div className="flex h-full w-full items-center justify-center text-zinc-600">
                       {card.media_type === "tv" ? <Tv className="h-7 w-7" /> : <Film className="h-7 w-7" />}

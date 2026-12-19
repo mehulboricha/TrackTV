@@ -60,11 +60,11 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
   return (
     <div className="relative flex min-h-screen items-center justify-center bg-[#090A0F] px-4 py-12">
       <div
-        className="pointer-events-none absolute inset-x-0 top-0 h-96 opacity-30 blur-3xl"
+        className="pointer-events-none absolute inset-x-0 top-0 h-96 opacity-25"
         style={{ background: "radial-gradient(ellipse at 50% 0%, #F59E0B, transparent 70%)" }}
       />
 
-      <div className="relative z-10 w-full max-w-lg rounded-3xl border border-white/10 bg-[#11141D]/95 p-7 sm:p-9 shadow-2xl backdrop-blur-xl">
+      <div className="relative z-10 w-full max-w-lg rounded-3xl border border-white/10 bg-[#11141D] p-7 sm:p-9 shadow-2xl">
         <div className="flex flex-col items-center text-center">
           <Logo />
           <h1 className="mt-5 font-display text-3xl text-white">Who’s Watching?</h1>

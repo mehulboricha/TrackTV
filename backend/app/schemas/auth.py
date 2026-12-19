@@ -32,6 +32,7 @@ class UserResponse(BaseModel):
     has_password: bool
     has_pin: bool
     using_default_password: bool = False
+    debug_mode: bool = False
     impersonated_by_id: Optional[int] = None
     impersonated_by_username: Optional[str] = None
     created_at: datetime
@@ -67,6 +68,14 @@ class UpdateMeRequest(BaseModel):
     @classmethod
     def normalize_cc(cls, v: Optional[str]) -> Optional[str]:
         return v.strip().upper() if v else None
+
+
+class AdminSettingsResponse(BaseModel):
+    debug_mode: bool = False
+
+
+class AdminSettingsUpdateRequest(BaseModel):
+    debug_mode: bool
 
 
 class AdminUserSummary(UserResponse):

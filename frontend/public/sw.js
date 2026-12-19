@@ -1,5 +1,5 @@
-const CACHE_NAME = "tracktv-pwa-v1";
-const SHELL_URLS = ["/", "/manifest.webmanifest", "/icons/icon.svg", "/icons/icon-192.png"];
+const CACHE_NAME = "tracktv-pwa-v2";
+const SHELL_URLS = ["/", "/manifest.webmanifest", "/logo.png", "/icons/favicon-32.png", "/icons/icon-192.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -28,8 +28,14 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Immutable local WebP images: cache-first
-  if (url.pathname.startsWith("/api/images/") || url.pathname.startsWith("/assets/") || url.pathname.startsWith("/icons/")) {
+  // Immutable local WebP images & static assets: cache-first
+  if (
+    url.pathname.startsWith("/api/images/") ||
+    url.pathname.startsWith("/assets/") ||
+    url.pathname.startsWith("/icons/") ||
+    url.pathname === "/logo.png" ||
+    url.pathname === "/favicon.ico"
+  ) {
     event.respondWith(
       caches.match(req).then((cached) => {
         if (cached) return cached;

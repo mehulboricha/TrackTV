@@ -25,13 +25,16 @@ const COUNTRIES = ["IN", "US", "GB", "CA", "AU", "DE", "JP"];
 
 interface AdminPageProps {
   currentUser: UserProfile;
+  onUserUpdated: (u: UserProfile) => void;
   onImpersonated: (u: UserProfile) => void;
 }
 
-export function AdminPage({ currentUser, onImpersonated }: AdminPageProps) {
+export function AdminPage({ currentUser, onUserUpdated, onImpersonated }: AdminPageProps) {
   const navigate = useNavigate();
   const [users, setUsers] = useState<AdminUserSummary[]>([]);
   const [syncStatus, setSyncStatus] = useState<SyncStatusResponse | null>(null);
+  const [debugMode, setDebugMode] = useState<boolean>(currentUser.debug_mode);
+  const [savingDebug, setSavingDebug] = useState(false);
   const [syncingImdb, setSyncingImdb] = useState(false);
   const [syncingTv, setSyncingTv] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -77,7 +80,24 @@ export function AdminPage({ currentUser, onImpersonated }: AdminPageProps) {
   useEffect(() => {
     loadUsers();
     api.syncStatus().then(setSyncStatus).catch(() => {});
+    api.adminSettings().then((s) => setDebugMode(s.debug_mode)).catch(() => {});
   }, []);
+
+  const toggleDebugMode = async () => {
+    if (savingDebug) return;
+    setSavingDebug(true);
+    try {
+      const next = !debugMode;
+      const res = await api.adminUpdateSettings(next);
+      setDebugMode(res.debug_mode);
+      onUserUpdated({ ...currentUser, debug_mode: res.debug_mode });
+      notify(res.debug_mode ? "Admin Debug Mode enabled" : "Admin Debug Mode disabled");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update debug setting");
+    } finally {
+      setSavingDebug(false);
+    }
+  };
 
   const handleCreate = async (e: FormEvent) => {
     e.preventDefault();
@@ -366,6 +386,20 @@ export function AdminPage({ currentUser, onImpersonated }: AdminPageProps) {
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={savingDebug}
+              onClick={() => void toggleDebugMode()}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                debugMode
+                  ? "border-sky-400/50 bg-sky-400/15 text-sky-200"
+                  : "border-white/15 bg-white/[0.04] text-zinc-300 hover:border-amber-400/50"
+              }`}
+              title="Show cache hit / FTS5 / SWR telemetry badges while browsing (admin only)"
+            >
+              <Database className="h-3.5 w-3.5" />
+              Debug Badges: {debugMode ? "ON" : "OFF"}
+            </button>
             <button
               disabled={syncingImdb}
               onClick={async () => {

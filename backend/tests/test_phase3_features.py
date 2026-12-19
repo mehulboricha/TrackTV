@@ -16,7 +16,7 @@ from app.config import Settings
 from app.db.models import Base, MediaCache, SeasonCache, utcnow
 import app.db.session as session_mod
 import app.main as main_mod
-from app.services.imdb_sync_service import run_imdb_bulk_sync
+from app.services.imdb_sync_service import maybe_sync_imdb_on_startup, run_imdb_bulk_sync
 from app.services.importer_service import parse_import_payload
 
 
@@ -261,6 +261,9 @@ def test_phase3_import_backup_imdb_calendar_webhooks_and_stats(tmp_path: Path):
             tsv_gz = gzip.compress(b"tconst\taverageRating\tnumVotes\ntt0903747\t9.5\t2200000\ntt0137523\t8.8\t2400000\n")
             loaded = asyncio.run(run_imdb_bulk_sync(settings, test_cache_session, raw_gz_bytes=tsv_gz))
             assert loaded == 2
+            # Verify startup IMDb check skips when recently synced within interval
+            skipped_res = asyncio.run(maybe_sync_imdb_on_startup(settings, test_cache_session, delay_seconds=0))
+            assert skipped_res is None
             sync_stat = client.get("/api/admin/sync/status").json()
             assert sync_stat["imdb_ratings_count"] == 2
 

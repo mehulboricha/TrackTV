@@ -39,11 +39,10 @@ export function LibraryPage() {
         <div>
           <h1 className="flex items-center gap-2.5 text-2xl font-bold text-white">
             <Bookmark className="h-6 w-6 text-amber-400" />
-            Permanent Library
+            Library
           </h1>
           <p className="mt-1 text-sm text-zinc-400">
-            Stored permanently in <code className="font-mono-tech text-zinc-300">user_library</code> — independent of
-            175-day metadata caches and powering Cast Cross-Reference.
+            Your shows, movies, and personal watchlist.
           </p>
         </div>
 
@@ -97,7 +96,7 @@ export function LibraryPage() {
               >
                 <Link to={`/${item.media_type}/${item.tmdb_id}`} className="relative aspect-[2/3] bg-zinc-900">
                   {poster ? (
-                    <img src={poster} alt={item.title} className="h-full w-full object-cover" loading="lazy" />
+                    <img src={poster} alt={item.title} decoding="async" className="h-full w-full object-cover" loading="lazy" />
                   ) : (
                     <div className="flex h-full w-full items-center justify-center text-zinc-600">
                       {item.media_type === "tv" ? <Tv className="h-8 w-8" /> : <Film className="h-8 w-8" />}

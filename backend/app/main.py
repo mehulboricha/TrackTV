@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 import logging
 from pathlib import Path
@@ -6,6 +7,7 @@ from zoneinfo import ZoneInfo
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
@@ -17,7 +19,11 @@ from app.routers import admin, auth, health, images, media, phase3, phase4, phas
 from app.services.auth import get_or_create_secret_key, hash_secret
 from app.services.calendar_service import CalendarService
 from app.services.image_cache import ImageCacheService
-from app.services.imdb_sync_service import run_imdb_bulk_sync, run_returning_tv_changes_sync
+from app.services.imdb_sync_service import (
+    maybe_sync_imdb_on_startup,
+    run_imdb_bulk_sync,
+    run_returning_tv_changes_sync,
+)
 from app.services.importer_service import ImporterService
 from app.services.media_service import MediaService
 from app.services.recommendation_service import RecommendationService
@@ -174,8 +180,17 @@ def create_app(custom_settings: Settings | None = None, tmdb_transport=None) -> 
         scheduler.start()
         app.state.scheduler = scheduler
 
+        startup_imdb_task = asyncio.create_task(
+            maybe_sync_imdb_on_startup(settings, CacheSessionLocal)
+        )
+
         yield
 
+        startup_imdb_task.cancel()
+        try:
+            await startup_imdb_task
+        except asyncio.CancelledError:
+            pass
         scheduler.shutdown(wait=False)
         await tmdb_client.close()
 
@@ -185,6 +200,7 @@ def create_app(custom_settings: Settings | None = None, tmdb_transport=None) -> 
         lifespan=lifespan,
     )
 
+    app.add_middleware(GZipMiddleware, minimum_size=800)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
@@ -223,8 +239,13 @@ def create_app(custom_settings: Settings | None = None, tmdb_transport=None) -> 
                 raise HTTPException(status_code=404, detail="API endpoint not found")
             candidate = (static_dir / full_path).resolve()
             if full_path and candidate.is_file() and static_dir.resolve() in candidate.parents:
-                return FileResponse(candidate)
-            return FileResponse(index_file)
+                headers = (
+                    {"Cache-Control": "public, max-age=86400"}
+                    if full_path.startswith(("icons/", "logo.png", "favicon"))
+                    else None
+                )
+                return FileResponse(candidate, headers=headers)
+            return FileResponse(index_file, headers={"Cache-Control": "no-cache"})
 
     return app
 

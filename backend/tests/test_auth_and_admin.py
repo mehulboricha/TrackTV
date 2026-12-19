@@ -159,6 +159,22 @@ def test_default_admin_and_multi_user_isolation(tmp_path: Path):
             with TestClient(app) as client2:
                 assert client2.post("/api/auth/login", json={"username": "alex", "pin": "4321"}).status_code == 401
 
+            # 12) Admin Debug Mode setting defaults False, enables for Admin only, stays False for Member
+            assert client.get("/api/admin/settings").json()["debug_mode"] is False
+            assert admin_data["debug_mode"] is False
+            dbg_on = client.patch("/api/admin/settings", json={"debug_mode": True})
+            assert dbg_on.status_code == 200
+            assert dbg_on.json()["debug_mode"] is True
+            assert client.get("/api/auth/me").json()["debug_mode"] is True
+
+            # Activate Alex temporarily to confirm member never gets debug_mode even when enabled globally
+            client.patch(f"/api/admin/users/{alex_id}", json={"is_active": True})
+            alex_imp = client.post(f"/api/admin/users/{alex_id}/impersonate")
+            assert alex_imp.status_code == 200
+            assert alex_imp.json()["user"]["debug_mode"] is False
+            client.post("/api/auth/stop-impersonate")
+
+            client.patch("/api/admin/settings", json={"debug_mode": False})
             assert client.delete(f"/api/admin/users/{alex_id}").status_code == 204
     finally:
         import asyncio

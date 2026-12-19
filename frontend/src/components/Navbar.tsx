@@ -246,7 +246,7 @@ export function Navbar({
                   setQuery(e.target.value);
                   setOpen(true);
                 }}
-                placeholder="Search shows, movies, or instant local cache..."
+                placeholder="Search shows or movies..."
                 className="h-10 md:h-11 w-full rounded-2xl border border-white/12 bg-[#11141D]/95 pl-11 pr-20 text-sm text-white placeholder-zinc-400 shadow-inner shadow-black/30 transition focus:border-amber-400/70 focus:bg-[#141824] focus:outline-none focus:ring-2 focus:ring-amber-400/20"
               />
               <div className="absolute right-3 flex items-center gap-1.5">
@@ -317,9 +317,12 @@ export function Navbar({
                       <div className="mb-2">
                         <div className="flex items-center justify-between px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-emerald-400">
                           <span className="flex items-center gap-1.5">
-                            <Database className="h-3 w-3" /> Instant Local Cache (0 API Calls)
+                            <Database className="h-3 w-3" />{" "}
+                            {user.debug_mode ? "Instant Local Cache (0 API Calls)" : "Saved & Recently Viewed"}
                           </span>
-                          <span className="font-mono-tech text-[10px] text-zinc-500">SQLite FTS5</span>
+                          {user.debug_mode && (
+                            <span className="font-mono-tech text-[10px] text-zinc-500">SQLite FTS5</span>
+                          )}
                         </div>
                         {visibleLocal.map((item, idx) => (
                           <SearchResultRow
@@ -604,7 +607,7 @@ export function Navbar({
             </div>
 
             <div className="flex items-center gap-2 text-[11px] text-zinc-500">
-              {user.role === "admin" && (
+              {user.role === "admin" && user.debug_mode && (
                 <Link
                   to="/cache"
                   className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-mono-tech transition ${

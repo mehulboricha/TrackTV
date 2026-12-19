@@ -384,6 +384,7 @@ export interface UserProfile {
   has_password: boolean;
   has_pin: boolean;
   using_default_password: boolean;
+  debug_mode: boolean;
   impersonated_by_id: number | null;
   impersonated_by_username: string | null;
   created_at: string;
@@ -761,6 +762,12 @@ export const api = {
   adminImpersonate: (userId: number) =>
     apiFetch<{ user: UserProfile; access_token: string }>(`/api/admin/users/${userId}/impersonate`, {
       method: "POST",
+    }),
+  adminSettings: () => apiFetch<{ debug_mode: boolean }>("/api/admin/settings"),
+  adminUpdateSettings: (debug_mode: boolean) =>
+    apiFetch<{ debug_mode: boolean }>("/api/admin/settings", {
+      method: "PATCH",
+      body: JSON.stringify({ debug_mode }),
     }),
   stopImpersonate: () =>
     apiFetch<{ user: UserProfile; access_token: string }>("/api/auth/stop-impersonate", {

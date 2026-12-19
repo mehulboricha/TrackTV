@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   ArrowLeft,
   Bookmark,
@@ -76,6 +76,7 @@ const STATUS_OPTIONS: LibraryStatus[] = [
 
 export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailPageProps) {
   const { mediaType, id } = useParams<{ mediaType: string; id: string }>();
+  const navigate = useNavigate();
   const validType: MediaType = mediaType === "movie" ? "movie" : "tv";
   const tmdbId = Number(id);
 
@@ -91,6 +92,7 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
   const [toast, setToast] = useState<string | null>(null);
 
   const [selectedSeason, setSelectedSeason] = useState<number | null>(null);
+  const userPickedSeasonRef = useRef(false);
   const [seasonData, setSeasonData] = useState<SeasonDetailResponse | null>(null);
   const [loadingSeason, setLoadingSeason] = useState(false);
   const [peekedEpisodes, setPeekedEpisodes] = useState<Record<string, boolean>>({});
@@ -119,6 +121,7 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
   useEffect(() => {
     if (!tmdbId || Number.isNaN(tmdbId)) return;
     let cancelled = false;
+    userPickedSeasonRef.current = false;
     setLoading(true);
     setError(null);
     setSeasonData(null);
@@ -126,19 +129,35 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
     setProgress(null);
     setCollection(null);
 
-    api
-      .detail(validType, tmdbId, country)
-      .then((res) => {
-        if (!cancelled) {
-          setDetail(res);
-          setNotesDraft(res.library_entry?.notes || "");
-          const firstRegular = res.seasons.find((s) => s.season_number >= 1) ?? res.seasons[0];
-          if (firstRegular && validType === "tv") {
-            setSelectedSeason(firstRegular.season_number);
+    const progressPromise =
+      validType === "tv" ? api.showProgress(tmdbId).catch(() => null) : Promise.resolve(null);
+
+    Promise.all([api.detail(validType, tmdbId, country), progressPromise])
+      .then(([res, prog]) => {
+        if (cancelled) return;
+        setDetail(res);
+        setNotesDraft(res.library_entry?.notes || "");
+        if (prog) setProgress(prog);
+
+        if (validType === "tv") {
+          const regular = res.seasons
+            .filter((s) => s.season_number >= 1 && s.episode_count > 0)
+            .sort((a, b) => a.season_number - b.season_number);
+          let targetSeason = regular[0]?.season_number ?? res.seasons[0]?.season_number ?? null;
+
+          if (prog && regular.length > 0 && prog.watched_regular_count > 0) {
+            const firstIncomplete = regular.find((s) => {
+              const sp = prog.season_progress.find((x) => x.season_number === s.season_number);
+              return (sp?.watched_count ?? 0) < s.episode_count;
+            });
+            targetSeason = (firstIncomplete ?? regular[regular.length - 1]).season_number;
           }
-          if (validType === "movie") {
-            api.movieCollection(tmdbId).then((c) => !cancelled && setCollection(c)).catch(() => {});
+          if (!userPickedSeasonRef.current && targetSeason !== null) {
+            setSelectedSeason(targetSeason);
           }
+        } else {
+          api.rewatchCycles("movie", tmdbId).then((c) => !cancelled && setMovieCycles(c)).catch(() => {});
+          api.movieCollection(tmdbId).then((c) => !cancelled && setCollection(c)).catch(() => {});
         }
       })
       .catch((err) => {
@@ -148,13 +167,12 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
         if (!cancelled) setLoading(false);
       });
 
-    void refreshTracking();
     api.lists().then((l) => !cancelled && setLists(l)).catch(() => {});
 
     return () => {
       cancelled = true;
     };
-  }, [validType, tmdbId, country, refreshTracking]);
+  }, [validType, tmdbId, country]);
 
   useEffect(() => {
     if (validType !== "tv" || selectedSeason === null || !tmdbId) return;
@@ -473,12 +491,12 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
   return (
     <div className="relative pb-16">
       <div
-        className="pointer-events-none absolute inset-x-0 top-0 h-[520px] opacity-30 blur-3xl"
+        className="pointer-events-none absolute inset-x-0 top-0 h-[440px] opacity-25"
         style={{ background: `radial-gradient(ellipse at 50% 0%, ${accentHex}, transparent 70%)` }}
       />
 
       {toast && (
-        <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2 rounded-xl border border-amber-400/40 bg-[#11141D]/95 px-4 py-2.5 text-sm font-medium text-amber-200 shadow-2xl backdrop-blur">
+        <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2 rounded-xl border border-amber-400/40 bg-[#11141D] px-4 py-2.5 text-sm font-medium text-amber-200 shadow-2xl">
           <Check className="h-4 w-4 text-amber-400" />
           {toast}
         </div>
@@ -487,30 +505,33 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
       {/* Hero Backdrop Banner */}
       <div className="relative mx-auto max-w-7xl px-4 pt-6 sm:px-6">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-          <Link
-            to="/"
-            className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#11141D]/80 px-3 py-1.5 text-xs font-medium text-zinc-300 transition hover:border-white/25 hover:text-white"
+          <button
+            type="button"
+            onClick={() => (window.history.length > 1 ? navigate(-1) : navigate("/"))}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#11141D]/90 px-3 py-1.5 text-xs font-medium text-zinc-300 transition hover:border-white/25 hover:text-white"
           >
-            <ArrowLeft className="h-3.5 w-3.5" /> Discover
-          </Link>
+            <ArrowLeft className="h-3.5 w-3.5" /> Back
+          </button>
 
-          <div className="flex items-center gap-2 font-mono-tech text-[11px]">
-            <span
-              className={`rounded-full px-2.5 py-0.5 border ${
-                detail.cache_status === "fresh"
-                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+          {user.role === "admin" && user.debug_mode && (
+            <div className="flex items-center gap-2 font-mono-tech text-[11px]">
+              <span
+                className={`rounded-full px-2.5 py-0.5 border ${
+                  detail.cache_status === "fresh"
+                    ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                    : detail.cache_status === "stale_revalidating"
+                      ? "border-sky-500/30 bg-sky-500/10 text-sky-300"
+                      : "border-amber-500/30 bg-amber-500/10 text-amber-300"
+                }`}
+              >
+                {detail.cache_status === "fresh"
+                  ? "CACHE HIT · 0 API CALLS"
                   : detail.cache_status === "stale_revalidating"
-                    ? "border-sky-500/30 bg-sky-500/10 text-sky-300"
-                    : "border-amber-500/30 bg-amber-500/10 text-amber-300"
-              }`}
-            >
-              {detail.cache_status === "fresh"
-                ? "CACHE HIT · 0 API CALLS"
-                : detail.cache_status === "stale_revalidating"
-                  ? "STALE SWR · ETAG CHECK"
-                  : "FRESHLY FETCHED & CACHED"}
-            </span>
-          </div>
+                    ? "STALE SWR · ETAG CHECK"
+                    : "FRESHLY FETCHED & CACHED"}
+              </span>
+            </div>
+          )}
         </div>
 
         <div className="relative overflow-hidden rounded-3xl border border-white/10 bg-[#11141D]">
@@ -526,7 +547,12 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
             <div className="mx-auto md:mx-0 w-44 sm:w-52 shrink-0">
               <div className="overflow-hidden rounded-2xl border border-white/15 bg-zinc-900 shadow-2xl">
                 {posterUrl ? (
-                  <img src={posterUrl} alt={detail.title} className="aspect-[2/3] w-full object-cover" />
+                  <img
+                    src={posterUrl}
+                    alt={detail.title}
+                    decoding="async"
+                    className="aspect-[2/3] w-full object-cover"
+                  />
                 ) : (
                   <div className="flex aspect-[2/3] items-center justify-center text-zinc-500">
                     <Tv className="h-10 w-10" />
@@ -570,36 +596,36 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
               </div>
 
               <div className="flex flex-wrap items-center gap-3">
-                {detail.vote_average > 0 && (
-                  <div className="flex items-center gap-1.5 rounded-xl border border-amber-400/30 bg-amber-400/10 px-3 py-1.5 text-sm font-semibold text-amber-300">
-                    <Star className="h-4 w-4 fill-amber-400 text-amber-400" />
-                    <span>{detail.vote_average.toFixed(1)}</span>
-                    <span className="text-xs font-normal text-amber-200/70">TMDB</span>
-                  </div>
-                )}
-                {detail.imdb_rating && (
-                  <div className="flex items-center gap-1.5 rounded-xl border border-yellow-500/30 bg-yellow-500/10 px-3 py-1.5 text-sm font-semibold text-yellow-300">
-                    <span>IMDb {detail.imdb_rating.toFixed(1)}</span>
-                  </div>
-                )}
-                {detail.external_ids.imdb_id && (
-                  <a
-                    href={`https://www.imdb.com/title/${detail.external_ids.imdb_id}/`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-zinc-300 transition hover:bg-white/10"
-                  >
-                    IMDb <ExternalLink className="h-3 w-3" />
-                  </a>
-                )}
                 <a
                   href={`https://www.themoviedb.org/${detail.media_type}/${detail.tmdb_id}`}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-zinc-300 transition hover:bg-white/10"
+                  title="Open on TMDB in new tab"
+                  className="group inline-flex items-center gap-1.5 rounded-xl border border-amber-400/30 bg-amber-400/10 px-3 py-1.5 text-sm font-semibold text-amber-300 transition hover:border-amber-400/60 hover:bg-amber-400/20"
                 >
-                  TMDB <ExternalLink className="h-3 w-3" />
+                  <Star className="h-4 w-4 fill-amber-400 text-amber-400" />
+                  <span>{detail.vote_average > 0 ? detail.vote_average.toFixed(1) : "—"}</span>
+                  <span className="text-xs font-normal text-amber-200/80">TMDB</span>
+                  <ExternalLink className="h-3 w-3 opacity-60 transition group-hover:opacity-100" />
                 </a>
+
+                {(detail.imdb_rating || detail.external_ids.imdb_id) &&
+                  (detail.external_ids.imdb_id ? (
+                    <a
+                      href={`https://www.imdb.com/title/${detail.external_ids.imdb_id}/`}
+                      target="_blank"
+                      rel="noreferrer"
+                      title="Open on IMDb in new tab"
+                      className="group inline-flex items-center gap-1.5 rounded-xl border border-yellow-500/30 bg-yellow-500/10 px-3 py-1.5 text-sm font-semibold text-yellow-300 transition hover:border-yellow-400/60 hover:bg-yellow-500/20"
+                    >
+                      <span>{detail.imdb_rating ? `IMDb ${detail.imdb_rating.toFixed(1)}` : "IMDb"}</span>
+                      <ExternalLink className="h-3 w-3 opacity-60 transition group-hover:opacity-100" />
+                    </a>
+                  ) : (
+                    <div className="flex items-center gap-1.5 rounded-xl border border-yellow-500/30 bg-yellow-500/10 px-3 py-1.5 text-sm font-semibold text-yellow-300">
+                      <span>IMDb {detail.imdb_rating!.toFixed(1)}</span>
+                    </div>
+                  ))}
 
                 {lists.length > 0 && (
                   <div className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-2.5 py-1 text-xs">
@@ -1014,7 +1040,10 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
                 return (
                   <button
                     key={s.season_number}
-                    onClick={() => setSelectedSeason(s.season_number)}
+                    onClick={() => {
+                      userPickedSeasonRef.current = true;
+                      setSelectedSeason(s.season_number);
+                    }}
                     className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${
                       selectedSeason === s.season_number
                         ? "bg-amber-400 text-zinc-950"
@@ -1058,6 +1087,7 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
                             src={still}
                             alt=""
                             loading="lazy"
+                            decoding="async"
                             className={`h-full w-full object-cover transition ${
                               shielded ? "blur-md scale-110 opacity-55" : ""
                             }`}
