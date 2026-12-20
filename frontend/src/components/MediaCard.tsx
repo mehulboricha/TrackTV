@@ -1,8 +1,9 @@
 import { Link } from "react-router-dom";
 import { BookmarkCheck, Film, Star, Tv } from "lucide-react";
 import { imageProxyUrl, MediaSummary } from "../api/client";
+import { HideButton } from "./HideButton";
 
-export function MediaCard({ item }: { item: MediaSummary }) {
+export function MediaCard({ item, onHidden }: { item: MediaSummary; onHidden?: () => void }) {
   const poster = imageProxyUrl(item.poster_path, "w342");
   return (
     <Link
@@ -26,17 +27,28 @@ export function MediaCard({ item }: { item: MediaSummary }) {
         )}
         <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#090A0F] via-transparent to-transparent opacity-80" />
 
-        {/* Type & Rating pills */}
-        <div className="absolute left-2.5 right-2.5 top-2.5 flex items-center justify-between gap-2">
+        {/* Type & Rating pills + hide control */}
+        <div className="absolute left-2.5 right-2.5 top-2.5 flex items-start justify-between gap-2">
           <span className="rounded-md bg-black/75 px-2 py-0.5 font-mono-tech text-[10px] font-semibold uppercase tracking-wider text-zinc-200">
             {item.media_type}
           </span>
-          {item.vote_average > 0 && (
-            <span className="flex items-center gap-1 rounded-md bg-black/75 px-1.5 py-0.5 font-mono-tech text-[11px] font-semibold text-amber-300">
-              <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
-              {item.vote_average.toFixed(1)}
-            </span>
-          )}
+          <div className="flex items-center gap-1.5">
+            {item.vote_average > 0 && (
+              <span className="flex items-center gap-1 rounded-md bg-black/75 px-1.5 py-0.5 font-mono-tech text-[11px] font-semibold text-amber-300">
+                <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
+                {item.vote_average.toFixed(1)}
+              </span>
+            )}
+            {onHidden && (
+              <HideButton
+                tmdbId={item.tmdb_id}
+                mediaType={item.media_type}
+                title={item.title}
+                posterPath={item.poster_path}
+                onHidden={onHidden}
+              />
+            )}
+          </div>
         </div>
 
         {item.in_library && (

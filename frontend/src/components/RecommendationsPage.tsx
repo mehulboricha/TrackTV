@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   BookmarkPlus,
   Check,
   Clock,
   Columns3,
+  EyeOff,
   Film,
   SlidersHorizontal,
   Sparkles,
@@ -85,7 +86,7 @@ export function RecommendationsPage({ user }: { user: UserProfile }) {
       .catch(() => {});
   }, [user.id, partnerId]);
 
-  useEffect(() => {
+  const loadRecommendations = useCallback(() => {
     let cancelled = false;
     setLoading(true);
     const req =
@@ -117,6 +118,8 @@ export function RecommendationsPage({ user }: { user: UserProfile }) {
       cancelled = true;
     };
   }, [mode, mediaType, maxRuntime, mood, minRating, language, excludedGenres, fromWatchlist, partnerId]);
+
+  useEffect(() => loadRecommendations(), [loadRecommendations]);
 
   const toggleExcludeGenre = (g: string) => {
     setExcludedGenres((prev) => (prev.includes(g) ? prev.filter((x) => x !== g) : [...prev, g]));
@@ -164,6 +167,13 @@ export function RecommendationsPage({ user }: { user: UserProfile }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <Link
+            to="/hidden"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#11141D] px-3.5 py-2 text-xs font-semibold text-zinc-300 hover:border-rose-400/40 hover:text-rose-200"
+          >
+            <EyeOff className="h-4 w-4" />
+            Hidden Picks
+          </Link>
           {compareItems.length >= 2 && (
             <button
               onClick={() => setCompareOpen(true)}
@@ -447,6 +457,25 @@ export function RecommendationsPage({ user }: { user: UserProfile }) {
                   </div>
 
                   <div className="mt-3 flex items-center justify-between gap-2">
+                    <button
+                      onClick={() => {
+                        setCompareItems((prev) => prev.filter((x) => !(x.tmdb_id === card.tmdb_id && x.media_type === card.media_type)));
+                        void api.hideTitle({
+                          tmdb_id: card.tmdb_id,
+                          media_type: card.media_type,
+                          title: card.title,
+                          poster_path: card.poster_path,
+                        }).then(() => {
+                          setToast(`Hidden "${card.title}" — it won't show in Discover or Picks again`);
+                          window.setTimeout(() => setToast(null), 2600);
+                          loadRecommendations();
+                        });
+                      }}
+                      title={`Hide "${card.title}" from Discover and Picks`}
+                      className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1 text-[10px] font-semibold text-zinc-400 transition hover:border-rose-400/40 hover:text-rose-300"
+                    >
+                      <EyeOff className="h-3 w-3" /> Hide
+                    </button>
                     <button
                       onClick={() => toggleCompare(card)}
                       className={`rounded-lg px-2 py-1 text-[10px] font-semibold transition ${

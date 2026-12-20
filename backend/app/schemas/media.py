@@ -36,6 +36,7 @@ class MediaSummary(BaseModel):
     genres: list[str] = Field(default_factory=list)
     in_library: bool = False
     library_status: Optional[str] = None
+    hidden: bool = False
     source: Literal["local_fts", "tmdb", "cache"] = "tmdb"
 
 

@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
-from app.db.models import EpisodeLog, ImdbRating, MediaCache, User, UserLibrary
+from app.db.models import EpisodeLog, HiddenTitle, ImdbRating, MediaCache, User, UserLibrary
 from app.schemas.media import MediaType
 from app.schemas.phase4 import (
     RecommendationCard,
@@ -295,10 +295,12 @@ class RecommendationService:
 
     async def _gather_candidates(
         self,
+        db: AsyncSession,
         cache_db: AsyncSession,
         library_keys: set[tuple[int, str]],
         watchlist_keys: set[tuple[int, str]],
         mc_map: dict[tuple[int, str], dict],
+        hidden_keys: set[tuple[int, str]],
         from_watchlist: bool = False,
         expand_tmdb: bool = True,
     ) -> dict[tuple[int, str], dict[str, Any]]:
@@ -306,7 +308,7 @@ class RecommendationService:
 
         if from_watchlist:
             for key in watchlist_keys:
-                if key in mc_map:
+                if key in mc_map and key not in hidden_keys:
                     candidates[key] = mc_map[key]
             return candidates
 
@@ -314,6 +316,8 @@ class RecommendationService:
         cached_rows = (await cache_db.execute(select(MediaCache).limit(400))).scalars().all()
         for row in cached_rows:
             key = (row.tmdb_id, row.media_type)
+            if key in hidden_keys:
+                continue
             if key in library_keys and key not in watchlist_keys:
                 continue
             try:
@@ -331,6 +335,8 @@ class RecommendationService:
                 if rmtype not in ("movie", "tv"):
                     continue
                 rkey = (int(rid), rmtype)
+                if rkey in hidden_keys:
+                    continue
                 if rkey in library_keys and rkey not in watchlist_keys:
                     continue
                 if rkey not in candidates:
@@ -350,6 +356,8 @@ class RecommendationService:
                         if not rid:
                             continue
                         rkey = (int(rid), mtype)
+                        if rkey in hidden_keys:
+                            continue
                         if rkey in library_keys and rkey not in watchlist_keys:
                             continue
                         candidates.setdefault(rkey, item)
@@ -357,6 +365,18 @@ class RecommendationService:
                     logger.debug("Candidate discover expansion skipped: %s", exc)
 
         return candidates
+
+    async def _hidden_keys(self, db: AsyncSession, user_ids: set[int]) -> set[tuple[int, str]]:
+        if not user_ids:
+            return set()
+        rows = (
+            await db.execute(
+                select(HiddenTitle.tmdb_id, HiddenTitle.media_type, HiddenTitle.user_id).where(
+                    HiddenTitle.user_id.in_(user_ids)
+                )
+            )
+        ).all()
+        return {(int(r[0]), str(r[1])) for r in rows}
 
     def _apply_tonight_filters(
         self,
@@ -474,11 +494,14 @@ class RecommendationService:
         limit: int = 24,
     ) -> RecommendationsResponse:
         profile = await self._build_user_profile(db, cache_db, user_id)
+        hidden_keys = await self._hidden_keys(db, {user_id})
         candidates = await self._gather_candidates(
+            db,
             cache_db,
             library_keys=profile["library_keys"],
             watchlist_keys=profile["watchlist_keys"],
             mc_map=profile["mc_map"],
+            hidden_keys=hidden_keys,
             from_watchlist=from_watchlist,
             expand_tmdb=not from_watchlist,
         )
@@ -615,11 +638,14 @@ class RecommendationService:
         completed_or_dropped_either = (prof_a["library_keys"] - prof_a["watchlist_keys"]) | (
             prof_b["library_keys"] - prof_b["watchlist_keys"]
         )
+        hidden_keys = await self._hidden_keys(db, {user_id, partner_user_id})
         candidates = await self._gather_candidates(
+            db,
             cache_db,
             library_keys=completed_or_dropped_either,
             watchlist_keys=prof_a["watchlist_keys"] | prof_b["watchlist_keys"],
             mc_map=all_mc,
+            hidden_keys=hidden_keys,
             from_watchlist=False,
             expand_tmdb=True,
         )

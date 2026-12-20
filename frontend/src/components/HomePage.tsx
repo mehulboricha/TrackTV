@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { AlertTriangle, Check, Film, Flame, Play, Sparkles, Star, Tv } from "lucide-react";
+import { AlertTriangle, Check, Clock, EyeOff, Film, Flame, Play, Sparkles, Star, Tv } from "lucide-react";
 import { api, imageProxyUrl, MediaSummary, UpNextItem, UserProfile } from "../api/client";
 import { MediaCard, MediaCardSkeleton } from "./MediaCard";
+import { HideButton } from "./HideButton";
 
 interface HomePageProps {
   user: UserProfile;
@@ -52,7 +53,7 @@ export function HomePage({ user }: HomePageProps) {
     return () => ro.disconnect();
   }, [loading]);
 
-  useEffect(() => {
+  const loadTrending = useCallback(() => {
     let cancelled = false;
     setLoading(true);
     api
@@ -73,6 +74,8 @@ export function HomePage({ user }: HomePageProps) {
     };
   }, [filter]);
 
+  useEffect(() => loadTrending(), [loadTrending]);
+
   useEffect(() => {
     api
       .upNext()
@@ -87,7 +90,16 @@ export function HomePage({ user }: HomePageProps) {
       episode_number: ep.next_episode,
     });
     const refreshed = await api.upNext();
-    setUpNextItems(refreshed.items);
+    // Keep the quick-mark strip stable too: advance this show in place until refresh.
+    setUpNextItems((current) => {
+      const index = current.findIndex((x) => x.tmdb_id === ep.tmdb_id);
+      const nextForShow = refreshed.items.find((x) => x.tmdb_id === ep.tmdb_id);
+      if (index === -1) return refreshed.items;
+      const updated = [...current];
+      if (nextForShow) updated[index] = nextForShow;
+      else updated.splice(index, 1);
+      return updated;
+    });
   };
 
   const hero = items[0];
@@ -151,15 +163,26 @@ export function HomePage({ user }: HomePageProps) {
                       <span className={`truncate ${user.spoiler_shield ? "blur-[4px] select-none" : ""}`}>
                         · {ep.next_episode_name}
                       </span>
+                      {ep.is_upcoming && (
+                        <span className="shrink-0 font-mono-tech text-[10px] text-sky-300">
+                          · {ep.days_until_air ?? "?"}d
+                        </span>
+                      )}
                     </div>
                   </div>
-                  <button
-                    onClick={() => void quickMarkNext(ep)}
-                    className="shrink-0 rounded-xl bg-amber-400 p-2 text-zinc-950 transition hover:bg-amber-300"
-                    title="Mark episode watched"
-                  >
-                    <Check className="h-4 w-4" />
-                  </button>
+                  {ep.is_upcoming ? (
+                    <span className="shrink-0 rounded-xl border border-sky-400/30 bg-sky-400/10 p-2 text-sky-300" title="Not aired yet">
+                      <Clock className="h-4 w-4" />
+                    </span>
+                  ) : (
+                    <button
+                      onClick={() => void quickMarkNext(ep)}
+                      className="shrink-0 rounded-xl bg-amber-400 p-2 text-zinc-950 transition hover:bg-amber-300"
+                      title="Mark episode watched"
+                    >
+                      <Check className="h-4 w-4" />
+                    </button>
+                  )}
                 </div>
               );
             })}
@@ -207,13 +230,24 @@ export function HomePage({ user }: HomePageProps) {
               ))}
             </div>
             <p className="line-clamp-3 text-sm leading-relaxed text-zinc-300">{hero.overview}</p>
-            <div className="pt-1">
+            <div className="flex items-center gap-2 pt-1">
               <Link
                 to={`/${hero.media_type}/${hero.tmdb_id}`}
                 className="inline-flex items-center gap-2 rounded-xl bg-amber-400 px-5 py-2.5 text-sm font-semibold text-zinc-950 transition hover:bg-amber-300"
               >
                 Open Screening Room
               </Link>
+              <HideButton
+                tmdbId={hero.tmdb_id}
+                mediaType={hero.media_type}
+                title={hero.title}
+                posterPath={hero.poster_path}
+                onHidden={() => void loadTrending()}
+                className="ring-1 ring-white/15"
+              />
+              <span className="inline-flex items-center gap-1 text-[11px] text-zinc-400">
+                <EyeOff className="h-3 w-3" /> Not interested? Hide this
+              </span>
             </div>
           </div>
         </section>
@@ -261,7 +295,13 @@ export function HomePage({ user }: HomePageProps) {
         <div ref={gridRef} className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
           {loading
             ? Array.from({ length: gridCols * 2 }).map((_, i) => <MediaCardSkeleton key={i} />)
-            : visibleGridItems.map((item) => <MediaCard key={`${item.media_type}-${item.tmdb_id}`} item={item} />)}
+            : visibleGridItems.map((item) => (
+                <MediaCard
+                  key={`${item.media_type}-${item.tmdb_id}`}
+                  item={item}
+                  onHidden={() => void loadTrending()}
+                />
+              ))}
         </div>
       </section>
     </div>

@@ -38,6 +38,7 @@ export interface MediaSummary {
   genres: string[];
   in_library: boolean;
   library_status: string | null;
+  hidden: boolean;
   source: "local_fts" | "tmdb" | "cache";
 }
 
@@ -181,11 +182,24 @@ export interface UpNextItem {
   total_episodes: number;
   progress_percent: number;
   remaining_minutes: number;
+  is_upcoming: boolean;
+  days_until_air: number | null;
 }
 
 export interface UpNextQueueResponse {
   items: UpNextItem[];
   spoiler_shield: boolean;
+}
+
+export interface HiddenTitle {
+  id: number;
+  tmdb_id: number;
+  media_type: MediaType;
+  title: string;
+  poster_path: string | null;
+  year: string | null;
+  vote_average: number;
+  hidden_at: string;
 }
 
 export interface CustomList {
@@ -695,6 +709,12 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+
+  hiddenTitles: () => apiFetch<HiddenTitle[]>("/api/hidden"),
+  hideTitle: (body: { tmdb_id: number; media_type: MediaType; title: string; poster_path?: string | null }) =>
+    apiFetch<HiddenTitle>("/api/hidden", { method: "POST", body: JSON.stringify(body) }),
+  unhideTitle: (mediaType: MediaType, tmdbId: number) =>
+    apiFetch<void>(`/api/hidden/${mediaType}/${tmdbId}`, { method: "DELETE" }),
 
   lists: () => apiFetch<CustomList[]>("/api/lists"),
   createList: (body: { name: string; description?: string }) =>

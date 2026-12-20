@@ -6,6 +6,7 @@ import { AdminPage } from "./components/AdminPage";
 import { CacheStatsPage } from "./components/CacheStatsPage";
 import { CalendarPage } from "./components/CalendarPage";
 import { DetailPage } from "./components/DetailPage";
+import { HiddenPage } from "./components/HiddenPage";
 import { HomePage } from "./components/HomePage";
 import { ImporterPage } from "./components/ImporterPage";
 import { IntegrationsPage } from "./components/IntegrationsPage";
@@ -170,6 +171,7 @@ export function App() {
             <Route path="/library" element={<LibraryPage />} />
             <Route path="/lists" element={<ListsPage />} />
             <Route path="/lists/:listId" element={<ListsPage />} />
+            <Route path="/hidden" element={<HiddenPage />} />
             <Route path="/calendar" element={<CalendarPage />} />
             <Route path="/stats" element={<StatsPage />} />
             <Route path="/picks" element={<RecommendationsPage user={user} />} />

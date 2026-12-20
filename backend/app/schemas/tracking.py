@@ -140,6 +140,8 @@ class UpNextItem(BaseModel):
     total_episodes: int
     progress_percent: int
     remaining_minutes: int
+    is_upcoming: bool = False
+    days_until_air: Optional[int] = None
 
 
 class UpNextQueueResponse(BaseModel):

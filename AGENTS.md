@@ -53,7 +53,8 @@ tracktv/
 │   │       ├── 0005_phase5_scrobble_ecosystem.py
 │   │       ├── 0006_split_cache_db.py
 │   │       ├── 0007_remove_up_next_status.py
-│   │       └── 0008_app_settings.py
+│   │       ├── 0008_app_settings.py
+│   │       └── 0009_hidden_titles.py
 │   ├── app/
 │   │   ├── __init__.py
 │   │   ├── config.py
@@ -63,6 +64,7 @@ tracktv/
 │   │   │   └── session.py
 │   │   ├── schemas/
 │   │   │   ├── auth.py
+│   │   │   ├── hidden.py
 │   │   │   ├── media.py
 │   │   │   ├── phase3.py
 │   │   │   ├── phase4.py
@@ -72,6 +74,7 @@ tracktv/
 │   │   │   ├── auth.py
 │   │   │   ├── backup_service.py
 │   │   │   ├── calendar_service.py
+│   │   │   ├── hidden_title_service.py
 │   │   │   ├── image_cache.py
 │   │   │   ├── imdb_sync_service.py
 │   │   │   ├── importer_service.py
@@ -85,6 +88,7 @@ tracktv/
 │   │       ├── admin.py
 │   │       ├── auth.py
 │   │       ├── health.py
+│   │       ├── hidden.py
 │   │       ├── images.py
 │   │       ├── media.py
 │   │       ├── phase3.py
@@ -94,6 +98,7 @@ tracktv/
     └── tests/
         ├── conftest.py
         ├── test_auth_and_admin.py
+│       ├── test_hidden_and_upcoming.py
 │       ├── test_phase2_tracking.py
 │       ├── test_phase3_features.py
 │       ├── test_phase4_recommendations.py
@@ -122,6 +127,8 @@ tracktv/
             ├── CalendarPage.tsx
             ├── DetailPage.tsx
             ├── EpisodeJournalModal.tsx
+            ├── HiddenPage.tsx
+            ├── HideButton.tsx
             ├── HomePage.tsx
             ├── ImporterPage.tsx
             ├── IntegrationsPage.tsx
@@ -189,6 +196,7 @@ tracktv/
 - `media_server_tokens`: per-user revocable webhook tokens (`jellyfin`, `plex`, `emby`).
 - `media_server_inventory`: `(user_id, tmdb_id, media_type, server_type)` powering **"In My Media Server"** badges.
 - `scrobble_events`: audit log of incoming media server scrobbles (`matched`, `ignored`, `unmatched`).
+- `hidden_titles`: permanent per-user dismissal list (`user_id`, `tmdb_id`, `media_type`, `title`, `poster_path`, `hidden_at`), unique `(user_id, tmdb_id, media_type)`; filtered from Discover trending and every Picks mode, managed via `/api/hidden*` and the `/hidden` page.
 
 ### Disposable Re-Fetchable Cache Database (`/data/cache/cache.db` — `CacheBase`, Auto-Initialized on Startup)
 - `media_cache`: PK `(tmdb_id, media_type)`, `payload_json`, `etag`, `status`, `imdb_id`, `tvdb_id`, `cached_at`, `expires_at`.
@@ -244,7 +252,7 @@ tracktv/
    - Public health endpoint: `GET /api/health`.
 
 5. **Phase 2 Tracking, Up Next, Rewatches & Custom Lists (`backend/app/services/tracking_service.py`, `routers/tracking.py`):**
-   - `GET /api/tracking/up-next`: Smart queue finding the next aired unwatched regular episode per active (`Watching`) TV show, returning progress %, remaining minutes, and user's `spoiler_shield` preference.
+   - `GET /api/tracking/up-next`: Smart queue finding the next **already aired** unwatched regular episode per active (`Watching`) TV show; once every aired episode is watched it surfaces the next announced episode as `is_upcoming: true` with `next_episode_air_date` + `days_until_air` and no Mark Watched action. Returns progress %, remaining minutes, and user's `spoiler_shield` preference. Marking an episode watched keeps its card in place in the UI (the same show's next episode replaces it at the same index) until a manual refresh.
    - `GET /api/tracking/shows/{tmdb_id}/progress`: Watched logs for active `current_rewatch`, per-season progress counts, and all `rewatch_cycles`.
    - `POST /api/tracking/episodes/watch` & `DELETE /api/tracking/episodes/watch/{tmdb_id}/{season}/{ep}`: One-tap episode logging & auto-completion check.
    - `PATCH /api/tracking/episodes/log`: Half-star rating (`0.5–5.0`), mood reaction (`Mind-Blown`, `Cozy`, `Cried`, `Tense`, `Hilarious`, `Slow Burn`), `favorite_character`, and private notes.
@@ -269,6 +277,10 @@ tracktv/
    - `POST /api/scrobble/{jellyfin|plex|emby}/{token}`: Accepts Jellyfin/Emby JSON and Plex `multipart/form-data` / form-urlencoded `payload`, resolves TMDB/IMDb/TVDB IDs, auto-logs episode/movie completions, records `media_server_inventory` (`in_media_server` badge on `MediaDetailResponse`), and logs `scrobble_events`.
    - `GET /api/media/movie/{tmdb_id}/collection`: Fetches & sorts TMDB `belongs_to_collection` parts chronologically with user library statuses.
 
+ 9. **Hidden Titles & Dismissal State (`backend/app/services/hidden_title_service.py`, `routers/hidden.py`):**
+    - `GET/POST /api/hidden` & `DELETE /api/hidden/{media_type}/{tmdb_id}`: Per-user permanent hide/unhide of Discover or Picks cards (saves title/poster snapshot so the `/hidden` page can restore context even after the cache expires).
+    - `HiddenTitleService.hidden_keys()` is consulted by `MediaService.get_trending()` (including the zero-API local fallback) and by `RecommendationService` for For You, Tonight, and Watch-Together Blend candidate generation, so hidden titles never return in Discover or any Picks mode until unhidden.
+
 ---
 
 ## 6. Frontend UX & Visual System
@@ -286,19 +298,21 @@ tracktv/
 - **Keyboard Shortcuts:** `/` focuses search, `m` toggles library status on detail page, `Esc` closes dropdowns/modals, `?` opens shortcut cheat sheet.
 - **Pages:**
   - `LoginPage.tsx`: Household profile cards + password/PIN login + default `tracktv`/`tracktv` hint.
-  - `HomePage.tsx`: Spotlight hero + Discover grid (`All` / `TV Series` / `Movies`) + skeleton loaders.
+  - `HomePage.tsx`: Spotlight hero + Discover grid (`All` / `TV Series` / `Movies`) + skeleton loaders; hero and every grid card expose a `HideButton` and re-fetch trending locally after dismissal. Its Up Next quick-mark strip also respects `is_upcoming` (countdown pill instead of mark action).
   - `DetailPage.tsx`: Adaptive backdrop glow, OTT streaming badges by country, Binge-Time Calculator, Cast Cross-Reference strip, `PersonModal`, lazy-loaded Seasons & Episodes explorer, Similar recommendations.
   - `LibraryPage.tsx`: Personal isolated library filtered by status.
   - `ProfilePage.tsx`: Self-service display name, avatar color, OTT country, password & PIN management.
-  - `UpNextPage.tsx`: Smart Up Next queue, Spoiler Shield toggle + per-card reveal, remaining binge-time bar, one-tap Mark Watched, and "Surprise Me Tonight" picker.
+  - `UpNextPage.tsx`: Smart Up Next queue, Spoiler Shield toggle + per-card reveal, remaining binge-time bar, one-tap Mark Watched, and "Surprise Me Tonight" picker; aired-only cards stay in place when marked (same index advances to the next episode), and announced episodes render an Upcoming badge + air date + days-left countdown with no mark action.
   - `EpisodeJournalModal.tsx` & `StarRating.tsx`: Half-star (`0.5–5.0`) ratings, mood reaction tags, cast-suggested favorite character picker, and private notes.
   - `ListsPage.tsx`: Custom lists overview & detail editor.
   - `ImporterPage.tsx`: Multi-format drag-and-drop importer with live polling progress + JSON & SQLite backup downloads.
   - `CalendarPage.tsx`: Next Airing Countdown strip, monthly release calendar grid, `.ics` feed copy/rotate, and webhook notification manager.
   - `StatsPage.tsx`: Yearly Wrapped summary card, 52-week CSS activity heatmap, and genre/decade/country/mood/rating breakdowns.
-  - `RecommendationsPage.tsx` (`/picks`): Hybrid For You, Tonight's Pick filters (incl. Plan-to-Watch backlog toggle), Watch-Together Blend partner picker, Taste DNA strip, and Quick-Compare side-by-side modal.
+  - `RecommendationsPage.tsx` (`/picks`): Hybrid For You, Tonight's Pick filters (incl. Plan-to-Watch backlog toggle), Watch-Together Blend partner picker, Taste DNA strip, and Quick-Compare side-by-side modal; every Pick has a Hide control that persists the dismissal and refreshes the current mode, plus a "Hidden Picks" shortcut.
   - `IntegrationsPage.tsx` (`/integrations`): Jellyfin, Plex & Emby webhook generator + live scrobble log.
   - `WatchlistWheelModal.tsx`: Animated "Spin the Wheel" roulette picker in `LibraryPage.tsx`.
+  - `HideButton.tsx`: Reusable confirm-then-dismiss control for Discover hero/cards; suppresses link navigation and calls `POST /api/hidden`.
+  - `HiddenPage.tsx` (`/hidden`): Searchable grid of permanently dismissed titles with poster/year context and one-click Unhide; linked from the desktop/mobile nav, profile menu, and Picks header.
   - **App-Grade No-Zoom PWA (`index.html`, `index.css`, `main.tsx`, `manifest.webmanifest`, `sw.js`, `Navbar.tsx`):** `maximum-scale=1.0, user-scalable=no, viewport-fit=cover`, `touch-action: manipulation`, `overscroll-behavior: none`, `gesturestart`/multi-touch pinch block, `>=16px` mobile inputs to prevent iOS focus zoom, fixed mobile bottom navigation bar with "More" sheet, standalone Service Worker caching app shell + immutable WebP images, and desktop/mobile PWA install prompt.
   - `AdminPage.tsx`: Default-password security warning, Add User form, user roster with Edit/Reset, Suspend/Activate, Delete, **Impersonate** button, plus manual IMDb/TV-changes sync controls.
   - `CacheStatsPage.tsx`: Live hit ratio, outbound call count, coalescing/304 saves, circuit breaker state, SQLite row counts, and WebP disk quota meter.
@@ -344,3 +358,4 @@ curl -sf http://127.0.0.1:4567/api/health
 - **Library Status & Completion Rules (2026-12-19):** Removed `"Up Next"` from library statuses (kept the `/up-next` queue fed by `"Watching"` shows, with Alembic `0007_remove_up_next_status` migrating existing `"Up Next"` rows to `"Watching"`); enforced strict TV completion rules blocking `Completed` unless the series is `Ended` or `Canceled` and every regular season (`>= 1`, excluding Specials/Bonus) has all episodes watched; auto-moves new/paused/dropped TV series to `"Watching"` whenever an episode is marked watched; added confirmation modal in `DetailPage.tsx` (and optional `episode_number` in `POST /api/tracking/episodes/mark-up-to`) prompting to mark earlier regular episodes & seasons when marking a later episode or season (excluding Specials/Bonus).
 - **Cinema Polish, Performance, Startup IMDb & Admin Debug Mode (2026-12-19):** Replaced SVG wordmark logo with custom cropped `logo.png` + generated full app/PWA/Apple icon set (removing `"LOCAL"` badge); hardened no-zoom app behavior across mobile touch and macOS trackpad/keyboard; removed technical jargon copy across pages and gated cache/SWR/FTS5 telemetry behind a persistent Admin-only `debug_mode` (`app_settings` + Alembic `0008_app_settings`); synced `Discover` & `Picks` tabs to URL query params for flawless browser Back/Forward navigation; balanced `HomePage` trending grid via `ResizeObserver` so rows never leave a single orphan card at any viewport; upgraded `Up Next` "Surprise Me Tonight" to an interactive Spotlight Modal; defaulted `DetailPage` TV season selector to the user's current unwatched regular season; made TMDB/IMDb rating pills clickable external links; added conditional non-blocking startup IMDb bulk sync (`24h` TTL + `If-None-Match`/`If-Modified-Since` `304` + 1h error cooldown + async lock), IPv4 fallback on `ConnectTimeout`/`ConnectError` in `TMDBClient` & IMDb sync for mobile hotspots, FastAPI `GZipMiddleware`, and client CPU/GPU optimizations (removed `blur-3xl`/per-card `backdrop-blur-md`, parallelized detail+progress load, added `decoding="async"` & `content-visibility: auto`).
 - **URL Query Sync Across All Tabbed Views & `AGENTS.md` (2026-12-20):** Extended `useSearchParams` state persistence to `LibraryPage` (`?status=`), `StatsPage` (`?year=`), `CalendarPage` (`?month=`, memoized to avoid re-fetch loops), and `DetailPage` (`?season=`); renamed `REBUILD_PROMPT.md` to `AGENTS.md` with complete rebuild instructions, environment quirks, and auto-update convention.
+- **Aired-Only Up Next, Stable Queue & Hidden Titles (2026-12-20):** `GET /api/tracking/up-next` now returns only already-aired unwatched episodes per show and, once all aired episodes are watched, surfaces the next announced episode as `is_upcoming` with `air_date` + `days_until_air` and a "Not Aired Yet" action area (no Mark Watched action); upcoming cards reuse the show backdrop when no episode still exists so image layout stays identical to aired cards. `UpNextPage`/`HomePage` keep the marked card in place at the same index instead of reordering the queue until refresh. Added permanent per-user `hidden_titles` (Alembic `0009_hidden_titles`), `/api/hidden*` hide/list/unhide APIs, `HiddenTitleService`, and `HideButton` controls on Discover hero/cards and every Picks card so dismissed titles never return in trending, For You, Tonight, or Blend. Added a searchable `/hidden` management page with prominent poster/title context and a full-width one-click Unhide action. Verified 12/12 pytest + live Docker Compose migration/build/API smoke checks.

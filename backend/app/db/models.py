@@ -144,6 +144,24 @@ class RewatchCycle(Base):
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
 
+class HiddenTitle(Base):
+    """Titles the user asked never to see again in Discover / Picks."""
+
+    __tablename__ = "hidden_titles"
+    __table_args__ = (
+        UniqueConstraint("user_id", "tmdb_id", "media_type", name="uq_hidden_title"),
+        Index("ix_hidden_titles_user", "user_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    tmdb_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    media_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    poster_path: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    hidden_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
 class CustomList(Base):
     __tablename__ = "custom_lists"
 

@@ -15,9 +15,10 @@ from sqlalchemy import select
 from app.config import Settings, get_settings
 from app.db.models import NotificationChannel, User, utcnow
 from app.db.session import AsyncSessionLocal, CacheSessionLocal, cache_engine, init_cache_schema
-from app.routers import admin, auth, health, images, media, phase3, phase4, phase5, tracking
+from app.routers import admin, auth, health, hidden, images, media, phase3, phase4, phase5, tracking
 from app.services.auth import get_or_create_secret_key, hash_secret
 from app.services.calendar_service import CalendarService
+from app.services.hidden_title_service import HiddenTitleService
 from app.services.image_cache import ImageCacheService
 from app.services.imdb_sync_service import (
     maybe_sync_imdb_on_startup,
@@ -94,6 +95,7 @@ def create_app(custom_settings: Settings | None = None, tmdb_transport=None) -> 
             cache_session_factory=CacheSessionLocal,
         )
         tracking_service = TrackingService(media_service=media_service)
+        hidden_title_service = HiddenTitleService()
         importer_service = ImporterService(
             settings=settings,
             media_service=media_service,
@@ -110,6 +112,7 @@ def create_app(custom_settings: Settings | None = None, tmdb_transport=None) -> 
         app.state.image_cache = image_cache
         app.state.media_service = media_service
         app.state.tracking_service = tracking_service
+        app.state.hidden_title_service = hidden_title_service
         app.state.importer_service = importer_service
         app.state.calendar_service = calendar_service
         app.state.recommendation_service = recommendation_service
@@ -214,6 +217,7 @@ def create_app(custom_settings: Settings | None = None, tmdb_transport=None) -> 
     app.include_router(admin.router)
     app.include_router(media.router)
     app.include_router(tracking.router)
+    app.include_router(hidden.router)
     app.include_router(phase3.router)
     app.include_router(phase4.router)
     app.include_router(phase5.router)

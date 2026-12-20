@@ -626,7 +626,8 @@ class TrackingService:
             )
         ).scalars().all()
 
-        today_iso = date.today().isoformat()
+        today = date.today()
+        today_iso = today.isoformat()
         items: list[UpNextItem] = []
 
         for lib in libs:
@@ -648,34 +649,53 @@ class TrackingService:
                     )
                 )
             ).all()
-            watched_set = {(r[0], r[1]) for r in watched_rows}
+            watched_set = {(int(r[0]), int(r[1])) for r in watched_rows}
             watched_count = len(watched_set)
 
-            next_ep_data: Optional[dict] = None
-            next_season_num = 1
+            # Collect all regular episodes once (skip fetching seasons with nothing left to inspect)
+            all_episodes: list[tuple[int, dict]] = []
             for s in seasons:
                 s_num = int(s["season_number"])
                 s_count = int(s.get("episode_count") or 0)
-                watched_in_season = sum(1 for (sn, _) in watched_set if sn == s_num)
-                if watched_in_season >= s_count:
-                    continue
-
                 episodes = await self._season_episodes(db, cache_db, lib.tmdb_id, s_num, s_count)
-                for ep in episodes:
+                all_episodes.extend((s_num, ep) for ep in episodes)
+
+            def _is_aired(ep: dict) -> bool:
+                air = ep.get("air_date")
+                return not air or str(air) <= today_iso
+
+            # 1) Next aired, unwatched episode
+            next_aired: Optional[tuple[int, dict]] = None
+            for s_num, ep in all_episodes:
+                ep_num = int(ep["episode_number"])
+                if (s_num, ep_num) in watched_set or not _is_aired(ep):
+                    continue
+                next_aired = (s_num, ep)
+                break
+
+            # 2) If no aired episode remains, surface the next announced episode with its countdown
+            next_upcoming: Optional[tuple[int, dict]] = None
+            if next_aired is None:
+                for s_num, ep in all_episodes:
                     ep_num = int(ep["episode_number"])
-                    if (s_num, ep_num) in watched_set:
+                    if (s_num, ep_num) in watched_set or _is_aired(ep):
                         continue
-                    air_date = ep.get("air_date")
-                    if air_date and air_date > today_iso:
-                        continue
-                    next_ep_data = ep
-                    next_season_num = s_num
-                    break
-                if next_ep_data is not None:
+                    next_upcoming = (s_num, ep)
                     break
 
-            if next_ep_data is None:
+            selected = next_aired or next_upcoming
+            if selected is None:
                 continue
+            next_season_num, next_ep_data = selected
+            is_upcoming = next_aired is None
+
+            days_until_air: Optional[int] = None
+            if is_upcoming and next_ep_data.get("air_date"):
+                try:
+                    air_date = date.fromisoformat(str(next_ep_data["air_date"])[:10])
+                    days_until_air = max(0, (air_date - today).days)
+                except ValueError:
+                    days_until_air = None
 
             runtimes = [int(x) for x in (payload.get("episode_run_time") or []) if isinstance(x, (int, float)) and x > 0]
             avg_runtime = int(next_ep_data.get("runtime") or (round(sum(runtimes) / len(runtimes)) if runtimes else 42))
@@ -701,9 +721,13 @@ class TrackingService:
                     total_episodes=total_episodes,
                     progress_percent=pct,
                     remaining_minutes=remaining_eps * avg_runtime,
+                    is_upcoming=is_upcoming,
+                    days_until_air=days_until_air,
                 )
             )
 
+        # Aired episodes first, then announced ones
+        items.sort(key=lambda i: (i.is_upcoming, i.next_season, i.next_episode))
         return UpNextQueueResponse(items=items, spoiler_shield=user.spoiler_shield)
 
     # =========================================================================

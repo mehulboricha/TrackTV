@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import Settings
 from app.db.models import (
+    HiddenTitle,
     ImdbRating,
     MediaCache,
     MediaServerInventory,
@@ -987,6 +988,18 @@ class MediaService:
         user_id: int = 0,
     ) -> TrendingResponse:
         lib_map = await self._library_status_map(db, user_id)
+        hidden_keys: set[tuple[int, str]] = set()
+        if user_id:
+            hidden_keys = {
+                (int(r[0]), str(r[1]))
+                for r in (
+                    await db.execute(
+                        select(HiddenTitle.tmdb_id, HiddenTitle.media_type).where(
+                            HiddenTitle.user_id == user_id
+                        )
+                    )
+                ).all()
+            }
 
         if self.settings.tmdb_configured:
             try:
@@ -997,7 +1010,7 @@ class MediaService:
                 results: list[MediaSummary] = []
                 for item in (resp.data or {}).get("results") or []:
                     summary = _summarize_tmdb_item(item, library_map=lib_map, source="tmdb")
-                    if summary:
+                    if summary and (summary.tmdb_id, summary.media_type) not in hidden_keys:
                         results.append(summary)
                 return TrendingResponse(
                     results=results,
@@ -1010,11 +1023,13 @@ class MediaService:
         # Fallback: recently cached items in SQLite (zero external calls)
         rows = (
             await cache_db.execute(
-                select(MediaCache).order_by(MediaCache.cached_at.desc()).limit(24)
+                select(MediaCache).order_by(MediaCache.cached_at.desc())
             )
         ).scalars().all()
         fallback: list[MediaSummary] = []
         for row in rows:
+            if (row.tmdb_id, row.media_type) in hidden_keys:
+                continue
             try:
                 payload = json.loads(row.payload_json)
             except json.JSONDecodeError:
@@ -1024,6 +1039,8 @@ class MediaService:
             )
             if summary:
                 fallback.append(summary)
+                if len(fallback) >= 24:
+                    break
         return TrendingResponse(
             results=fallback,
             source="local_fallback",
