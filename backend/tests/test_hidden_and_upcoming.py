@@ -71,7 +71,7 @@ def _setup_app(tmp_path: Path):
                 "status": "Returning Series",
                 "episode_run_time": [45],
                 "number_of_seasons": 1,
-                "seasons": [{"season_number": 1, "name": "Season 1", "episode_count": 2}],
+                "seasons": [{"season_number": 1, "name": "Season 1", "episode_count": 3}],
                 "genres": [{"name": "Drama"}],
                 "vote_average": 8.0,
             }
@@ -87,8 +87,9 @@ def _setup_app(tmp_path: Path):
                     payload_json=json.dumps({
                         "season_number": 1,
                         "episodes": [
-                            {"season_number": 1, "episode_number": 1, "name": "Aired One", "air_date": yesterday, "runtime": 45},
-                            {"season_number": 1, "episode_number": 2, "name": "Future One", "air_date": tomorrow, "runtime": 45},
+                            {"id": 77701, "season_number": 1, "episode_number": 1, "name": "Aired One", "air_date": yesterday, "runtime": 45},
+                            {"id": 77702, "season_number": 1, "episode_number": 2, "name": "Future One", "air_date": tomorrow, "runtime": 45},
+                            {"id": 77703, "season_number": 1, "episode_number": 3, "name": "TBA One", "air_date": None, "runtime": 45},
                         ],
                     }),
                     cached_at=now, expires_at=exp,
@@ -132,6 +133,8 @@ def test_upcoming_episodes_and_hidden_titles(tmp_path: Path):
             item = queue["items"][0]
             assert item["next_episode"] == 1
             assert item["is_upcoming"] is False
+            assert item["total_episodes"] == 1
+            assert item["remaining_minutes"] == 45
 
             # After watching ep1, the unaired ep2 surfaces as Upcoming with countdown
             assert client.post(
@@ -144,6 +147,8 @@ def test_upcoming_episodes_and_hidden_titles(tmp_path: Path):
             assert item["next_episode"] == 2
             assert item["is_upcoming"] is True
             assert item["days_until_air"] == 3
+            assert item["total_episodes"] == 1
+            assert item["remaining_minutes"] == 0
 
             # Recommendations include both movies before hiding
             recs = client.get("/api/recommendations").json()

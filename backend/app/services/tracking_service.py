@@ -652,23 +652,37 @@ class TrackingService:
             watched_set = {(int(r[0]), int(r[1])) for r in watched_rows}
             watched_count = len(watched_set)
 
-            # Collect all regular episodes once (skip fetching seasons with nothing left to inspect)
-            all_episodes: list[tuple[int, dict]] = []
+            # Collect all regular episodes once and classify aired vs. unaired
+            show_ended = str(payload.get("status") or "").strip() in ENDED_TV_STATUSES
+            season_air_dates = {int(s["season_number"]): s.get("air_date") for s in seasons}
+            all_episodes: list[tuple[int, dict, bool]] = []
+            seen_unaired = False
             for s in seasons:
                 s_num = int(s["season_number"])
                 s_count = int(s.get("episode_count") or 0)
+                s_air = season_air_dates.get(s_num)
                 episodes = await self._season_episodes(db, cache_db, lib.tmdb_id, s_num, s_count)
-                all_episodes.extend((s_num, ep) for ep in episodes)
-
-            def _is_aired(ep: dict) -> bool:
-                air = ep.get("air_date")
-                return not air or str(air) <= today_iso
+                for ep in episodes:
+                    air = ep.get("air_date")
+                    if air:
+                        aired = str(air)[:10] <= today_iso
+                    elif seen_unaired:
+                        aired = False
+                    elif not show_ended and (
+                        (s_air and str(s_air)[:10] > today_iso) or ep.get("id") is not None
+                    ):
+                        aired = False
+                    else:
+                        aired = True
+                    if not aired:
+                        seen_unaired = True
+                    all_episodes.append((s_num, ep, aired))
 
             # 1) Next aired, unwatched episode
             next_aired: Optional[tuple[int, dict]] = None
-            for s_num, ep in all_episodes:
+            for s_num, ep, aired in all_episodes:
                 ep_num = int(ep["episode_number"])
-                if (s_num, ep_num) in watched_set or not _is_aired(ep):
+                if not aired or (s_num, ep_num) in watched_set:
                     continue
                 next_aired = (s_num, ep)
                 break
@@ -676,9 +690,9 @@ class TrackingService:
             # 2) If no aired episode remains, surface the next announced episode with its countdown
             next_upcoming: Optional[tuple[int, dict]] = None
             if next_aired is None:
-                for s_num, ep in all_episodes:
+                for s_num, ep, aired in all_episodes:
                     ep_num = int(ep["episode_number"])
-                    if (s_num, ep_num) in watched_set or _is_aired(ep):
+                    if aired or (s_num, ep_num) in watched_set:
                         continue
                     next_upcoming = (s_num, ep)
                     break
@@ -699,8 +713,16 @@ class TrackingService:
 
             runtimes = [int(x) for x in (payload.get("episode_run_time") or []) if isinstance(x, (int, float)) and x > 0]
             avg_runtime = int(next_ep_data.get("runtime") or (round(sum(runtimes) / len(runtimes)) if runtimes else 42))
-            remaining_eps = max(0, total_episodes - watched_count)
-            pct = min(100, int(round((watched_count / total_episodes) * 100)))
+            aired_episodes = [(s_num, ep) for s_num, ep, aired in all_episodes if aired]
+            unwatched_aired = [
+                (s_num, ep)
+                for s_num, ep in aired_episodes
+                if (s_num, int(ep["episode_number"])) not in watched_set
+            ]
+            aired_total = len(aired_episodes)
+            display_total = max(aired_total, watched_count) if aired_total > 0 else total_episodes
+            pct = min(100, int(round((watched_count / display_total) * 100))) if display_total > 0 else 0
+            remaining_minutes = sum(int(ep.get("runtime") or avg_runtime) for _, ep in unwatched_aired)
 
             items.append(
                 UpNextItem(
@@ -718,9 +740,9 @@ class TrackingService:
                     next_episode_air_date=next_ep_data.get("air_date"),
                     next_episode_runtime=next_ep_data.get("runtime") or avg_runtime,
                     watched_count=watched_count,
-                    total_episodes=total_episodes,
+                    total_episodes=display_total,
                     progress_percent=pct,
-                    remaining_minutes=remaining_eps * avg_runtime,
+                    remaining_minutes=remaining_minutes,
                     is_upcoming=is_upcoming,
                     days_until_air=days_until_air,
                 )
