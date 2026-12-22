@@ -39,6 +39,8 @@ tracktv/
 ├── README.md
 ├── AGENTS.md
 ├── docker-compose.yml
+├── docs/
+│   └── screenshots/
 ├── backend/
 │   ├── alembic.ini
 │   ├── pytest.ini

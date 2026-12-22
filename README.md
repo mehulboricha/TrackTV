@@ -4,6 +4,34 @@
 
 ---
 
+## Screenshots
+
+### Discover & Quick Up Next
+![TrackTV Discover](docs/screenshots/discover.png)
+
+| Up Next Queue | Screening Room (Detail) |
+| --- | --- |
+| ![Up Next](docs/screenshots/up-next.png) | ![Detail](docs/screenshots/detail.png) |
+
+| Local AI Picks ("For You") | Personal Library |
+| --- | --- |
+| ![Picks](docs/screenshots/picks.png) | ![Library](docs/screenshots/library.png) |
+
+| Stats & Yearly Wrapped | Custom Lists |
+| --- | --- |
+| ![Stats](docs/screenshots/stats.png) | ![Lists](docs/screenshots/lists.png) |
+
+<details>
+<summary>Mobile PWA View</summary>
+
+<p align="center">
+  <img src="docs/screenshots/mobile-discover.png" alt="TrackTV Mobile Discover" width="340" />
+</p>
+
+</details>
+
+---
+
 ## Highlights
 
 - **Single-Container ARM64 Architecture:** Multi-stage Docker build compiles the React + Vite + Tailwind frontend and serves both `/api/*` and static SPA/PWA assets from a single Python 3.12 + FastAPI + Uvicorn worker (`SQLite` in `WAL` mode, `/tmp` on `tmpfs` to reduce SD card wear).
@@ -30,8 +58,10 @@
 
 ## Quick Start
 
-### 1. Configure Environment
+### 1. Clone & Configure Environment
 ```bash
+git clone https://github.com/mehulboricha/TrackTV.git
+cd TrackTV
 cp .env.example .env
 ```
 Add your TMDB v3 API key or v4 Read Access Token to `TMDB_API_KEY` inside `.env`.
