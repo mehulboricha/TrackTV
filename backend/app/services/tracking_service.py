@@ -748,8 +748,8 @@ class TrackingService:
                 )
             )
 
-        # Aired episodes first, then announced ones
-        items.sort(key=lambda i: (i.is_upcoming, i.next_season, i.next_episode))
+        # Aired episodes first, preserving most-recently-updated (watched) order within each group
+        items.sort(key=lambda i: i.is_upcoming)
         return UpNextQueueResponse(items=items, spoiler_shield=user.spoiler_shield)
 
     # =========================================================================

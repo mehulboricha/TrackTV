@@ -95,6 +95,35 @@ def _setup_app(tmp_path: Path):
                     cached_at=now, expires_at=exp,
                 )
             )
+            db.add(
+                MediaCache(
+                    tmdb_id=88888, media_type="tv",
+                    payload_json=json.dumps({
+                        "id": 88888,
+                        "name": "Second Aired Show",
+                        "status": "Returning Series",
+                        "episode_run_time": [40],
+                        "number_of_seasons": 1,
+                        "seasons": [{"season_number": 1, "name": "Season 1", "episode_count": 2}],
+                        "genres": [{"name": "Drama"}],
+                        "vote_average": 7.5,
+                    }),
+                    status="Returning Series", cached_at=now, expires_at=exp,
+                )
+            )
+            db.add(
+                SeasonCache(
+                    tmdb_id=88888, season_number=1, media_type="tv",
+                    payload_json=json.dumps({
+                        "season_number": 1,
+                        "episodes": [
+                            {"id": 88801, "season_number": 1, "episode_number": 1, "name": "Ep 1", "air_date": yesterday, "runtime": 40},
+                            {"id": 88802, "season_number": 1, "episode_number": 2, "name": "Ep 2", "air_date": yesterday, "runtime": 40},
+                        ],
+                    }),
+                    cached_at=now, expires_at=exp,
+                )
+            )
             for tid, title in ((601, "Alpha Movie"), (602, "Beta Movie")):
                 db.add(
                     MediaCache(
@@ -177,6 +206,29 @@ def test_upcoming_episodes_and_hidden_titles(tmp_path: Path):
             assert client.delete("/api/hidden/movie/601").status_code == 204
             recs = client.get("/api/recommendations").json()
             assert 601 in {r["tmdb_id"] for r in recs["results"]}
+
+            # Most recently watched aired show moves to the top of Up Next
+            assert client.post(
+                "/api/library",
+                json={"tmdb_id": 88888, "media_type": "tv", "title": "Second Aired Show", "status": "Watching"},
+            ).status_code == 200
+            assert client.post(
+                "/api/tracking/episodes/watch",
+                json={"tmdb_id": 88888, "season_number": 1, "episode_number": 1},
+            ).status_code == 200
+            # Add a third aired show later so 88888 is no longer top, then watch 88888 again
+            assert client.post(
+                "/api/library",
+                json={"tmdb_id": 88888, "media_type": "tv", "title": "Second Aired Show", "status": "Plan to Watch"},
+            ).status_code == 200
+            # Unwatch ep1 on 77777 so both 77777 and 88888 are aired, then watch 88888 ep1 -> 88888 is #1
+            assert client.delete("/api/tracking/episodes/watch/77777/1/1").status_code == 200
+            assert client.post(
+                "/api/tracking/episodes/watch",
+                json={"tmdb_id": 88888, "season_number": 1, "episode_number": 1},
+            ).status_code == 200
+            ordered = client.get("/api/tracking/up-next").json()["items"]
+            assert [i["tmdb_id"] for i in ordered[:2]] == [88888, 77777]
     finally:
         asyncio.run(cache_engine.dispose())
         asyncio.run(engine.dispose())
