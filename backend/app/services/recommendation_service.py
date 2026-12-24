@@ -302,6 +302,7 @@ class RecommendationService:
         mc_map: dict[tuple[int, str], dict],
         hidden_keys: set[tuple[int, str]],
         from_watchlist: bool = False,
+        include_watchlist: bool = False,
         expand_tmdb: bool = True,
     ) -> dict[tuple[int, str], dict[str, Any]]:
         candidates: dict[tuple[int, str], dict[str, Any]] = {}
@@ -312,13 +313,18 @@ class RecommendationService:
                     candidates[key] = mc_map[key]
             return candidates
 
-        # 1) All locally cached media_cache rows not already in user's library (except Plan to Watch)
+        def _is_excluded(k: tuple[int, str]) -> bool:
+            if k in hidden_keys:
+                return True
+            if k in library_keys:
+                return not (include_watchlist and k in watchlist_keys)
+            return False
+
+        # 1) All locally cached media_cache rows not already in user's library
         cached_rows = (await cache_db.execute(select(MediaCache).limit(400))).scalars().all()
         for row in cached_rows:
             key = (row.tmdb_id, row.media_type)
-            if key in hidden_keys:
-                continue
-            if key in library_keys and key not in watchlist_keys:
+            if _is_excluded(key):
                 continue
             try:
                 candidates[key] = json.loads(row.payload_json)
@@ -335,9 +341,7 @@ class RecommendationService:
                 if rmtype not in ("movie", "tv"):
                     continue
                 rkey = (int(rid), rmtype)
-                if rkey in hidden_keys:
-                    continue
-                if rkey in library_keys and rkey not in watchlist_keys:
+                if _is_excluded(rkey):
                     continue
                 if rkey not in candidates:
                     candidates[rkey] = rec
@@ -356,9 +360,7 @@ class RecommendationService:
                         if not rid:
                             continue
                         rkey = (int(rid), mtype)
-                        if rkey in hidden_keys:
-                            continue
-                        if rkey in library_keys and rkey not in watchlist_keys:
+                        if _is_excluded(rkey):
                             continue
                         candidates.setdefault(rkey, item)
                 except Exception as exc:
@@ -610,6 +612,7 @@ class RecommendationService:
         partner_user_id: int,
         media_type_filter: str = "all",
         max_runtime: Optional[int] = None,
+        include_watchlist: bool = True,
         limit: int = 24,
     ) -> RecommendationsResponse:
         partner = await db.get(User, partner_user_id)
@@ -633,20 +636,20 @@ class RecommendationService:
         for k, v in _normalize_vec(prof_b["neg_vec"]).items():
             blended_neg[k] += v
 
-        # Candidate pool: union of watchlists + cached titles not already completed/dropped by both
+        # Candidate pool: cached titles not in either user's library (optionally including Plan to Watch)
         all_mc = {**prof_a["mc_map"], **prof_b["mc_map"]}
-        completed_or_dropped_either = (prof_a["library_keys"] - prof_a["watchlist_keys"]) | (
-            prof_b["library_keys"] - prof_b["watchlist_keys"]
-        )
+        both_library = prof_a["library_keys"] | prof_b["library_keys"]
+        both_watchlist = prof_a["watchlist_keys"] | prof_b["watchlist_keys"]
         hidden_keys = await self._hidden_keys(db, {user_id, partner_user_id})
         candidates = await self._gather_candidates(
             db,
             cache_db,
-            library_keys=completed_or_dropped_either,
-            watchlist_keys=prof_a["watchlist_keys"] | prof_b["watchlist_keys"],
+            library_keys=both_library,
+            watchlist_keys=both_watchlist,
             mc_map=all_mc,
             hidden_keys=hidden_keys,
             from_watchlist=False,
+            include_watchlist=include_watchlist,
             expand_tmdb=True,
         )
 

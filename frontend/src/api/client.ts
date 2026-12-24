@@ -876,8 +876,17 @@ export const api = {
     const q = qs.toString();
     return apiFetch<RecommendationsResponse>(`/api/recommendations${q ? `?${q}` : ""}`);
   },
-  recommendationBlend: (partnerUserId: number, mediaType: "all" | "movie" | "tv" = "all", maxRuntime?: number) => {
-    const qs = new URLSearchParams({ partner_user_id: String(partnerUserId), media_type: mediaType });
+  recommendationBlend: (
+    partnerUserId: number,
+    mediaType: "all" | "movie" | "tv" = "all",
+    maxRuntime?: number,
+    includeWatchlist = true
+  ) => {
+    const qs = new URLSearchParams({
+      partner_user_id: String(partnerUserId),
+      media_type: mediaType,
+      include_watchlist: String(includeWatchlist),
+    });
     if (maxRuntime) qs.set("max_runtime", String(maxRuntime));
     return apiFetch<RecommendationsResponse>(`/api/recommendations/blend?${qs.toString()}`);
   },

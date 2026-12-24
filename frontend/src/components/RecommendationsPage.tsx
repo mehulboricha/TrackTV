@@ -67,6 +67,7 @@ export function RecommendationsPage({ user }: { user: UserProfile }) {
   // Watch-Together Blend
   const [profiles, setProfiles] = useState<PublicProfile[]>([]);
   const [partnerId, setPartnerId] = useState<number | null>(null);
+  const [includeWatchlistBlend, setIncludeWatchlistBlend] = useState(true);
 
   // Quick Compare
   const [compareItems, setCompareItems] = useState<RecommendationCard[]>([]);
@@ -92,7 +93,7 @@ export function RecommendationsPage({ user }: { user: UserProfile }) {
     const req =
       mode === "blend"
         ? partnerId
-          ? api.recommendationBlend(partnerId, mediaType, maxRuntime)
+          ? api.recommendationBlend(partnerId, mediaType, maxRuntime, includeWatchlistBlend)
           : Promise.resolve(null)
         : api.recommendations({
             mode,
@@ -117,7 +118,7 @@ export function RecommendationsPage({ user }: { user: UserProfile }) {
     return () => {
       cancelled = true;
     };
-  }, [mode, mediaType, maxRuntime, mood, minRating, language, excludedGenres, fromWatchlist, partnerId]);
+  }, [mode, mediaType, maxRuntime, mood, minRating, language, excludedGenres, fromWatchlist, partnerId, includeWatchlistBlend]);
 
   useEffect(() => loadRecommendations(), [loadRecommendations]);
 
@@ -356,19 +357,30 @@ export function RecommendationsPage({ user }: { user: UserProfile }) {
               Add another household user in Admin Controls to enable Watch-Together Blend.
             </span>
           ) : (
-            <div className="flex items-center gap-2">
-              <span className="text-xs text-zinc-400">Partner:</span>
-              <select
-                value={partnerId ?? ""}
-                onChange={(e) => setPartnerId(Number(e.target.value))}
-                className="rounded-xl border border-white/10 bg-[#090A0F] px-3 py-2 text-xs text-white"
-              >
-                {profiles.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.display_name} (@{p.username})
-                  </option>
-                ))}
-              </select>
+            <div className="flex flex-wrap items-center gap-4">
+              <label className="flex items-center gap-2 text-xs text-zinc-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={includeWatchlistBlend}
+                  onChange={(e) => setIncludeWatchlistBlend(e.target.checked)}
+                  className="accent-sky-400"
+                />
+                Include Plan to Watch
+              </label>
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-zinc-400">Partner:</span>
+                <select
+                  value={partnerId ?? ""}
+                  onChange={(e) => setPartnerId(Number(e.target.value))}
+                  className="rounded-xl border border-white/10 bg-[#090A0F] px-3 py-2 text-xs text-white"
+                >
+                  {profiles.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.display_name} (@{p.username})
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
           )}
         </div>

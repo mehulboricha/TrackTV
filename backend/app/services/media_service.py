@@ -1001,16 +1001,28 @@ class MediaService:
                 ).all()
             }
 
+        excluded_keys = hidden_keys | set(lib_map.keys())
+
         if self.settings.tmdb_configured:
             try:
-                resp = await self.tmdb_client.get_json(
-                    f"/trending/{media_type}/{time_window}",
-                    use_trending_cache=True,
-                )
                 results: list[MediaSummary] = []
-                for item in (resp.data or {}).get("results") or []:
-                    summary = _summarize_tmdb_item(item, library_map=lib_map, source="tmdb")
-                    if summary and (summary.tmdb_id, summary.media_type) not in hidden_keys:
+                seen_keys: set[tuple[int, str]] = set()
+                for page in (1, 2):
+                    if page == 2 and len(results) >= 18:
+                        break
+                    resp = await self.tmdb_client.get_json(
+                        f"/trending/{media_type}/{time_window}",
+                        params={"page": page} if page > 1 else None,
+                        use_trending_cache=True,
+                    )
+                    for item in (resp.data or {}).get("results") or []:
+                        summary = _summarize_tmdb_item(item, library_map=lib_map, source="tmdb")
+                        if not summary:
+                            continue
+                        skey = (summary.tmdb_id, summary.media_type)
+                        if skey in excluded_keys or skey in seen_keys:
+                            continue
+                        seen_keys.add(skey)
                         results.append(summary)
                 return TrendingResponse(
                     results=results,
@@ -1028,7 +1040,7 @@ class MediaService:
         ).scalars().all()
         fallback: list[MediaSummary] = []
         for row in rows:
-            if (row.tmdb_id, row.media_type) in hidden_keys:
+            if (row.tmdb_id, row.media_type) in excluded_keys:
                 continue
             try:
                 payload = json.loads(row.payload_json)

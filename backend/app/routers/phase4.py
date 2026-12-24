@@ -51,6 +51,7 @@ async def get_watch_together_blend(
     partner_user_id: int = Query(ge=1),
     media_type: str = Query(default="all", pattern="^(all|movie|tv)$"),
     max_runtime: Optional[int] = Query(default=None, ge=10, le=400),
+    include_watchlist: bool = Query(default=True),
     limit: int = Query(default=24, ge=1, le=50),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -65,6 +66,7 @@ async def get_watch_together_blend(
             partner_user_id=partner_user_id,
             media_type_filter=media_type,
             max_runtime=max_runtime,
+            include_watchlist=include_watchlist,
             limit=limit,
         )
     except ValueError as exc:

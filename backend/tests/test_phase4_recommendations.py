@@ -251,6 +251,27 @@ def test_recommendations_signals_tonight_filters_and_blend(tmp_path: Path):
             assert blend["results"][0]["in_watchlist"] is True
             assert blend["results"][0]["partner_in_watchlist"] is True
             assert "On BOTH watchlists!" in blend["results"][0]["match_reasons"]
+
+            # 4) Plan to Watch is excluded from For You, Tonight (without from_watchlist), Discover, and Blend when include_watchlist=false
+            for_you_ids = {r["tmdb_id"] for r in client.get("/api/recommendations").json()["results"]}
+            assert 116149 not in for_you_ids
+            tonight_ids = {r["tmdb_id"] for r in client.get("/api/recommendations", params={"mode": "tonight"}).json()["results"]}
+            assert 116149 not in tonight_ids
+            from_wl_ids = {
+                r["tmdb_id"]
+                for r in client.get("/api/recommendations", params={"mode": "tonight", "from_watchlist": True}).json()["results"]
+            }
+            assert 116149 in from_wl_ids
+            blend_no_wl = {
+                r["tmdb_id"]
+                for r in client.get(
+                    "/api/recommendations/blend",
+                    params={"partner_user_id": partner_id, "include_watchlist": False},
+                ).json()["results"]
+            }
+            assert 116149 not in blend_no_wl
+            trending_ids = {r["tmdb_id"] for r in client.get("/api/discover/trending").json()["results"]}
+            assert 116149 not in trending_ids and 63463 not in trending_ids and 90001 not in trending_ids
     finally:
         asyncio.run(cache_engine.dispose())
         asyncio.run(engine.dispose())

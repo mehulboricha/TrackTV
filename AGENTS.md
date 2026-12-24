@@ -272,8 +272,9 @@ tracktv/
 7. **Phase 4 Local Hybrid Recommendation Engine (`backend/app/services/recommendation_service.py`, `routers/phase4.py`):**
    - Pure-Python sparse TF-IDF & cosine similarity scorer (zero heavy ML binary wheels) over genres, TMDB keywords, cast, showrunners/directors, origin country, language, runtime bucket, and release decade.
    - Multi-signal weighting: boosts high ratings (`>=4★`), positive reaction tags, and rewatches; applies explicit negative vectors for `Dropped` shows and low ratings (`<=2.0★`).
-   - `GET /api/recommendations`: Supports `mode=for_you|tonight`, `max_runtime`, `mood`, `language`, `min_rating`, `exclude_genres`, and `from_watchlist=true`, returning `match_percent` + up to 3 explainable `match_reasons` per card.
-   - `GET /api/recommendations/blend`: Intersects two household users' taste vectors (harmonic balance + shared watchlist boost) for shared movie/show night picks.
+   - `GET /api/recommendations`: Supports `mode=for_you|tonight`, `max_runtime`, `mood`, `language`, `min_rating`, `exclude_genres`, and `from_watchlist=true`, returning `match_percent` + up to 3 explainable `match_reasons` per card. Excludes all `user_library` statuses (`Watching`, `Plan to Watch`, `On Hold`, `Completed`, `Dropped`) unless `from_watchlist=true` on Tonight's Pick.
+   - `GET /api/recommendations/blend`: Intersects two household users' taste vectors (harmonic balance + shared watchlist boost) for shared movie/show night picks; excludes `user_library` titles for both users and exposes `include_watchlist` (default `true`, toggled in UI) to include or exclude `Plan to Watch` items.
+   - `GET /api/discover/trending`: Excludes all `user_library` statuses and `hidden_titles`, automatically fetching trending page 2 (via 6h LRU cache) or falling back to local `media_cache` if filtering leaves fewer than 18 items.
 
 8. **Phase 5 Media Server Scrobbling, Franchise Timeline & PWA (`backend/app/services/scrobble_service.py`, `routers/phase5.py`):**
    - `POST /api/scrobble/{jellyfin|plex|emby}/{token}`: Accepts Jellyfin/Emby JSON and Plex `multipart/form-data` / form-urlencoded `payload`, resolves TMDB/IMDb/TVDB IDs, auto-logs episode/movie completions, records `media_server_inventory` (`in_media_server` badge on `MediaDetailResponse`), and logs `scrobble_events`.
