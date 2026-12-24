@@ -2,6 +2,7 @@ import asyncio
 from datetime import timedelta
 import json
 import logging
+import random
 from typing import Any, Optional
 import weakref
 
@@ -192,6 +193,26 @@ def _summarize_tmdb_item(
         library_status=lib_status,
         source=source,  # type: ignore[arg-type]
     )
+
+
+def parse_exclude_keys(raw: Optional[str]) -> set[tuple[int, str]]:
+    """Parse comma-separated `media_type:tmdb_id` tokens into `(tmdb_id, media_type)` keys."""
+    keys: set[tuple[int, str]] = set()
+    if not raw:
+        return keys
+    for part in raw.split(","):
+        token = part.strip()
+        if ":" not in token:
+            continue
+        mtype, tid_str = token.split(":", 1)
+        mtype = mtype.strip().lower()
+        if mtype not in ("movie", "tv"):
+            continue
+        try:
+            keys.add((int(tid_str.strip()), mtype))
+        except ValueError:
+            continue
+    return keys
 
 
 class MediaService:
@@ -986,6 +1007,8 @@ class MediaService:
         media_type: str = "all",
         time_window: str = "week",
         user_id: int = 0,
+        exclude_ids: Optional[set[tuple[int, str]]] = None,
+        seed: int = 0,
     ) -> TrendingResponse:
         lib_map = await self._library_status_map(db, user_id)
         hidden_keys: set[tuple[int, str]] = set()
@@ -1002,13 +1025,15 @@ class MediaService:
             }
 
         excluded_keys = hidden_keys | set(lib_map.keys())
+        temp_skip = exclude_ids or set()
+        results: list[MediaSummary] = []
+        seen_keys: set[tuple[int, str]] = set()
+        source = "local_fallback"
 
         if self.settings.tmdb_configured:
             try:
-                results: list[MediaSummary] = []
-                seen_keys: set[tuple[int, str]] = set()
                 for page in (1, 2):
-                    if page == 2 and len(results) >= 18:
+                    if page == 2 and seed == 0 and len(results) >= 18:
                         break
                     resp = await self.tmdb_client.get_json(
                         f"/trending/{media_type}/{time_window}",
@@ -1024,37 +1049,46 @@ class MediaService:
                             continue
                         seen_keys.add(skey)
                         results.append(summary)
-                return TrendingResponse(
-                    results=results,
-                    source="tmdb_cached",
-                    tmdb_configured=True,
-                )
+                source = "tmdb_cached"
             except Exception as exc:
                 logger.warning("Trending fetch fell back to local cache: %s", exc)
 
-        # Fallback: recently cached items in SQLite (zero external calls)
-        rows = (
-            await cache_db.execute(
-                select(MediaCache).order_by(MediaCache.cached_at.desc())
-            )
-        ).scalars().all()
-        fallback: list[MediaSummary] = []
-        for row in rows:
-            if (row.tmdb_id, row.media_type) in excluded_keys:
-                continue
-            try:
-                payload = json.loads(row.payload_json)
-            except json.JSONDecodeError:
-                continue
-            summary = _summarize_tmdb_item(
-                payload, media_type=row.media_type, library_map=lib_map, source="cache"  # type: ignore[arg-type]
-            )
-            if summary:
-                fallback.append(summary)
-                if len(fallback) >= 24:
-                    break
+        # Fallback or refresh top-up from local cache (zero external calls)
+        if not results or seed > 0:
+            rows = (
+                await cache_db.execute(
+                    select(MediaCache).order_by(MediaCache.cached_at.desc()).limit(250)
+                )
+            ).scalars().all()
+            for row in rows:
+                if media_type in ("movie", "tv") and row.media_type != media_type:
+                    continue
+                rkey = (row.tmdb_id, row.media_type)
+                if rkey in excluded_keys or rkey in seen_keys:
+                    continue
+                try:
+                    payload = json.loads(row.payload_json)
+                except json.JSONDecodeError:
+                    continue
+                summary = _summarize_tmdb_item(
+                    payload, media_type=row.media_type, library_map=lib_map, source="cache"  # type: ignore[arg-type]
+                )
+                if summary:
+                    seen_keys.add(rkey)
+                    results.append(summary)
+                    if source == "local_fallback" and seed == 0 and len(results) >= 24:
+                        break
+
+        if seed > 0 and len(results) > 1:
+            random.Random(seed).shuffle(results)
+        if temp_skip:
+            fresh = [s for s in results if (s.tmdb_id, s.media_type) not in temp_skip]
+            if len(fresh) < min(20, len(results)):
+                fresh.extend(s for s in results if (s.tmdb_id, s.media_type) in temp_skip)
+            results = fresh
+
         return TrendingResponse(
-            results=fallback,
-            source="local_fallback",
+            results=results[:24],
+            source=source,
             tmdb_configured=self.settings.tmdb_configured,
         )

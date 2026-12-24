@@ -2,6 +2,7 @@ from collections import Counter, defaultdict
 import json
 import logging
 import math
+import random
 from typing import Any, Optional
 
 from sqlalchemy import select
@@ -493,6 +494,8 @@ class RecommendationService:
         min_rating: Optional[float] = None,
         exclude_genres: Optional[list[str]] = None,
         from_watchlist: bool = False,
+        exclude_ids: Optional[set[tuple[int, str]]] = None,
+        seed: int = 0,
         limit: int = 24,
     ) -> RecommendationsResponse:
         profile = await self._build_user_profile(db, cache_db, user_id)
@@ -597,12 +600,37 @@ class RecommendationService:
             )
             scored.append((score, card))
 
-        scored.sort(key=lambda x: x[0], reverse=True)
         return RecommendationsResponse(
             mode="tonight" if mode == "tonight" else "for_you",
-            results=[card for _, card in scored[:limit]],
+            results=self._rank_and_slice(scored, limit, exclude_ids=exclude_ids, seed=seed),
             taste_summary=profile["summary"],
         )
+
+    @staticmethod
+    def _rank_and_slice(
+        scored: list[tuple[float, RecommendationCard]],
+        limit: int,
+        exclude_ids: Optional[set[tuple[int, str]]] = None,
+        seed: int = 0,
+    ) -> list[RecommendationCard]:
+        """Sort scored picks with optional deterministic jitter, prioritizing unseen items."""
+        if seed > 0:
+            ranked = sorted(
+                scored,
+                key=lambda x: x[0] + random.Random(f"{seed}:{x[1].media_type}:{x[1].tmdb_id}").uniform(-0.08, 0.08),
+                reverse=True,
+            )
+        else:
+            ranked = sorted(scored, key=lambda x: x[0], reverse=True)
+
+        if not exclude_ids:
+            return [card for _, card in ranked[:limit]]
+
+        fresh = [card for _, card in ranked if (card.tmdb_id, card.media_type) not in exclude_ids]
+        if len(fresh) < min(limit, len(ranked)):
+            # Auto-wrap when temporary skips exhaust the pool
+            fresh.extend(card for _, card in ranked if (card.tmdb_id, card.media_type) in exclude_ids)
+        return fresh[:limit]
 
     async def get_watch_together_blend(
         self,
@@ -613,6 +641,8 @@ class RecommendationService:
         media_type_filter: str = "all",
         max_runtime: Optional[int] = None,
         include_watchlist: bool = True,
+        exclude_ids: Optional[set[tuple[int, str]]] = None,
+        seed: int = 0,
         limit: int = 24,
     ) -> RecommendationsResponse:
         partner = await db.get(User, partner_user_id)
@@ -720,10 +750,9 @@ class RecommendationService:
                 )
             )
 
-        scored.sort(key=lambda x: x[0], reverse=True)
         return RecommendationsResponse(
             mode="blend",
-            results=[c for _, c in scored[:limit]],
+            results=self._rank_and_slice(scored, limit, exclude_ids=exclude_ids, seed=seed),
             taste_summary=prof_a["summary"],
             partner_display_name=partner.display_name,
         )

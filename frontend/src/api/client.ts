@@ -631,8 +631,12 @@ async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
 export const api = {
   health: () => apiFetch<HealthResponse>("/api/health"),
   cacheStats: () => apiFetch<CacheStatsResponse>("/api/admin/cache-stats"),
-  trending: (mediaType: "all" | "movie" | "tv" = "all") =>
-    apiFetch<TrendingResponse>(`/api/discover/trending?media_type=${mediaType}&time_window=week`),
+  trending: (mediaType: "all" | "movie" | "tv" = "all", options?: { exclude_ids?: string; seed?: number }) => {
+    const qs = new URLSearchParams({ media_type: mediaType, time_window: "week" });
+    if (options?.exclude_ids) qs.set("exclude_ids", options.exclude_ids);
+    if (options?.seed) qs.set("seed", String(options.seed));
+    return apiFetch<TrendingResponse>(`/api/discover/trending?${qs.toString()}`);
+  },
   search: (q: string, localOnly = false) =>
     apiFetch<SearchResponse>(
       `/api/search?q=${encodeURIComponent(q)}&local_only=${localOnly ? "true" : "false"}`
@@ -863,6 +867,8 @@ export const api = {
     min_rating?: number;
     exclude_genres?: string;
     from_watchlist?: boolean;
+    exclude_ids?: string;
+    seed?: number;
   } = {}) => {
     const qs = new URLSearchParams();
     if (params.mode) qs.set("mode", params.mode);
@@ -873,6 +879,8 @@ export const api = {
     if (params.min_rating !== undefined) qs.set("min_rating", String(params.min_rating));
     if (params.exclude_genres) qs.set("exclude_genres", params.exclude_genres);
     if (params.from_watchlist) qs.set("from_watchlist", "true");
+    if (params.exclude_ids) qs.set("exclude_ids", params.exclude_ids);
+    if (params.seed) qs.set("seed", String(params.seed));
     const q = qs.toString();
     return apiFetch<RecommendationsResponse>(`/api/recommendations${q ? `?${q}` : ""}`);
   },
@@ -880,7 +888,8 @@ export const api = {
     partnerUserId: number,
     mediaType: "all" | "movie" | "tv" = "all",
     maxRuntime?: number,
-    includeWatchlist = true
+    includeWatchlist = true,
+    options?: { exclude_ids?: string; seed?: number }
   ) => {
     const qs = new URLSearchParams({
       partner_user_id: String(partnerUserId),
@@ -888,6 +897,8 @@ export const api = {
       include_watchlist: String(includeWatchlist),
     });
     if (maxRuntime) qs.set("max_runtime", String(maxRuntime));
+    if (options?.exclude_ids) qs.set("exclude_ids", options.exclude_ids);
+    if (options?.seed) qs.set("seed", String(options.seed));
     return apiFetch<RecommendationsResponse>(`/api/recommendations/blend?${qs.toString()}`);
   },
 

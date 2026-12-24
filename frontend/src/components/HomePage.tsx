@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { AlertTriangle, Check, Clock, EyeOff, Film, Flame, Play, Sparkles, Star, Tv } from "lucide-react";
+import { AlertTriangle, Check, Clock, EyeOff, Film, Flame, Play, RefreshCw, Sparkles, Star, Tv } from "lucide-react";
 import { api, imageProxyUrl, MediaSummary, UpNextItem, UserProfile } from "../api/client";
 import { MediaCard, MediaCardSkeleton } from "./MediaCard";
 import { HideButton } from "./HideButton";
@@ -24,10 +24,14 @@ export function HomePage({ user }: HomePageProps) {
   const [source, setSource] = useState<"tmdb_cached" | "local_fallback">("tmdb_cached");
   const [tmdbConfigured, setTmdbConfigured] = useState(true);
   const [loading, setLoading] = useState(true);
+  const [refreshSeed, setRefreshSeed] = useState(0);
+  const [skippedKeys, setSkippedKeys] = useState<string[]>([]);
   const gridRef = useRef<HTMLDivElement>(null);
   const [gridCols, setGridCols] = useState<number>(6);
 
   const setFilter = (next: DiscoverFilter) => {
+    setRefreshSeed(0);
+    setSkippedKeys([]);
     const nextParams = new URLSearchParams(searchParams);
     if (next === "all") {
       nextParams.delete("type");
@@ -57,7 +61,10 @@ export function HomePage({ user }: HomePageProps) {
     let cancelled = false;
     setLoading(true);
     api
-      .trending(filter)
+      .trending(filter, {
+        exclude_ids: skippedKeys.length > 0 ? skippedKeys.join(",") : undefined,
+        seed: refreshSeed > 0 ? refreshSeed : undefined,
+      })
       .then((res) => {
         if (!cancelled) {
           setItems(res.results);
@@ -72,7 +79,13 @@ export function HomePage({ user }: HomePageProps) {
     return () => {
       cancelled = true;
     };
-  }, [filter]);
+  }, [filter, refreshSeed, skippedKeys]);
+
+  const handleRefreshDiscover = () => {
+    const currentKeys = items.map((item) => `${item.media_type}:${item.tmdb_id}`);
+    setSkippedKeys((prev) => Array.from(new Set([...prev, ...currentKeys])).slice(-96));
+    setRefreshSeed((s) => s + 1);
+  };
 
   useEffect(() => loadTrending(), [loadTrending]);
 
@@ -268,7 +281,18 @@ export function HomePage({ user }: HomePageProps) {
             <Flame className="h-5 w-5 text-amber-400" />
             <h2 className="text-xl font-bold text-white">Discover</h2>
           </div>
-          <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-[#11141D] p-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleRefreshDiscover}
+              disabled={loading}
+              title="Show a fresh batch without hiding anything permanently"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#11141D] px-3 py-1.5 text-xs font-semibold text-zinc-200 transition hover:border-amber-400/40 hover:text-amber-300 disabled:opacity-60"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+              Refresh
+            </button>
+            <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-[#11141D] p-1">
             {[
               { id: "all", label: "All", icon: Sparkles },
               { id: "tv", label: "TV Series", icon: Tv },
@@ -289,6 +313,7 @@ export function HomePage({ user }: HomePageProps) {
                 </button>
               );
             })}
+            </div>
           </div>
         </div>
 

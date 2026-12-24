@@ -7,6 +7,7 @@ import {
   Columns3,
   EyeOff,
   Film,
+  RefreshCw,
   SlidersHorizontal,
   Sparkles,
   Star,
@@ -69,6 +70,10 @@ export function RecommendationsPage({ user }: { user: UserProfile }) {
   const [partnerId, setPartnerId] = useState<number | null>(null);
   const [includeWatchlistBlend, setIncludeWatchlistBlend] = useState(true);
 
+  // Temporary refresh rotation (never persisted to hidden_titles)
+  const [refreshSeed, setRefreshSeed] = useState(0);
+  const [skippedKeys, setSkippedKeys] = useState<string[]>([]);
+
   // Quick Compare
   const [compareItems, setCompareItems] = useState<RecommendationCard[]>([]);
   const [compareOpen, setCompareOpen] = useState(false);
@@ -87,13 +92,23 @@ export function RecommendationsPage({ user }: { user: UserProfile }) {
       .catch(() => {});
   }, [user.id, partnerId]);
 
+  useEffect(() => {
+    setRefreshSeed(0);
+    setSkippedKeys([]);
+  }, [mode, mediaType, maxRuntime, mood, minRating, language, excludedGenres, fromWatchlist, partnerId, includeWatchlistBlend]);
+
   const loadRecommendations = useCallback(() => {
     let cancelled = false;
     setLoading(true);
+    const excludeParam = skippedKeys.length > 0 ? skippedKeys.join(",") : undefined;
+    const seedParam = refreshSeed > 0 ? refreshSeed : undefined;
     const req =
       mode === "blend"
         ? partnerId
-          ? api.recommendationBlend(partnerId, mediaType, maxRuntime, includeWatchlistBlend)
+          ? api.recommendationBlend(partnerId, mediaType, maxRuntime, includeWatchlistBlend, {
+              exclude_ids: excludeParam,
+              seed: seedParam,
+            })
           : Promise.resolve(null)
         : api.recommendations({
             mode,
@@ -104,6 +119,8 @@ export function RecommendationsPage({ user }: { user: UserProfile }) {
             language: mode === "tonight" && language.trim() ? language.trim() : undefined,
             exclude_genres: mode === "tonight" && excludedGenres.length > 0 ? excludedGenres.join(",") : undefined,
             from_watchlist: mode === "tonight" ? fromWatchlist : false,
+            exclude_ids: excludeParam,
+            seed: seedParam,
           });
 
     req
@@ -118,7 +135,26 @@ export function RecommendationsPage({ user }: { user: UserProfile }) {
     return () => {
       cancelled = true;
     };
-  }, [mode, mediaType, maxRuntime, mood, minRating, language, excludedGenres, fromWatchlist, partnerId, includeWatchlistBlend]);
+  }, [
+    mode,
+    mediaType,
+    maxRuntime,
+    mood,
+    minRating,
+    language,
+    excludedGenres,
+    fromWatchlist,
+    partnerId,
+    includeWatchlistBlend,
+    refreshSeed,
+    skippedKeys,
+  ]);
+
+  const handleRefreshPicks = () => {
+    const currentKeys = (data?.results || []).map((c) => `${c.media_type}:${c.tmdb_id}`);
+    setSkippedKeys((prev) => Array.from(new Set([...prev, ...currentKeys])).slice(-96));
+    setRefreshSeed((s) => s + 1);
+  };
 
   useEffect(() => loadRecommendations(), [loadRecommendations]);
 
@@ -168,6 +204,16 @@ export function RecommendationsPage({ user }: { user: UserProfile }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleRefreshPicks}
+            disabled={loading}
+            title="Show fresh recommendations without hiding these permanently"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-400/10 px-3.5 py-2 text-xs font-semibold text-amber-300 transition hover:bg-amber-400/20 disabled:opacity-60"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+            Refresh Picks
+          </button>
           <Link
             to="/hidden"
             className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#11141D] px-3.5 py-2 text-xs font-semibold text-zinc-300 hover:border-rose-400/40 hover:text-rose-200"

@@ -17,6 +17,7 @@ from app.schemas.media import (
     TrendingResponse,
 )
 from app.services.auth import get_current_user, get_optional_user
+from app.services.media_service import parse_exclude_keys
 from app.services.tmdb_client import TMDBCircuitOpenError, TMDBNotConfiguredError, TMDBUpstreamError
 
 router = APIRouter(prefix="/api", tags=["media"])
@@ -62,13 +63,23 @@ async def get_trending(
     request: Request,
     media_type: str = Query(default="all", pattern="^(all|movie|tv)$"),
     time_window: str = Query(default="week", pattern="^(day|week)$"),
+    exclude_ids: Optional[str] = Query(default=None, max_length=2500),
+    seed: int = Query(default=0, ge=0, le=1_000_000),
     current_user: Optional[User] = Depends(get_optional_user),
     db: AsyncSession = Depends(get_db),
     cache_db: AsyncSession = Depends(get_cache_db),
 ) -> TrendingResponse:
     service = request.app.state.media_service
     uid = current_user.id if current_user else 0
-    return await service.get_trending(db, cache_db, media_type=media_type, time_window=time_window, user_id=uid)
+    return await service.get_trending(
+        db,
+        cache_db,
+        media_type=media_type,
+        time_window=time_window,
+        user_id=uid,
+        exclude_ids=parse_exclude_keys(exclude_ids),
+        seed=seed,
+    )
 
 
 @router.get("/media/{media_type}/{tmdb_id}", response_model=MediaDetailResponse)

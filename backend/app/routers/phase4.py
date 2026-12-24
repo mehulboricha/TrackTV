@@ -7,6 +7,7 @@ from app.db.models import User
 from app.db.session import get_cache_db, get_db
 from app.schemas.phase4 import RecommendationsResponse
 from app.services.auth import get_current_user
+from app.services.media_service import parse_exclude_keys
 
 router = APIRouter(prefix="/api/recommendations", tags=["recommendations"])
 
@@ -22,6 +23,8 @@ async def get_recommendations(
     min_rating: Optional[float] = Query(default=None, ge=0.0, le=10.0),
     exclude_genres: Optional[str] = Query(default=None, max_length=255),
     from_watchlist: bool = Query(default=False),
+    exclude_ids: Optional[str] = Query(default=None, max_length=2500),
+    seed: int = Query(default=0, ge=0, le=1_000_000),
     limit: int = Query(default=24, ge=1, le=50),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -41,6 +44,8 @@ async def get_recommendations(
         min_rating=min_rating,
         exclude_genres=excl,
         from_watchlist=from_watchlist,
+        exclude_ids=parse_exclude_keys(exclude_ids),
+        seed=seed,
         limit=limit,
     )
 
@@ -52,6 +57,8 @@ async def get_watch_together_blend(
     media_type: str = Query(default="all", pattern="^(all|movie|tv)$"),
     max_runtime: Optional[int] = Query(default=None, ge=10, le=400),
     include_watchlist: bool = Query(default=True),
+    exclude_ids: Optional[str] = Query(default=None, max_length=2500),
+    seed: int = Query(default=0, ge=0, le=1_000_000),
     limit: int = Query(default=24, ge=1, le=50),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -67,6 +74,8 @@ async def get_watch_together_blend(
             media_type_filter=media_type,
             max_runtime=max_runtime,
             include_watchlist=include_watchlist,
+            exclude_ids=parse_exclude_keys(exclude_ids),
+            seed=seed,
             limit=limit,
         )
     except ValueError as exc:

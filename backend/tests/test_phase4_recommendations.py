@@ -272,6 +272,19 @@ def test_recommendations_signals_tonight_filters_and_blend(tmp_path: Path):
             assert 116149 not in blend_no_wl
             trending_ids = {r["tmdb_id"] for r in client.get("/api/discover/trending").json()["results"]}
             assert 116149 not in trending_ids and 63463 not in trending_ids and 90001 not in trending_ids
+
+            # 5) Refresh rotation (exclude_ids + seed) swaps recommendations without permanently hiding
+            refreshed = client.get(
+                "/api/recommendations",
+                params={"exclude_ids": "tv:90669", "seed": 1, "limit": 1},
+            ).json()["results"]
+            assert len(refreshed) == 1 and refreshed[0]["tmdb_id"] != 90669
+            assert client.get("/api/hidden").json() == []
+            trending_refreshed = client.get(
+                "/api/discover/trending",
+                params={"exclude_ids": "movie:90002", "seed": 1},
+            ).json()["results"]
+            assert trending_refreshed and client.get("/api/hidden").json() == []
     finally:
         asyncio.run(cache_engine.dispose())
         asyncio.run(engine.dispose())
