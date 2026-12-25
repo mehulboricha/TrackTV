@@ -368,7 +368,7 @@ class RecommendationService:
                 continue
 
         # 2) Embedded TMDB /recommendations inside cached library titles (0 extra API calls!)
-        for (tid, mtype), payload in mc_map.items():
+        for (_tid, mtype), payload in mc_map.items():
             for rec in (payload.get("recommendations") or {}).get("results") or []:
                 rid = rec.get("id")
                 if not rid:

@@ -19,7 +19,7 @@ jobs:
           pip install -r backend/requirements.txt
           pip install ruff
       - name: Lint backend with ruff
-        run: ruff check backend/app
+        run: ruff check --config backend/ruff.toml backend/app
       - name: Run pytest suite
         working-directory: backend
         env:
