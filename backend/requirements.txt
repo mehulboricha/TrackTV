@@ -6,7 +6,7 @@ alembic==1.15.2
 pydantic==2.11.3
 pydantic-settings==2.8.1
 httpx==0.28.1
-pillow==11.2.1
+pillow==13.0.0
 python-multipart==0.0.20
 apscheduler==3.11.0
 cryptography==44.0.1
