@@ -70,9 +70,15 @@ export function RecommendationsPage({ user }: { user: UserProfile }) {
   const [partnerId, setPartnerId] = useState<number | null>(null);
   const [includeWatchlistBlend, setIncludeWatchlistBlend] = useState(true);
 
-  // Temporary refresh rotation (never persisted to hidden_titles)
+  // Temporary refresh rotation & Track D steering (never persisted to hidden_titles)
   const [refreshSeed, setRefreshSeed] = useState(0);
   const [skippedKeys, setSkippedKeys] = useState<string[]>([]);
+  const [steer, setSteer] = useState<"lighter" | "shorter" | "wildcard" | "switch_vibe" | undefined>(undefined);
+  const [moreLike, setMoreLike] = useState<string | undefined>(undefined);
+  const [batchHistory, setBatchHistory] = useState<RecommendationsResponse[]>([]);
+  const [aiConfigured, setAiConfigured] = useState(false);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiGems, setAiGems] = useState<Array<{ tmdb_id: number; media_type: "movie" | "tv"; title: string; poster_path: string | null; year: string | null; vote_average: number; reason: string }>>([]);
 
   // Quick Compare
   const [compareItems, setCompareItems] = useState<RecommendationCard[]>([]);
@@ -90,11 +96,15 @@ export function RecommendationsPage({ user }: { user: UserProfile }) {
         }
       })
       .catch(() => {});
+    api.arrStatus().then((s) => setAiConfigured(s.ai_configured)).catch(() => {});
   }, [user.id, partnerId]);
 
   useEffect(() => {
     setRefreshSeed(0);
     setSkippedKeys([]);
+    setSteer(undefined);
+    setMoreLike(undefined);
+    setBatchHistory([]);
   }, [mode, mediaType, maxRuntime, mood, minRating, language, excludedGenres, fromWatchlist, partnerId, includeWatchlistBlend]);
 
   const loadRecommendations = useCallback(() => {
@@ -121,6 +131,8 @@ export function RecommendationsPage({ user }: { user: UserProfile }) {
             from_watchlist: mode === "tonight" ? fromWatchlist : false,
             exclude_ids: excludeParam,
             seed: seedParam,
+            steer,
+            more_like: moreLike,
           });
 
     req
@@ -148,12 +160,24 @@ export function RecommendationsPage({ user }: { user: UserProfile }) {
     includeWatchlistBlend,
     refreshSeed,
     skippedKeys,
+    steer,
+    moreLike,
   ]);
 
-  const handleRefreshPicks = () => {
+  const handleRefreshPicks = (nextSteer?: "lighter" | "shorter" | "wildcard" | "switch_vibe", nextMoreLike?: string) => {
+    if (data) setBatchHistory((prev) => [...prev.slice(-4), data]);
     const currentKeys = (data?.results || []).map((c) => `${c.media_type}:${c.tmdb_id}`);
     setSkippedKeys((prev) => Array.from(new Set([...prev, ...currentKeys])).slice(-96));
+    setSteer(nextSteer);
+    setMoreLike(nextMoreLike);
     setRefreshSeed((s) => s + 1);
+  };
+
+  const handleBacktrack = () => {
+    if (batchHistory.length === 0) return;
+    const prev = batchHistory[batchHistory.length - 1];
+    setBatchHistory((h) => h.slice(0, -1));
+    setData(prev);
   };
 
   useEffect(() => loadRecommendations(), [loadRecommendations]);
@@ -204,9 +228,18 @@ export function RecommendationsPage({ user }: { user: UserProfile }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {batchHistory.length > 0 && (
+            <button
+              type="button"
+              onClick={handleBacktrack}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#11141D] px-3 py-2 text-xs font-semibold text-zinc-300 hover:text-white"
+            >
+              ← Previous Batch
+            </button>
+          )}
           <button
             type="button"
-            onClick={handleRefreshPicks}
+            onClick={() => handleRefreshPicks()}
             disabled={loading}
             title="Show fresh recommendations without hiding these permanently"
             className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-400/10 px-3.5 py-2 text-xs font-semibold text-amber-300 transition hover:bg-amber-400/20 disabled:opacity-60"
@@ -214,6 +247,25 @@ export function RecommendationsPage({ user }: { user: UserProfile }) {
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
             Refresh Picks
           </button>
+          {aiConfigured && (
+            <button
+              type="button"
+              disabled={aiLoading}
+              onClick={async () => {
+                setAiLoading(true);
+                try {
+                  const res = await api.aiDeepCutCurator();
+                  setAiGems(res.results);
+                } finally {
+                  setAiLoading(false);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-purple-400/35 bg-purple-500/15 px-3 py-2 text-xs font-semibold text-purple-200 hover:bg-purple-500/25"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              {aiLoading ? "Curating..." : "Ask AI for 5 Obscure Gems"}
+            </button>
+          )}
           <Link
             to="/hidden"
             className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#11141D] px-3.5 py-2 text-xs font-semibold text-zinc-300 hover:border-rose-400/40 hover:text-rose-200"
@@ -429,6 +481,65 @@ export function RecommendationsPage({ user }: { user: UserProfile }) {
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {/* Track D Steering Nudges & Pivot Banner */}
+      {mode !== "blend" && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-zinc-500">Steer next refresh:</span>
+            {(
+              [
+                ["switch_vibe", "Switch Vibe"],
+                ["lighter", "Lighter"],
+                ["shorter", "Shorter"],
+                ["wildcard", "Wildcard"],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => handleRefreshPicks(id)}
+                className={`rounded-lg border px-2.5 py-1 font-medium transition ${
+                  steer === id
+                    ? "border-amber-400/60 bg-amber-400/15 text-amber-200"
+                    : "border-white/10 bg-[#11141D] text-zinc-400 hover:text-white"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {data?.pivot_reason && (
+            <span className="rounded-lg border border-sky-400/30 bg-sky-400/10 px-2.5 py-1 text-[11px] font-medium text-sky-200">
+              {data.pivot_reason}
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* Optional AI Deep-Cut Curator Results */}
+      {aiGems.length > 0 && (
+        <div className="rounded-2xl border border-purple-400/30 bg-purple-500/[0.06] p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-purple-200">AI Deep-Cut Curator Gems</span>
+            <button onClick={() => setAiGems([])} className="text-xs text-zinc-400 hover:text-white">
+              Dismiss
+            </button>
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+            {aiGems.map((g) => (
+              <Link
+                key={`${g.media_type}-${g.tmdb_id}`}
+                to={`/${g.media_type}/${g.tmdb_id}`}
+                className="rounded-xl border border-white/10 bg-[#11141D] p-2.5 hover:border-purple-400/50"
+              >
+                <div className="text-xs font-bold text-white line-clamp-1">{g.title}</div>
+                <p className="mt-1 text-[11px] text-zinc-400 line-clamp-2">{g.reason}</p>
+              </Link>
+            ))}
+          </div>
         </div>
       )}
 

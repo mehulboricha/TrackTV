@@ -66,6 +66,7 @@ class User(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     spoiler_shield: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     preferred_country: Mapped[str] = mapped_column(String(2), default="IN", nullable=False)
+    token_version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
@@ -92,6 +93,7 @@ class UserLibrary(Base):
     reaction_tag: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     rewatch_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     current_rewatch: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    include_specials: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
@@ -111,6 +113,8 @@ class EpisodeLog(Base):
             name="uq_episode_log_watch",
         ),
         Index("ix_episode_logs_user_show", "user_id", "tmdb_id"),
+        Index("ix_episode_logs_user_show_rw", "user_id", "tmdb_id", "rewatch_number"),
+        Index("ix_episode_logs_watched_at", "user_id", "watched_at"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -118,7 +122,7 @@ class EpisodeLog(Base):
     tmdb_id: Mapped[int] = mapped_column(Integer, nullable=False)
     season_number: Mapped[int] = mapped_column(Integer, nullable=False)
     episode_number: Mapped[int] = mapped_column(Integer, nullable=False)
-    watched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    watched_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=True)
     rewatch_number: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     rating: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     reaction_tag: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
@@ -164,11 +168,13 @@ class HiddenTitle(Base):
 
 class CustomList(Base):
     __tablename__ = "custom_lists"
+    __table_args__ = (Index("ix_custom_lists_user", "user_id"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    is_shared: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
@@ -176,6 +182,7 @@ class CustomListItem(Base):
     __tablename__ = "custom_list_items"
     __table_args__ = (
         UniqueConstraint("list_id", "tmdb_id", "media_type", name="uq_custom_list_item"),
+        Index("ix_custom_list_items_list", "list_id"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -221,6 +228,7 @@ class ImportJob(Base):
 
 class NotificationChannel(Base):
     __tablename__ = "notification_channels"
+    __table_args__ = (Index("ix_notification_channels_user", "user_id"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
@@ -253,6 +261,7 @@ class SyncState(CacheBase):
 
 class MediaServerToken(Base):
     __tablename__ = "media_server_tokens"
+    __table_args__ = (Index("ix_media_server_tokens_user", "user_id"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
@@ -353,6 +362,7 @@ class WatchProvidersCache(CacheBase):
 
 class PersonCache(CacheBase):
     __tablename__ = "person_cache"
+    __table_args__ = (Index("ix_person_cache_expires", "expires_at"),)
 
     person_id: Mapped[int] = mapped_column(Integer, primary_key=True)
     payload_json: Mapped[str] = mapped_column(Text, nullable=False)
@@ -363,6 +373,10 @@ class PersonCache(CacheBase):
 
 class ImageMeta(CacheBase):
     __tablename__ = "image_meta"
+    __table_args__ = (
+        Index("ix_image_meta_lru", "last_accessed_at"),
+        Index("ix_image_meta_expires", "expires_at"),
+    )
 
     file_key: Mapped[str] = mapped_column(String(255), primary_key=True)
     dominant_hex: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
@@ -371,4 +385,5 @@ class ImageMeta(CacheBase):
     height: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     size_bytes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     cached_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    last_accessed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

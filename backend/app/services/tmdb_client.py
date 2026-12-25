@@ -166,6 +166,8 @@ class TMDBClient:
 
         self._custom_transport = transport is not None
         self._prefer_ipv4 = False
+        self._wan_offline_until: float = 0.0
+        self._last_wan_probe_at: float = 0.0
         timeout_cfg = httpx.Timeout(connect=6.0, read=15.0, write=5.0, pool=5.0)
         limits_cfg = httpx.Limits(max_connections=20, max_keepalive_connections=10)
         self._http = httpx.AsyncClient(
@@ -190,19 +192,54 @@ class TMDBClient:
         if self._http_ipv4 is not None:
             await self._http_ipv4.aclose()
 
+    @property
+    def is_wan_offline(self) -> bool:
+        return time.monotonic() < self._wan_offline_until
+
     async def _http_get(self, url: str, **kwargs: Any) -> httpx.Response:
+        if self.is_wan_offline:
+            raise TMDBCircuitOpenError("Internet offline — Local-Only Mode active")
         client = self._http_ipv4 if (self._prefer_ipv4 and self._http_ipv4 is not None) else self._http
         try:
-            return await client.get(url, **kwargs)
+            resp = await client.get(url, **kwargs)
+            self._wan_offline_until = 0.0
+            return resp
         except (httpx.ConnectTimeout, httpx.ConnectError) as exc:
             if self._http_ipv4 is not None and client is self._http:
                 logger.warning("TMDB primary HTTP connect failed (%s); falling back to IPv4 transport", exc)
                 self._prefer_ipv4 = True
-                return await self._http_ipv4.get(url, **kwargs)
-            raise
+                try:
+                    resp = await self._http_ipv4.get(url, **kwargs)
+                    self._wan_offline_until = 0.0
+                    return resp
+                except (httpx.ConnectTimeout, httpx.ConnectError):
+                    pass
+            self._wan_offline_until = time.monotonic() + 60.0
+            raise TMDBCircuitOpenError("Internet offline — Local-Only Mode active") from exc
+
+    async def probe_wan_connectivity(self, force: bool = False) -> bool:
+        now = time.monotonic()
+        if not force and (now - self._last_wan_probe_at) < 15.0:
+            return not self.is_wan_offline
+        self._last_wan_probe_at = now
+        client = self._http_ipv4 if (self._prefer_ipv4 and self._http_ipv4 is not None) else self._http
+        try:
+            await client.get("https://api.themoviedb.org/3/configuration", timeout=3.0)
+            self._wan_offline_until = 0.0
+            return True
+        except (httpx.ConnectTimeout, httpx.ConnectError):
+            self._wan_offline_until = time.monotonic() + 60.0
+            return False
+        except Exception:
+            self._wan_offline_until = 0.0
+            return True
 
     def allow_background_calls(self) -> bool:
-        return self.metrics.circuit_state != "open" and self.settings.tmdb_configured
+        return (
+            self.metrics.circuit_state != "open"
+            and not self.is_wan_offline
+            and self.settings.tmdb_configured
+        )
 
     def _ensure_circuit_ready(self) -> None:
         if self.metrics.circuit_open_until > time.monotonic():

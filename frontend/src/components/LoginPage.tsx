@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useState } from "react";
-import { KeyRound, Lock, Shield, Sparkles } from "lucide-react";
-import { api, PublicProfile, UserProfile } from "../api/client";
+import { KeyRound, Lock, Shield, ShieldCheck } from "lucide-react";
+import { api, CertStatus, PublicProfile, UserProfile } from "../api/client";
 import { Logo } from "./Logo";
 
 interface LoginPageProps {
@@ -8,9 +8,16 @@ interface LoginPageProps {
 }
 
 export function LoginPage({ onSuccess }: LoginPageProps) {
+  const [needsSetup, setNeedsSetup] = useState(false);
+  const [setupDisplayName, setSetupDisplayName] = useState("TrackTV Admin");
+  const [setupUsername, setSetupUsername] = useState("admin");
+  const [setupPassword, setSetupPassword] = useState("");
+  const [setupPin, setSetupPin] = useState("");
+  const [certInfo, setCertInfo] = useState<CertStatus | null>(null);
+
   const [profiles, setProfiles] = useState<PublicProfile[]>([]);
   const [selected, setSelected] = useState<PublicProfile | null>(null);
-  const [username, setUsername] = useState("tracktv");
+  const [username, setUsername] = useState("");
   const [mode, setMode] = useState<"password" | "pin">("password");
   const [secret, setSecret] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -18,18 +25,47 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
 
   useEffect(() => {
     api
-      .profiles()
-      .then((list) => {
-        setProfiles(list);
-        if (list.length > 0) {
-          const def = list.find((p) => p.username === "tracktv") ?? list[0];
-          setSelected(def);
-          setUsername(def.username);
-          setMode(def.has_pin && !def.has_password ? "pin" : "password");
+      .setupStatus()
+      .then((s) => {
+        setNeedsSetup(s.needs_setup);
+        if (!s.needs_setup) {
+          api
+            .profiles()
+            .then((list) => {
+              setProfiles(list);
+              if (list.length > 0) {
+                const def = list[0];
+                setSelected(def);
+                setUsername(def.username);
+                setMode(def.has_pin && !def.has_password ? "pin" : "password");
+              }
+            })
+            .catch(() => {});
         }
       })
       .catch(() => {});
+    api.certInfo().then(setCertInfo).catch(() => {});
   }, []);
+
+  const handleSetup = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSubmitting(true);
+    try {
+      const res = await api.initialSetup({
+        username: setupUsername.trim(),
+        display_name: setupDisplayName.trim(),
+        password: setupPassword,
+        ...(setupPin.trim() ? { pin: setupPin.trim() } : {}),
+        preferred_country: "IN",
+      });
+      onSuccess(res.user);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Initial setup failed");
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   const chooseProfile = (p: PublicProfile) => {
     setSelected(p);
@@ -67,11 +103,75 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
       <div className="relative z-10 w-full max-w-lg rounded-3xl border border-white/10 bg-[#11141D] p-7 sm:p-9 shadow-2xl">
         <div className="flex flex-col items-center text-center">
           <Logo />
-          <h1 className="mt-5 font-display text-3xl text-white">Who’s Watching?</h1>
+          <h1 className="mt-5 font-display text-3xl text-white">
+            {needsSetup ? "Create Admin Account" : "Who’s Watching?"}
+          </h1>
           <p className="mt-1 text-sm text-zinc-400">
-            Select your household profile or sign in to your private library.
+            {needsSetup
+              ? "First-run setup: create your private administrator profile to get started."
+              : "Select your household profile or sign in to your private library."}
           </p>
         </div>
+
+        {needsSetup ? (
+          <form onSubmit={handleSetup} className="mt-6 space-y-4">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="text-xs font-medium text-zinc-400">Display Name</label>
+                <input
+                  value={setupDisplayName}
+                  onChange={(e) => setSetupDisplayName(e.target.value)}
+                  required
+                  className="mt-1.5 w-full rounded-xl border border-white/10 bg-[#090A0F] px-3.5 py-2.5 text-sm text-white focus:border-amber-400/60 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-medium text-zinc-400">Username</label>
+                <input
+                  value={setupUsername}
+                  onChange={(e) => setSetupUsername(e.target.value)}
+                  required
+                  className="mt-1.5 w-full rounded-xl border border-white/10 bg-[#090A0F] px-3.5 py-2.5 text-sm text-white focus:border-amber-400/60 focus:outline-none"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="text-xs font-medium text-zinc-400">Password (min 4 chars)</label>
+              <input
+                type="password"
+                minLength={4}
+                required
+                value={setupPassword}
+                onChange={(e) => setSetupPassword(e.target.value)}
+                className="mt-1.5 w-full rounded-xl border border-white/10 bg-[#090A0F] px-3.5 py-2.5 text-sm text-white focus:border-amber-400/60 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="text-xs font-medium text-zinc-400">Optional Quick PIN (4–8 digits)</label>
+              <input
+                type="password"
+                inputMode="numeric"
+                value={setupPin}
+                onChange={(e) => setSetupPin(e.target.value)}
+                placeholder="Optional"
+                className="mt-1.5 w-full rounded-xl border border-white/10 bg-[#090A0F] px-3.5 py-2.5 text-sm text-white focus:border-amber-400/60 focus:outline-none"
+              />
+            </div>
+            {error && (
+              <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2 text-xs text-red-300">
+                {error}
+              </div>
+            )}
+            <button
+              type="submit"
+              disabled={submitting}
+              className="w-full rounded-xl bg-amber-400 py-2.5 text-sm font-semibold text-zinc-950 transition hover:bg-amber-300 disabled:opacity-60"
+            >
+              {submitting ? "Creating Admin..." : "Complete Setup"}
+            </button>
+          </form>
+        ) : (
+          <>
 
         {/* Household Profile Picker */}
         {profiles.length > 0 && (
@@ -189,15 +289,25 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
             {submitting ? "Signing in..." : "Enter Screening Room"}
           </button>
         </form>
+          </>
+        )}
 
-        <div className="mt-5 flex items-center justify-center gap-2 rounded-xl border border-white/[0.06] bg-white/[0.02] px-3 py-2 text-xs text-zinc-400">
-          <Sparkles className="h-3.5 w-3.5 text-amber-400 shrink-0" />
-          <span>
-            Default admin credentials:{" "}
-            <code className="font-mono-tech text-amber-300">tracktv</code> /{" "}
-            <code className="font-mono-tech text-amber-300">tracktv</code>
-          </span>
-        </div>
+        {certInfo?.ca_exists && window.location.protocol === "http:" && (
+          <div className="mt-5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-200">
+            <span className="flex items-center gap-1.5">
+              <ShieldCheck className="h-4 w-4 text-emerald-300 shrink-0" />
+              Trust Local HTTPS Certificate
+            </span>
+            <div className="flex items-center gap-2">
+              <a href="/api/certs/ca.crt" className="underline hover:text-white">
+                .crt
+              </a>
+              <a href="/api/certs/tracktv-ca.mobileconfig" className="underline hover:text-white">
+                Apple .mobileconfig
+              </a>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

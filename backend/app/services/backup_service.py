@@ -1,9 +1,15 @@
+import asyncio
+from datetime import datetime, timezone
+import gzip
+import os
 from pathlib import Path
+import shutil
 import sqlite3
 import tempfile
+from typing import Any
 
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.config import Settings
 from app.db.models import (
@@ -83,7 +89,7 @@ async def export_user_json_backup(db: AsyncSession, user: User) -> dict:
                 "tmdb_id": e.tmdb_id,
                 "season_number": e.season_number,
                 "episode_number": e.episode_number,
-                "watched_at": e.watched_at.isoformat(),
+                "watched_at": e.watched_at.isoformat() if e.watched_at else None,
                 "rewatch_number": e.rewatch_number,
                 "rating": e.rating,
                 "reaction_tag": e.reaction_tag,
@@ -110,7 +116,8 @@ async def export_user_json_backup(db: AsyncSession, user: User) -> dict:
 
 def create_sqlite_snapshot(settings: Settings) -> Path:
     """Create an online WAL-consistent SQLite backup snapshot in /tmp."""
-    tmp_file = Path(tempfile.mktemp(prefix="tracktv-backup-", suffix=".db"))
+    with tempfile.NamedTemporaryFile(prefix="tracktv-backup-", suffix=".db", delete=False) as tf:
+        tmp_file = Path(tf.name)
     src = sqlite3.connect(str(settings.db_path))
     dst = sqlite3.connect(str(tmp_file))
     try:
@@ -119,3 +126,104 @@ def create_sqlite_snapshot(settings: Settings) -> Path:
         dst.close()
         src.close()
     return tmp_file
+
+
+async def create_sqlite_snapshot_async(settings: Settings) -> Path:
+    return await asyncio.to_thread(create_sqlite_snapshot, settings)
+
+
+def create_rolling_backup(settings: Settings, prefix: str = "tracktv-backup") -> dict[str, Any]:
+    """Save a gzipped online SQLite snapshot into /data/config/backups and prune old ones."""
+    backups_dir = settings.backups_dir
+    backups_dir.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    target = backups_dir / f"{prefix}-{stamp}.db.gz"
+    snap = create_sqlite_snapshot(settings)
+    tmp_gz = backups_dir / f".{target.name}.tmp"
+    try:
+        with snap.open("rb") as src_f, gzip.open(tmp_gz, "wb", compresslevel=6) as dst_f:
+            shutil.copyfileobj(src_f, dst_f)
+        tmp_gz.replace(target)
+        try:
+            os.chmod(target, 0o600)
+        except OSError:
+            pass
+    finally:
+        snap.unlink(missing_ok=True)
+        tmp_gz.unlink(missing_ok=True)
+
+    if prefix == "tracktv-backup":
+        regular = sorted(backups_dir.glob("tracktv-backup-*.db.gz"), key=lambda p: p.stat().st_mtime, reverse=True)
+        for old in regular[settings.backup_retention_count :]:
+            old.unlink(missing_ok=True)
+
+    st = target.stat()
+    return {
+        "filename": target.name,
+        "size_bytes": st.st_size,
+        "created_at": datetime.fromtimestamp(st.st_mtime, tz=timezone.utc),
+    }
+
+
+async def create_rolling_backup_async(settings: Settings, prefix: str = "tracktv-backup") -> dict[str, Any]:
+    return await asyncio.to_thread(create_rolling_backup, settings, prefix)
+
+
+def list_backups(settings: Settings) -> list[dict[str, Any]]:
+    backups_dir = settings.backups_dir
+    if not backups_dir.exists():
+        return []
+    files = sorted(backups_dir.glob("*.db.gz"), key=lambda p: p.stat().st_mtime, reverse=True)
+    out: list[dict[str, Any]] = []
+    for p in files:
+        st = p.stat()
+        out.append(
+            {
+                "filename": p.name,
+                "size_bytes": st.st_size,
+                "created_at": datetime.fromtimestamp(st.st_mtime, tz=timezone.utc),
+            }
+        )
+    return out
+
+
+async def restore_backup_async(settings: Settings, filename: str, target_engine: AsyncEngine) -> str:
+    """Verify backup integrity, take a pre-restore safety snapshot, and restore tracktv.db."""
+    if "/" in filename or "\\" in filename or ".." in filename or not filename.endswith(".db.gz"):
+        raise ValueError("Invalid backup filename")
+    source = settings.backups_dir / filename
+    if not source.exists():
+        raise FileNotFoundError(f"Backup not found: {filename}")
+
+    safety = await create_rolling_backup_async(settings, prefix="pre-restore")
+
+    def _decompress_and_verify() -> Path:
+        with tempfile.NamedTemporaryFile(
+            dir=str(settings.resolved_config_dir), prefix=".restore-", suffix=".db", delete=False
+        ) as tf:
+            tmp_db = Path(tf.name)
+        try:
+            with gzip.open(source, "rb") as src_f, tmp_db.open("wb") as dst_f:
+                shutil.copyfileobj(src_f, dst_f)
+            conn = sqlite3.connect(str(tmp_db))
+            try:
+                res = conn.execute("PRAGMA integrity_check;").fetchone()
+                if not res or res[0] != "ok":
+                    raise ValueError("Backup failed SQLite integrity check")
+            finally:
+                conn.close()
+            return tmp_db
+        except Exception:
+            tmp_db.unlink(missing_ok=True)
+            raise
+
+    tmp_db = await asyncio.to_thread(_decompress_and_verify)
+    await target_engine.dispose()
+
+    def _swap() -> None:
+        for suffix in ("-wal", "-shm"):
+            Path(f"{settings.db_path}{suffix}").unlink(missing_ok=True)
+        tmp_db.replace(settings.db_path)
+
+    await asyncio.to_thread(_swap)
+    return safety["filename"]

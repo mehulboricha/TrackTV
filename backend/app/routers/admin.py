@@ -3,7 +3,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import AppSetting, EpisodeLog, User, UserLibrary, utcnow
-from app.db.session import get_db
+from app.db.session import engine, get_db
 from app.routers.auth import get_debug_mode_flag, to_user_response
 from app.schemas.auth import (
     AdminCreateUserRequest,
@@ -11,9 +11,12 @@ from app.schemas.auth import (
     AdminSettingsUpdateRequest,
     AdminUpdateUserRequest,
     AdminUserSummary,
+    BackupFileSummary,
     LoginResponse,
+    RestoreBackupRequest,
 )
-from app.services.auth import SESSION_COOKIE_NAME, create_session_token, hash_secret, require_admin
+from app.services.auth import create_session_token, hash_secret, require_admin, set_session_cookie
+from app.services.backup_service import create_rolling_backup_async, list_backups, restore_backup_async
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -47,7 +50,28 @@ async def list_users(
     db: AsyncSession = Depends(get_db),
 ) -> list[AdminUserSummary]:
     users = (await db.execute(select(User).order_by(User.id.asc()))).scalars().all()
-    return [await _build_admin_summary(db, u) for u in users]
+    lib_counts = dict(
+        (
+            await db.execute(
+                select(UserLibrary.user_id, func.count()).group_by(UserLibrary.user_id)
+            )
+        ).all()
+    )
+    ep_counts = dict(
+        (
+            await db.execute(
+                select(EpisodeLog.user_id, func.count()).group_by(EpisodeLog.user_id)
+            )
+        ).all()
+    )
+    return [
+        AdminUserSummary(
+            **to_user_response(u).model_dump(),
+            library_count=int(lib_counts.get(u.id, 0)),
+            episode_log_count=int(ep_counts.get(u.id, 0)),
+        )
+        for u in users
+    ]
 
 
 @router.post("/users", response_model=AdminUserSummary, status_code=status.HTTP_201_CREATED)
@@ -111,12 +135,16 @@ async def update_user(
             if active_admins <= 1:
                 raise HTTPException(status_code=400, detail="Cannot demote the last active admin")
 
+    revoke_tokens = False
     if body.display_name is not None:
         user.display_name = body.display_name.strip()
-    if body.role is not None:
+    if body.role is not None and body.role != user.role:
         user.role = body.role
-    if body.is_active is not None:
+        revoke_tokens = True
+    if body.is_active is not None and body.is_active != user.is_active:
         user.is_active = body.is_active
+        if not body.is_active:
+            revoke_tokens = True
     if body.avatar_color is not None:
         user.avatar_color = body.avatar_color
     if body.preferred_country is not None:
@@ -125,10 +153,15 @@ async def update_user(
         user.spoiler_shield = body.spoiler_shield
     if body.password is not None:
         user.password_hash = hash_secret(body.password)
+        revoke_tokens = True
     if body.pin is not None:
         user.pin_hash = hash_secret(body.pin)
+        revoke_tokens = True
     elif body.clear_pin:
         user.pin_hash = None
+        revoke_tokens = True
+    if revoke_tokens:
+        user.token_version += 1
 
     await db.commit()
     await db.refresh(user)
@@ -174,15 +207,9 @@ async def impersonate_user(
         secret_key=request.app.state.secret_key,
         ttl_days=settings.session_ttl_days,
         impersonated_by=admin.id,
+        token_version=target.token_version,
     )
-    response.set_cookie(
-        key=SESSION_COOKIE_NAME,
-        value=token,
-        httponly=True,
-        samesite="lax",
-        max_age=settings.session_ttl_days * 86400,
-        path="/",
-    )
+    set_session_cookie(response, request, token, settings.session_ttl_days * 86400)
     debug_mode = await get_debug_mode_flag(db)
     return LoginResponse(
         user=to_user_response(
@@ -219,3 +246,35 @@ async def update_admin_settings(
         row.updated_at = utcnow()
     await db.commit()
     return AdminSettingsResponse(debug_mode=body.debug_mode)
+
+
+@router.get("/backups", response_model=list[BackupFileSummary])
+async def get_rolling_backups(
+    request: Request,
+    _admin: User = Depends(require_admin),
+) -> list[BackupFileSummary]:
+    return [BackupFileSummary(**b) for b in list_backups(request.app.state.settings)]
+
+
+@router.post("/backups/run", response_model=BackupFileSummary, status_code=status.HTTP_201_CREATED)
+async def trigger_rolling_backup(
+    request: Request,
+    _admin: User = Depends(require_admin),
+) -> BackupFileSummary:
+    summary = await create_rolling_backup_async(request.app.state.settings)
+    return BackupFileSummary(**summary)
+
+
+@router.post("/backups/restore")
+async def restore_rolling_backup(
+    body: RestoreBackupRequest,
+    request: Request,
+    _admin: User = Depends(require_admin),
+) -> dict:
+    try:
+        safety = await restore_backup_async(request.app.state.settings, body.filename, engine)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {"status": "restored", "restored_from": body.filename, "pre_restore_snapshot": safety}

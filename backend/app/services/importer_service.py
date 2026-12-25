@@ -27,7 +27,7 @@ from app.db.models import (
     utcnow,
 )
 from app.schemas.media import MediaType
-from app.schemas.phase3 import ImportJobResponse
+from app.schemas.importers import ImportJobResponse
 from app.services.media_service import MediaService
 from app.services.tmdb_client import TokenBucketRateLimiter
 

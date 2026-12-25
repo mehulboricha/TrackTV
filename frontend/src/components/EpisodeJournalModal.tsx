@@ -24,6 +24,10 @@ export function EpisodeJournalModal({
   const [reaction, setReaction] = useState<ReactionTag | null>(existingLog?.reaction_tag ?? null);
   const [character, setCharacter] = useState(existingLog?.favorite_character ?? "");
   const [notes, setNotes] = useState(existingLog?.notes ?? "");
+  const [watchedDate, setWatchedDate] = useState<string>(() =>
+    existingLog?.watched_at ? existingLog.watched_at.slice(0, 10) : ""
+  );
+  const [undated, setUndated] = useState<boolean>(Boolean(existingLog && !existingLog.watched_at));
   const [saving, setSaving] = useState(false);
 
   const characterSuggestions = cast
@@ -39,6 +43,11 @@ export function EpisodeJournalModal({
         tmdb_id: tmdbId,
         season_number: episode.season_number,
         episode_number: episode.episode_number,
+        ...(undated
+          ? { clear_watched_at: true }
+          : watchedDate
+            ? { watched_at: `${watchedDate}T12:00:00Z` }
+            : {}),
         rating: rating ?? undefined,
         clear_rating: rating === null,
         reaction_tag: reaction ?? undefined,
@@ -78,6 +87,28 @@ export function EpisodeJournalModal({
           >
             <X className="h-4 w-4" />
           </button>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div>
+            <label className="mb-1.5 block text-xs font-medium text-zinc-400">Watched Date</label>
+            <input
+              type="date"
+              disabled={undated}
+              value={watchedDate}
+              onChange={(e) => setWatchedDate(e.target.value)}
+              className="w-full rounded-xl border border-white/10 bg-[#090A0F] px-3 py-1.5 text-xs text-white disabled:opacity-40"
+            />
+          </div>
+          <label className="flex items-end gap-2 pb-1.5 text-xs text-zinc-300 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={undated}
+              onChange={(e) => setUndated(e.target.checked)}
+              className="accent-amber-400"
+            />
+            Watched in the past (undated)
+          </label>
         </div>
 
         <div>

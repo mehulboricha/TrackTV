@@ -28,12 +28,16 @@ async def proxy_image(
         raise HTTPException(status_code=status, detail=str(exc)) from exc
 
     headers = {
-        "Cache-Control": "public, max-age=2592000, immutable",
+        "Cache-Control": "public, max-age=15120000, immutable",
         "ETag": f'"{file_key}"',
     }
     if dominant_hex:
         headers["X-TrackTV-Accent"] = dominant_hex
     if muted_hex:
         headers["X-TrackTV-Muted"] = muted_hex
+
+    inm = request.headers.get("If-None-Match", "")
+    if inm and file_key in inm:
+        return Response(status_code=304, headers=headers)
 
     return Response(content=webp_bytes, media_type="image/webp", headers=headers)

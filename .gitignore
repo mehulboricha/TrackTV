@@ -15,9 +15,14 @@ npm-debug.log*
 # Local runtime & secrets
 .env
 data/
+certs/
+.temp/
 *.db
 *.db-shm
 *.db-wal
+*.key
+*.pem
+*.crt
 
 # OS / IDE
 .DS_Store

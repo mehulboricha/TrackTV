@@ -17,6 +17,7 @@ from app.db.models import (
     MediaServerInventory,
     PersonCache,
     SeasonCache,
+    User,
     UserLibrary,
     WatchProvidersCache,
     ensure_utc,
@@ -29,6 +30,7 @@ from app.schemas.media import (
     CrewMember,
     EpisodeItem,
     ExternalIds,
+    HouseholdMemberEntry,
     LibraryEntryResponse,
     MediaDetailResponse,
     MediaSummary,
@@ -39,6 +41,7 @@ from app.schemas.media import (
     SeasonDetailResponse,
     SeasonSummary,
     SharedLibraryTitle,
+    TrailerVideo,
     TrendingResponse,
     WatchProviderCountry,
     WatchProviderItem,
@@ -79,7 +82,7 @@ TMDB_GENRES: dict[int, str] = {
     10768: "War & Politics",
 }
 
-APPEND_DETAIL_PARAMS = "credits,keywords,external_ids,recommendations,watch/providers"
+APPEND_DETAIL_PARAMS = "credits,keywords,external_ids,recommendations,watch/providers,videos"
 
 
 def _format_binge_duration(total_minutes: int) -> str:
@@ -640,9 +643,10 @@ class MediaService:
         tvdb_id = ext.get("tvdb_id")
         imdb_row = await cache_db.get(ImdbRating, imdb_id) if imdb_id else None
 
-        # Library entry & Media Server inventory
+        # Library entry, Household Social & Media Server inventory
         lib_entry = None
         in_media_server: list[str] = []
+        household_members: list[HouseholdMemberEntry] = []
         if user_id > 0:
             lib_stmt = select(UserLibrary).where(
                 UserLibrary.user_id == user_id,
@@ -661,6 +665,57 @@ class MediaService:
                 )
             ).scalars().all()
             in_media_server = sorted(set(inv_rows))
+
+            hh_rows = (
+                await db.execute(
+                    select(UserLibrary, User)
+                    .join(User, User.id == UserLibrary.user_id)
+                    .where(
+                        UserLibrary.tmdb_id == tmdb_id,
+                        UserLibrary.media_type == media_type,
+                        UserLibrary.user_id != user_id,
+                        User.is_active.is_(True),
+                    )
+                    .order_by(UserLibrary.updated_at.desc())
+                )
+            ).all()
+            household_members = [
+                HouseholdMemberEntry(
+                    user_id=u.id,
+                    username=u.username,
+                    display_name=u.display_name,
+                    avatar_color=u.avatar_color,
+                    status=ul.status,
+                    rating=ul.rating,
+                    updated_at=ensure_utc(ul.updated_at) or now,
+                )
+                for ul, u in hh_rows
+            ]
+
+        raw_videos = [
+            v
+            for v in ((payload.get("videos") or {}).get("results") or [])
+            if isinstance(v, dict)
+            and v.get("site") == "YouTube"
+            and v.get("key")
+            and v.get("type") in ("Trailer", "Teaser", "Clip")
+        ]
+        raw_videos.sort(
+            key=lambda v: (
+                0 if v.get("type") == "Trailer" else 1,
+                0 if v.get("official") else 1,
+            )
+        )
+        trailers = [
+            TrailerVideo(
+                key=str(v["key"]),
+                name=str(v.get("name") or "Trailer"),
+                site=str(v.get("site") or "YouTube"),
+                type=str(v.get("type") or "Trailer"),
+                official=bool(v.get("official", False)),
+            )
+            for v in raw_videos[:5]
+        ]
 
         # Adaptive accent colors from cached backdrop
         dominant_hex, muted_hex = await self.image_cache.get_accent_for_path(
@@ -705,6 +760,8 @@ class MediaService:
             accent=BackdropAccent(dominant_hex=dominant_hex, muted_hex=muted_hex),
             library_entry=lib_entry,
             in_media_server=in_media_server,
+            trailers=trailers,
+            household_members=household_members,
             cache_status=cache_status,  # type: ignore[arg-type]
             cached_at=ensure_utc(row.cached_at) or now,
             expires_at=ensure_utc(row.expires_at) or now,

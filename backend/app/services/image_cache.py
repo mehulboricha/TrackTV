@@ -5,15 +5,24 @@ import logging
 import os
 from pathlib import Path
 import re
+import shutil
 from typing import Optional
 import weakref
 
 from PIL import Image, ImageOps
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
-from app.db.models import ImageMeta, ensure_utc, utcnow
+from app.db.models import (
+    ImageMeta,
+    MediaCache,
+    PersonCache,
+    SeasonCache,
+    WatchProvidersCache,
+    ensure_utc,
+    utcnow,
+)
 from app.services.tmdb_client import TMDBClient
 
 logger = logging.getLogger(__name__)
@@ -101,6 +110,7 @@ class ImageCacheService:
         self.cache_dir = settings.image_cache_dir
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self._prune_lock = asyncio.Lock()
+        self._convert_semaphore = asyncio.Semaphore(2)
         self._image_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
 
     def _get_image_lock(self, file_key: str) -> asyncio.Lock:
@@ -125,6 +135,14 @@ class ImageCacheService:
     def _disk_path(self, file_key: str) -> Path:
         return self.cache_dir / file_key
 
+    async def _touch_access_throttled(self, cache_db: AsyncSession, meta: Optional[ImageMeta], now) -> None:
+        if meta is None:
+            return
+        last = ensure_utc(meta.last_accessed_at)
+        if last is None or (now - last) >= timedelta(hours=24):
+            meta.last_accessed_at = now
+            await cache_db.commit()
+
     async def get_or_fetch_webp(
         self, cache_db: AsyncSession, size: str, filename: str
     ) -> tuple[bytes, str, Optional[str], Optional[str]]:
@@ -138,16 +156,15 @@ class ImageCacheService:
             stat = disk_path.stat()
             age_seconds = now.timestamp() - stat.st_mtime
             if age_seconds < ttl_delta.total_seconds():
-                # Touch access time for LRU
-                os.utime(disk_path, None)
                 data = await asyncio.to_thread(disk_path.read_bytes)
                 meta = await cache_db.get(ImageMeta, file_key)
-                return (
-                    data,
-                    file_key,
-                    meta.dominant_hex if meta else None,
-                    meta.muted_hex if meta else None,
+                if meta is not None:
+                    await self._touch_access_throttled(cache_db, meta, now)
+                    return (data, file_key, meta.dominant_hex, meta.muted_hex)
+                dom_hex, mut_hex = await asyncio.to_thread(
+                    lambda b: _extract_cinema_accents(Image.open(BytesIO(b))), data
                 )
+                return (data, file_key, dom_hex, mut_hex)
 
         img_lock = self._get_image_lock(file_key)
         async with img_lock:
@@ -156,27 +173,27 @@ class ImageCacheService:
                 stat = disk_path.stat()
                 age_seconds = now.timestamp() - stat.st_mtime
                 if age_seconds < ttl_delta.total_seconds():
-                    os.utime(disk_path, None)
                     data = await asyncio.to_thread(disk_path.read_bytes)
                     meta = await cache_db.get(ImageMeta, file_key)
-                    return (
-                        data,
-                        file_key,
-                        meta.dominant_hex if meta else None,
-                        meta.muted_hex if meta else None,
+                    if meta is not None:
+                        await self._touch_access_throttled(cache_db, meta, now)
+                        return (data, file_key, meta.dominant_hex, meta.muted_hex)
+                    dom_hex, mut_hex = await asyncio.to_thread(
+                        lambda b: _extract_cinema_accents(Image.open(BytesIO(b))), data
                     )
+                    return (data, file_key, dom_hex, mut_hex)
 
             # Fetch from TMDB CDN via rate-limited + singleflight TMDBClient
             raw_bytes = await self.tmdb_client.fetch_image_bytes(size, clean_name)
             max_width = ALLOWED_IMAGE_SIZES[size]
-            webp_bytes, width, height, dominant_hex, muted_hex = await asyncio.to_thread(
-                _convert_to_webp_sync, raw_bytes, max_width
-            )
+            async with self._convert_semaphore:
+                webp_bytes, width, height, dominant_hex, muted_hex = await asyncio.to_thread(
+                    _convert_to_webp_sync, raw_bytes, max_width
+                )
 
-            # Write atomically via temp file
+            # Write temp file, commit ImageMeta first so fast-path never sees file before DB row
             tmp_path = disk_path.with_suffix(".webp.tmp")
             await asyncio.to_thread(tmp_path.write_bytes, webp_bytes)
-            await asyncio.to_thread(tmp_path.replace, disk_path)
 
             expires_at = now + ttl_delta
             existing_meta = await cache_db.get(ImageMeta, file_key)
@@ -190,6 +207,7 @@ class ImageCacheService:
                         height=height,
                         size_bytes=len(webp_bytes),
                         cached_at=now,
+                        last_accessed_at=now,
                         expires_at=expires_at,
                     )
                 )
@@ -200,8 +218,10 @@ class ImageCacheService:
                 existing_meta.height = height
                 existing_meta.size_bytes = len(webp_bytes)
                 existing_meta.cached_at = now
+                existing_meta.last_accessed_at = now
                 existing_meta.expires_at = expires_at
             await cache_db.commit()
+            await asyncio.to_thread(tmp_path.replace, disk_path)
 
         await self.enforce_lru_and_ttl(cache_db)
         return webp_bytes, file_key, dominant_hex, muted_hex
@@ -231,28 +251,29 @@ class ImageCacheService:
         return "#F59E0B", "#1E293B"
 
     async def enforce_lru_and_ttl(self, cache_db: Optional[AsyncSession] = None) -> int:
-        """Evict expired (>175d) or least-recently-used WebP files when exceeding max MB."""
+        """Evict expired (>175d) or least-recently-used WebP files using DB last_accessed_at."""
         async with self._prune_lock:
-            max_bytes = self.settings.image_cache_max_mb * 1024 * 1024
+            configured_bytes = self.settings.image_cache_max_mb * 1024 * 1024
             ttl_seconds = self.settings.image_cache_ttl_days * 86400
             now_ts = utcnow().timestamp()
 
-            def _scan() -> list[tuple[Path, float, float, int]]:
-                items: list[tuple[Path, float, float, int]] = []
+            def _scan() -> tuple[list[tuple[Path, float, int]], int]:
+                items: list[tuple[Path, float, int]] = []
                 for p in self.cache_dir.glob("*.webp"):
                     try:
                         st = p.stat()
-                        items.append((p, st.st_atime, st.st_mtime, st.st_size))
+                        items.append((p, st.st_mtime, st.st_size))
                     except OSError:
                         continue
-                return items
+                free_bytes = shutil.disk_usage(self.cache_dir).free
+                return items, free_bytes
 
-            entries = await asyncio.to_thread(_scan)
+            entries, free_bytes = await asyncio.to_thread(_scan)
             evicted_keys: list[str] = []
-            kept: list[tuple[Path, float, float, int]] = []
+            kept: list[tuple[Path, float, int]] = []
             total_bytes = 0
 
-            for path, atime, mtime, size in entries:
+            for path, mtime, size in entries:
                 if (now_ts - mtime) >= ttl_seconds:
                     try:
                         path.unlink(missing_ok=True)
@@ -260,13 +281,26 @@ class ImageCacheService:
                     except OSError:
                         pass
                 else:
-                    kept.append((path, atime, mtime, size))
+                    kept.append((path, mtime, size))
                     total_bytes += size
 
+            # Safety ceiling: never exceed 75% of available disk space + current cache footprint
+            max_bytes = min(configured_bytes, int(free_bytes * 0.75) + total_bytes)
+
             if total_bytes > max_bytes:
-                # Oldest access time first (LRU)
-                kept.sort(key=lambda item: item[1])
-                for path, _, _, size in kept:
+                access_map: dict[str, float] = {}
+                if cache_db is not None:
+                    rows = (
+                        await cache_db.execute(select(ImageMeta.file_key, ImageMeta.last_accessed_at))
+                    ).all()
+                    for fk, ldt in rows:
+                        dt = ensure_utc(ldt)
+                        if dt is not None:
+                            access_map[str(fk)] = dt.timestamp()
+
+                # Sort by DB last_accessed_at (fallback to mtime for untracked files)
+                kept.sort(key=lambda item: access_map.get(item[0].name, item[1]))
+                for path, _, size in kept:
                     if total_bytes <= max_bytes:
                         break
                     try:
@@ -277,13 +311,27 @@ class ImageCacheService:
                         continue
 
             if evicted_keys and cache_db is not None:
-                for key in evicted_keys:
-                    meta = await cache_db.get(ImageMeta, key)
-                    if meta:
-                        await cache_db.delete(meta)
+                await cache_db.execute(delete(ImageMeta).where(ImageMeta.file_key.in_(evicted_keys)))
                 await cache_db.commit()
 
             return len(evicted_keys)
+
+    async def run_cache_gc(self, cache_db: AsyncSession) -> dict[str, int]:
+        """Sweep expired (>175d) metadata and image cache entries across cache.db."""
+        now = utcnow()
+        img_evicted = await self.enforce_lru_and_ttl(cache_db)
+        sc_res = await cache_db.execute(delete(SeasonCache).where(SeasonCache.expires_at <= now))
+        wp_res = await cache_db.execute(delete(WatchProvidersCache).where(WatchProvidersCache.expires_at <= now))
+        pc_res = await cache_db.execute(delete(PersonCache).where(PersonCache.expires_at <= now))
+        mc_res = await cache_db.execute(delete(MediaCache).where(MediaCache.expires_at <= now))
+        await cache_db.commit()
+        return {
+            "images": img_evicted,
+            "seasons": int(sc_res.rowcount or 0),
+            "watch_providers": int(wp_res.rowcount or 0),
+            "people": int(pc_res.rowcount or 0),
+            "media": int(mc_res.rowcount or 0),
+        }
 
     async def disk_stats(self) -> dict[str, float | int]:
         def _calc() -> tuple[int, int]:

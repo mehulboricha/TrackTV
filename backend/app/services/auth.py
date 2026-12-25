@@ -1,3 +1,4 @@
+from collections import defaultdict
 import base64
 import hashlib
 import hmac
@@ -8,7 +9,7 @@ import secrets
 import time
 from typing import Optional
 
-from fastapi import Depends, HTTPException, Request, status
+from fastapi import Depends, HTTPException, Request, Response, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -93,10 +94,12 @@ def create_session_token(
     secret_key: bytes,
     ttl_days: int = 30,
     impersonated_by: Optional[int] = None,
+    token_version: int = 1,
 ) -> str:
     payload: dict = {
         "uid": user_id,
         "role": role,
+        "tv": token_version,
         "exp": int(time.time()) + ttl_days * 86400,
     }
     if impersonated_by is not None:
@@ -104,6 +107,69 @@ def create_session_token(
     body = _b64_encode(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
     sig = _b64_encode(hmac.new(secret_key, body.encode("ascii"), hashlib.sha256).digest())
     return f"{body}.{sig}"
+
+
+def is_https_request(request: Request) -> bool:
+    proto = request.headers.get("X-Forwarded-Proto", "").split(",")[0].strip().lower()
+    return request.url.scheme == "https" or proto == "https"
+
+
+def set_session_cookie(response: Response, request: Request, token: str, max_age_seconds: int) -> None:
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        samesite="lax",
+        secure=is_https_request(request),
+        max_age=max_age_seconds,
+        path="/",
+    )
+
+
+class LoginRateLimiter:
+    """In-memory per-IP and per-username brute-force protector for password/PIN logins."""
+
+    def __init__(self, max_failures: int = 5, window_seconds: int = 300) -> None:
+        self.max_failures = max_failures
+        self.window_seconds = window_seconds
+        self._failures: dict[str, list[float]] = defaultdict(list)
+        self._lockouts: dict[str, float] = {}
+
+    def _prune(self, key: str, now: float) -> None:
+        cutoff = now - self.window_seconds
+        self._failures[key] = [t for t in self._failures[key] if t >= cutoff]
+        if not self._failures[key]:
+            self._failures.pop(key, None)
+
+    def check_allowed(self, client_ip: str, username: str) -> None:
+        now = time.monotonic()
+        for key in (f"ip:{client_ip}", f"user:{client_ip}:{username}"):
+            until = self._lockouts.get(key, 0.0)
+            if until > now:
+                retry_after = max(1, int(until - now))
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail=f"Too many failed login attempts. Try again in {retry_after}s.",
+                    headers={"Retry-After": str(retry_after)},
+                )
+
+    def record_failure(self, client_ip: str, username: str) -> None:
+        now = time.monotonic()
+        for key in (f"ip:{client_ip}", f"user:{client_ip}:{username}"):
+            self._prune(key, now)
+            self._failures[key].append(now)
+            count = len(self._failures[key])
+            if count >= self.max_failures:
+                # Progressive lockout: 30s -> 60s -> 120s -> 300s cap
+                mult = min(4, count - self.max_failures)
+                self._lockouts[key] = now + min(300, 30 * (2**mult))
+
+    def clear(self, client_ip: str, username: str) -> None:
+        self._failures.pop(f"user:{client_ip}:{username}", None)
+        self._lockouts.pop(f"user:{client_ip}:{username}", None)
+
+
+login_rate_limiter = LoginRateLimiter()
 
 
 def verify_session_token(token: str, secret_key: bytes) -> Optional[dict]:
@@ -149,6 +215,8 @@ async def get_optional_user(
         return None
     user = (await db.execute(select(User).where(User.id == int(payload["uid"])))).scalar_one_or_none()
     if user is None or not user.is_active:
+        return None
+    if int(payload.get("tv", 1)) != int(getattr(user, "token_version", 1)):
         return None
     return user
 

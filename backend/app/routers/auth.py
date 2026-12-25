@@ -1,13 +1,15 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import AppSetting, User
+from app.db.models import AppSetting, User, utcnow
 from app.db.session import get_db
 from app.schemas.auth import (
+    InitialSetupRequest,
     LoginRequest,
     LoginResponse,
     PublicProfile,
+    SetupStatusResponse,
     UpdateMeRequest,
     UserResponse,
 )
@@ -17,6 +19,8 @@ from app.services.auth import (
     get_current_user,
     get_token_payload,
     hash_secret,
+    login_rate_limiter,
+    set_session_cookie,
     verify_secret,
 )
 
@@ -55,6 +59,53 @@ def to_user_response(
     )
 
 
+@router.get("/setup-status", response_model=SetupStatusResponse)
+async def get_setup_status(db: AsyncSession = Depends(get_db)) -> SetupStatusResponse:
+    count = int((await db.execute(select(func.count()).select_from(User))).scalar_one())
+    return SetupStatusResponse(needs_setup=(count == 0))
+
+
+@router.post("/setup", response_model=LoginResponse, status_code=status.HTTP_201_CREATED)
+async def initial_setup(
+    body: InitialSetupRequest,
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+) -> LoginResponse:
+    count = int((await db.execute(select(func.count()).select_from(User))).scalar_one())
+    if count > 0:
+        raise HTTPException(status_code=409, detail="Initial setup has already been completed")
+
+    admin = User(
+        username=body.username,
+        display_name=body.display_name.strip(),
+        avatar_color="#F59E0B",
+        password_hash=hash_secret(body.password),
+        pin_hash=hash_secret(body.pin) if body.pin else None,
+        role="admin",
+        is_active=True,
+        spoiler_shield=True,
+        preferred_country=body.preferred_country,
+        token_version=1,
+        created_at=utcnow(),
+    )
+    db.add(admin)
+    await db.commit()
+    await db.refresh(admin)
+
+    settings = request.app.state.settings
+    token = create_session_token(
+        user_id=admin.id,
+        role=admin.role,
+        secret_key=request.app.state.secret_key,
+        ttl_days=settings.session_ttl_days,
+        token_version=admin.token_version,
+    )
+    set_session_cookie(response, request, token, settings.session_ttl_days * 86400)
+    debug_mode = await get_debug_mode_flag(db)
+    return LoginResponse(user=to_user_response(admin, debug_mode=debug_mode), access_token=token)
+
+
 @router.get("/profiles", response_model=list[PublicProfile])
 async def list_public_profiles(db: AsyncSession = Depends(get_db)) -> list[PublicProfile]:
     rows = (
@@ -81,8 +132,12 @@ async def login(
     response: Response,
     db: AsyncSession = Depends(get_db),
 ) -> LoginResponse:
+    client_ip = request.client.host if request.client else "unknown"
+    login_rate_limiter.check_allowed(client_ip, body.username)
+
     user = (await db.execute(select(User).where(User.username == body.username))).scalar_one_or_none()
     if user is None or not user.is_active:
+        login_rate_limiter.record_failure(client_ip, body.username)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
 
     verified = False
@@ -95,31 +150,28 @@ async def login(
         verified = True
 
     if not verified:
+        login_rate_limiter.record_failure(client_ip, body.username)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
 
+    login_rate_limiter.clear(client_ip, body.username)
     settings = request.app.state.settings
     token = create_session_token(
         user_id=user.id,
         role=user.role,
         secret_key=request.app.state.secret_key,
         ttl_days=settings.session_ttl_days,
+        token_version=user.token_version,
     )
-    response.set_cookie(
-        key=SESSION_COOKIE_NAME,
-        value=token,
-        httponly=True,
-        samesite="lax",
-        max_age=settings.session_ttl_days * 86400,
-        path="/",
-    )
+    set_session_cookie(response, request, token, settings.session_ttl_days * 86400)
     debug_mode = await get_debug_mode_flag(db)
     return LoginResponse(user=to_user_response(user, debug_mode=debug_mode), access_token=token)
 
 
 @router.post("/logout", status_code=204)
-async def logout(response: Response) -> Response:
-    response.delete_cookie(key=SESSION_COOKIE_NAME, path="/")
-    return Response(status_code=204)
+async def logout() -> Response:
+    resp = Response(status_code=204)
+    resp.delete_cookie(key=SESSION_COOKIE_NAME, path="/")
+    return resp
 
 
 @router.get("/me", response_model=UserResponse)
@@ -165,15 +217,9 @@ async def stop_impersonate(
         role=admin_user.role,
         secret_key=request.app.state.secret_key,
         ttl_days=settings.session_ttl_days,
+        token_version=admin_user.token_version,
     )
-    response.set_cookie(
-        key=SESSION_COOKIE_NAME,
-        value=token,
-        httponly=True,
-        samesite="lax",
-        max_age=settings.session_ttl_days * 86400,
-        path="/",
-    )
+    set_session_cookie(response, request, token, settings.session_ttl_days * 86400)
     debug_mode = await get_debug_mode_flag(db)
     return LoginResponse(user=to_user_response(admin_user, debug_mode=debug_mode), access_token=token)
 
@@ -181,6 +227,8 @@ async def stop_impersonate(
 @router.patch("/me", response_model=UserResponse)
 async def update_me(
     body: UpdateMeRequest,
+    request: Request,
+    response: Response,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> UserResponse:
@@ -197,19 +245,36 @@ async def update_me(
     if body.spoiler_shield is not None:
         user.spoiler_shield = body.spoiler_shield
 
+    creds_changed = False
     if body.new_password is not None:
         if user.password_hash and not verify_secret(body.current_password or "", user.password_hash):
             raise HTTPException(status_code=400, detail="Current password is incorrect")
         user.password_hash = hash_secret(body.new_password)
+        creds_changed = True
 
     if body.new_pin is not None:
         user.pin_hash = hash_secret(body.new_pin)
+        creds_changed = True
     elif body.clear_pin:
         if not user.password_hash:
             raise HTTPException(status_code=400, detail="Cannot clear PIN when no password is set")
         user.pin_hash = None
+        creds_changed = True
+
+    if creds_changed:
+        user.token_version += 1
 
     await db.commit()
     await db.refresh(user)
+    if creds_changed:
+        settings = request.app.state.settings
+        token = create_session_token(
+            user_id=user.id,
+            role=user.role,
+            secret_key=request.app.state.secret_key,
+            ttl_days=settings.session_ttl_days,
+            token_version=user.token_version,
+        )
+        set_session_cookie(response, request, token, settings.session_ttl_days * 86400)
     debug_mode = await get_debug_mode_flag(db)
     return to_user_response(user, debug_mode=debug_mode)

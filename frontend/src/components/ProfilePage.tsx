@@ -1,6 +1,6 @@
-import { FormEvent, useState } from "react";
-import { Check, KeyRound, Lock, ShieldCheck, User as UserIcon } from "lucide-react";
-import { api, UserProfile } from "../api/client";
+import { FormEvent, useEffect, useState } from "react";
+import { Check, Download, KeyRound, Lock, ShieldCheck, User as UserIcon } from "lucide-react";
+import { api, CertStatus, UserProfile } from "../api/client";
 
 const AVATAR_COLORS = ["#F59E0B", "#38BDF8", "#A78BFA", "#34D399", "#FB7185", "#F97316"];
 const COUNTRIES = ["IN", "US", "GB", "CA", "AU", "DE", "JP"];
@@ -20,6 +20,11 @@ export function ProfilePage({ user, onUpdated }: ProfilePageProps) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
+  const [certInfo, setCertInfo] = useState<CertStatus | null>(null);
+
+  useEffect(() => {
+    api.certInfo().then(setCertInfo).catch(() => {});
+  }, []);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -181,6 +186,80 @@ export function ProfilePage({ user, onUpdated }: ProfilePageProps) {
           </button>
         </div>
       </form>
+
+      {/* Install & Trust HTTPS Certificate (All Users) */}
+      <div className="rounded-2xl border border-white/10 bg-[#11141D] p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="flex items-center gap-2 text-base font-semibold text-white">
+              <ShieldCheck className="h-4 w-4 text-emerald-400" />
+              Install &amp; Trust HTTPS Certificate
+            </h2>
+            <p className="mt-0.5 text-xs text-zinc-400">
+              Trust the TrackTV Local Root CA once per device to unlock installable PWA, offline caching, and zero browser warnings on port{" "}
+              <span className="font-mono-tech text-amber-300">{certInfo?.https_port ?? 4568}</span>.
+            </p>
+          </div>
+          {certInfo?.ca_exists ? (
+            <div className="flex flex-wrap gap-2">
+              <a
+                href="/api/certs/ca.crt"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-400 px-3.5 py-2 text-xs font-semibold text-zinc-950 hover:bg-emerald-300"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Download Root CA (.crt)
+              </a>
+              <a
+                href="/api/certs/tracktv-ca.mobileconfig"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.04] px-3.5 py-2 text-xs font-semibold text-zinc-200 hover:border-amber-400/40"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Apple Profile (.mobileconfig)
+              </a>
+            </div>
+          ) : (
+            <span className="rounded-xl border border-white/10 px-3 py-1.5 text-xs text-zinc-400">
+              Not generated yet (ask an Admin)
+            </span>
+          )}
+        </div>
+
+        {certInfo?.ca_fingerprint_sha256 && (
+          <div className="rounded-xl border border-white/[0.06] bg-[#090A0F] px-3.5 py-2 text-[11px] text-zinc-400">
+            <span className="text-zinc-500">Root CA SHA-256: </span>
+            <code className="font-mono-tech break-all text-emerald-300">{certInfo.ca_fingerprint_sha256}</code>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 gap-3 text-xs text-zinc-400 sm:grid-cols-2">
+          <div className="rounded-xl border border-white/[0.06] bg-[#090A0F] p-3">
+            <div className="font-semibold text-zinc-200">iOS / iPadOS</div>
+            <p className="mt-1">
+              Download <code className="font-mono-tech text-zinc-300">.mobileconfig</code> → Settings → Profile Downloaded → Install →{" "}
+              <strong className="text-zinc-200">General → About → Certificate Trust Settings</strong> → Enable full trust.
+            </p>
+          </div>
+          <div className="rounded-xl border border-white/[0.06] bg-[#090A0F] p-3">
+            <div className="font-semibold text-zinc-200">macOS</div>
+            <p className="mt-1">
+              Double-click <code className="font-mono-tech text-zinc-300">tracktv-ca.crt</code> → Keychain Access (System) → Get Info → Trust →{" "}
+              <strong className="text-zinc-200">Always Trust</strong>.
+            </p>
+          </div>
+          <div className="rounded-xl border border-white/[0.06] bg-[#090A0F] p-3">
+            <div className="font-semibold text-zinc-200">Android</div>
+            <p className="mt-1">
+              Settings → Security → Encryption &amp; credentials → Install a certificate → <strong className="text-zinc-200">CA certificate</strong> → select <code className="font-mono-tech text-zinc-300">tracktv-ca.crt</code>.
+            </p>
+          </div>
+          <div className="rounded-xl border border-white/[0.06] bg-[#090A0F] p-3">
+            <div className="font-semibold text-zinc-200">Windows / Linux &amp; Firefox</div>
+            <p className="mt-1">
+              Windows: <code className="font-mono-tech text-zinc-300">certmgr.msc</code> → Trusted Root Certification Authorities. Firefox: Settings → Privacy &amp; Security → View Certificates → Authorities → Import.
+            </p>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

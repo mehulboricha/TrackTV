@@ -1,6 +1,10 @@
 # TrackTV
 
-**TrackTV** is a self-hosted, privacy-first TV show, movie, miniseries, and anime tracker inspired by TV Time—engineered for low-memory **Raspberry Pi 4 (`linux/arm64`)** and **Apple Silicon macOS (`arm64`)** deployments with zero-waste TMDB caching, multi-user household profiles, and a local TF-IDF recommendation engine.
+[![TrackTV CI](https://github.com/mehulboricha/TrackTV/actions/workflows/ci.yml/badge.svg)](https://github.com/mehulboricha/TrackTV/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-amber.svg)](LICENSE)
+![Platform](https://img.shields.io/badge/Platform-ARM64%20%7C%20AMD64-0ea5e9)
+
+**TrackTV** is a self-hosted, privacy-first TV show, movie, miniseries, and anime tracker inspired by TV Time—engineered for low-memory **Raspberry Pi 4 (`linux/arm64`)** and **Apple Silicon macOS (`arm64`)** deployments with zero-waste TMDB caching, built-in LAN HTTPS (`4568`), offline-capable PWA, multi-user household profiles, and an adaptive local TF-IDF recommendation engine.
 
 ---
 
@@ -75,11 +79,17 @@ docker-compose up -d --build
 
 Open **`http://localhost:4567`** (or `http://<raspberry-pi-ip>:4567`).
 
-### 3. Default Admin Login
-- **Username:** `tracktv`
-- **Password:** `tracktv`
+### 3. First-Run Setup Wizard
+On a fresh install, TrackTV launches a **First-Run Setup Wizard** to create your private administrator profile (or set `ADMIN_INITIAL_PASSWORD` in `.env` for headless deployments).
 
-> Change the default password after signing in via **Profile & Security**, and create individual member/admin profiles under **Admin Controls**.
+### 4. Built-In LAN HTTPS (Port `4568`) & Installable PWA
+1. Sign in as Admin and open **Admin Controls → HTTPS & Local CA Certificates**.
+2. Enter your LAN IP / `.local` hostname / Tailscale domain and click **Generate HTTPS Certificate**.
+3. On any household device, open **Profile & Security → Install & Trust HTTPS Certificate** (or the link on the login screen) to download `tracktv-ca.crt` or the one-tap Apple `.mobileconfig` profile.
+4. Access TrackTV at **`https://<your-host>:4568`** to unlock full PWA installation, App Badging, and offline check-in queueing!
+
+### 5. LAN-Only Resilience
+When your Internet (WAN) goes down while your LAN stays up, TrackTV automatically switches to **Local-Only Mode**—keeping your Library, Up Next, Check-Ins, Stats, Calendar, Lists, and local Jellyfin/Plex/Emby scrobbling 100% functional, while pausing background syncs cleanly until Internet returns.
 
 ---
 
@@ -97,7 +107,11 @@ TrackTV separates permanent user state from re-fetchable caches across two volum
 | Variable | Default | Description |
 | --- | --- | --- |
 | `TMDB_API_KEY` | *(empty)* | TMDB v3 API key or v4 Bearer token |
-| `PORT` | `4567` | Host & container port |
+| `PORT` | `4567` | Host & container HTTP port |
+| `HTTPS_PORT` | `4568` | Built-in LAN HTTPS port |
+| `ADMIN_INITIAL_PASSWORD` | *(empty)* | Optional headless initial admin password (skips Setup Wizard) |
+| `BACKUP_RETENTION_COUNT` | `14` | Number of nightly gzipped SQLite snapshots kept in `/data/config/backups/` |
+| `PUID` / `PGID` | `1000` | Non-root container UID/GID |
 | `TMDB_RATE_LIMIT_RPS` | `10` | Max outbound TMDB requests per second |
 | `DEFAULT_COUNTRY` | `IN` | Default ISO 3166-1 country for OTT Watch Providers |
 | `TZ` | `Asia/Kolkata` | Local timezone for release calendar, `.ics`, and nightly cron jobs |
@@ -145,6 +159,8 @@ See [AGENTS.md](AGENTS.md) for the complete, living architectural specification 
 
 ---
 
-## License
+## Attribution & License
 
-[MIT](LICENSE)
+- **TMDB:** This product uses the TMDB API but is not endorsed or certified by TMDB. Artwork and metadata are provided by [The Movie Database (TMDB)](https://www.themoviedb.org/).
+- **IMDb:** Ratings dataset courtesy of [IMDb Non-Commercial Datasets](https://developer.imdb.com/non-commercial-datasets/).
+- **License:** [MIT](LICENSE) — see [SECURITY.md](SECURITY.md), [CONTRIBUTING.md](CONTRIBUTING.md), and [CHANGELOG.md](CHANGELOG.md).

@@ -102,6 +102,16 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
   const [activePersonId, setActivePersonId] = useState<number | null>(null);
   const [priorWatchPrompt, setPriorWatchPrompt] = useState<PriorWatchPrompt | null>(null);
   const [applyingPriorWatch, setApplyingPriorWatch] = useState(false);
+  const [trailerKey, setTrailerKey] = useState<string | null>(null);
+  const [arrStatus, setArrStatus] = useState<{ configured: boolean; provider: string | null }>({
+    configured: false,
+    provider: null,
+  });
+  const [requestingArr, setRequestingArr] = useState(false);
+
+  useEffect(() => {
+    api.arrStatus().then((s) => setArrStatus({ configured: s.configured, provider: s.provider })).catch(() => {});
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -203,6 +213,7 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
   const upsertTitleMeta = useCallback(
     async (patch: {
       status?: LibraryStatus;
+      include_specials?: boolean;
       rating?: number;
       clear_rating?: boolean;
       reaction_tag?: ReactionTag;
@@ -240,21 +251,25 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
   );
   const canMarkTvCompleted = isTvEndedOrCanceled && allRegularSeasonsWatched;
 
+  const markSignalRef = useRef({ detail, canMarkTvCompleted, upsertTitleMeta });
+  markSignalRef.current = { detail, canMarkTvCompleted, upsertTitleMeta };
+
   useEffect(() => {
-    if (markSignal === 0 || !detail) return;
+    const cur = markSignalRef.current;
+    if (markSignal === 0 || !cur.detail) return;
     let nextStatus: LibraryStatus;
-    if (detail.media_type === "movie") {
-      nextStatus = detail.library_entry?.status === "Completed" ? "Watching" : "Completed";
-    } else if (detail.library_entry?.status === "Completed") {
+    if (cur.detail.media_type === "movie") {
+      nextStatus = cur.detail.library_entry?.status === "Completed" ? "Watching" : "Completed";
+    } else if (cur.detail.library_entry?.status === "Completed") {
       nextStatus = "Watching";
-    } else if (detail.library_entry?.status === "Watching" && canMarkTvCompleted) {
+    } else if (cur.detail.library_entry?.status === "Watching" && cur.canMarkTvCompleted) {
       nextStatus = "Completed";
-    } else if (detail.library_entry?.status === "Watching") {
+    } else if (cur.detail.library_entry?.status === "Watching") {
       nextStatus = "Plan to Watch";
     } else {
       nextStatus = "Watching";
     }
-    void upsertTitleMeta({ status: nextStatus });
+    void cur.upsertTitleMeta({ status: nextStatus });
   }, [markSignal]);
 
   const handleRemoveLibrary = async () => {
@@ -635,6 +650,39 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
                     </div>
                   ))}
 
+                {detail.trailers && detail.trailers.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setTrailerKey(detail.trailers![0].key)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-rose-400/35 bg-rose-500/15 px-3 py-1.5 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/25"
+                  >
+                    <Play className="h-3.5 w-3.5 fill-rose-300 text-rose-300" />
+                    Watch Trailer
+                  </button>
+                )}
+
+                {arrStatus.configured && (
+                  <button
+                    type="button"
+                    disabled={requestingArr}
+                    onClick={async () => {
+                      setRequestingArr(true);
+                      try {
+                        await api.requestMediaViaArr(detail.media_type, detail.tmdb_id, detail.title);
+                        showToast(`Requested via ${arrStatus.provider}`);
+                      } catch (err) {
+                        showToast(err instanceof Error ? err.message : "Request failed");
+                      } finally {
+                        setRequestingArr(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-sky-400/35 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-200 transition hover:bg-sky-500/25 disabled:opacity-60"
+                  >
+                    <Zap className="h-3.5 w-3.5" />
+                    {requestingArr ? "Requesting..." : `Request (${arrStatus.provider})`}
+                  </button>
+                )}
+
                 {lists.length > 0 && (
                   <div className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-2.5 py-1 text-xs">
                     <ListPlus className="h-3.5 w-3.5 text-amber-400" />
@@ -708,6 +756,17 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
                       </button>
                     );
                   })}
+                  {detail.media_type === "tv" && detail.library_entry && (
+                    <label className="ml-2 flex items-center gap-1.5 text-xs text-zinc-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(detail.library_entry.include_specials)}
+                        onChange={(e) => void upsertTitleMeta({ include_specials: e.target.checked })}
+                        className="accent-amber-400"
+                      />
+                      Include Specials (S00)
+                    </label>
+                  )}
                   {detail.library_entry && (
                     <button
                       disabled={savingLib}
@@ -1360,6 +1419,65 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
                   Cancel
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+      {detail.household_members && detail.household_members.length > 0 && (
+        <section className="mx-auto mt-8 max-w-7xl px-4 sm:px-6">
+          <div className="rounded-2xl border border-white/10 bg-[#11141D] p-4">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+              Also in Household
+            </h3>
+            <div className="mt-3 flex flex-wrap gap-3">
+              {detail.household_members.map((m) => (
+                <div
+                  key={m.user_id}
+                  className="flex items-center gap-2.5 rounded-xl border border-white/[0.07] bg-[#090A0F] px-3 py-2 text-xs"
+                >
+                  <div
+                    className="flex h-7 w-7 items-center justify-center rounded-full text-[11px] font-bold text-zinc-950"
+                    style={{ backgroundColor: m.avatar_color }}
+                  >
+                    {m.display_name.slice(0, 2).toUpperCase()}
+                  </div>
+                  <div>
+                    <div className="font-semibold text-zinc-200">{m.display_name}</div>
+                    <div className="text-[11px] text-zinc-400">
+                      {m.status}
+                      {m.rating ? ` · ★ ${m.rating.toFixed(1)}` : ""}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
+      {trailerKey && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4"
+          onClick={() => setTrailerKey(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative w-full max-w-4xl overflow-hidden rounded-2xl border border-white/15 bg-black shadow-2xl"
+          >
+            <button
+              type="button"
+              onClick={() => setTrailerKey(null)}
+              className="absolute right-3 top-3 z-10 rounded-full bg-black/70 p-2 text-zinc-200 hover:bg-black hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+            <div className="aspect-video w-full">
+              <iframe
+                src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(trailerKey)}?autoplay=1`}
+                title="Trailer"
+                allow="autoplay; encrypted-media; picture-in-picture"
+                allowFullScreen
+                className="h-full w-full"
+              />
             </div>
           </div>
         </div>

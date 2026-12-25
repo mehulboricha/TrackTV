@@ -2,13 +2,17 @@ import { FormEvent, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
   AlertTriangle,
+  Archive,
   Check,
   Database,
   Edit3,
+  ExternalLink,
   Eye,
   KeyRound,
+  Lock,
   Plus,
   RefreshCw,
+  RotateCcw,
   Shield,
   ShieldAlert,
   Trash2,
@@ -18,7 +22,14 @@ import {
   UserX,
   X,
 } from "lucide-react";
-import { AdminUserSummary, api, SyncStatusResponse, UserProfile } from "../api/client";
+import {
+  AdminUserSummary,
+  api,
+  BackupFileSummary,
+  CertStatus,
+  SyncStatusResponse,
+  UserProfile,
+} from "../api/client";
 
 const AVATAR_COLORS = ["#F59E0B", "#38BDF8", "#A78BFA", "#34D399", "#FB7185", "#F97316"];
 const COUNTRIES = ["IN", "US", "GB", "CA", "AU", "DE", "JP"];
@@ -40,6 +51,16 @@ export function AdminPage({ currentUser, onUserUpdated, onImpersonated }: AdminP
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+
+  // HTTPS & Certificates
+  const [certStatus, setCertStatus] = useState<CertStatus | null>(null);
+  const [sanInput, setSanInput] = useState(() => window.location.hostname || "tracktv.local");
+  const [generatingCert, setGeneratingCert] = useState(false);
+
+  // Rolling Backups
+  const [backups, setBackups] = useState<BackupFileSummary[]>([]);
+  const [backingUp, setBackingUp] = useState(false);
+  const [restoringFile, setRestoringFile] = useState<string | null>(null);
 
   // Create User form
   const [showCreate, setShowCreate] = useState(false);
@@ -81,6 +102,14 @@ export function AdminPage({ currentUser, onUserUpdated, onImpersonated }: AdminP
     loadUsers();
     api.syncStatus().then(setSyncStatus).catch(() => {});
     api.adminSettings().then((s) => setDebugMode(s.debug_mode)).catch(() => {});
+    api
+      .certStatus()
+      .then((cs) => {
+        setCertStatus(cs);
+        if (cs.sans.length > 0) setSanInput(cs.sans.join(", "));
+      })
+      .catch(() => {});
+    api.rollingBackups().then(setBackups).catch(() => {});
   }, []);
 
   const toggleDebugMode = async () => {
@@ -436,6 +465,181 @@ export function AdminPage({ currentUser, onUserUpdated, onImpersonated }: AdminP
             </button>
           </div>
         </div>
+      </div>
+
+      {/* HTTPS & Local CA Certificates */}
+      <div className="rounded-2xl border border-white/10 bg-[#11141D] p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="flex items-center gap-2 text-base font-semibold text-white">
+              <Lock className="h-4 w-4 text-emerald-400" />
+              HTTPS &amp; Local CA Certificates (Port {certStatus?.https_port ?? 4568})
+            </h2>
+            <p className="mt-0.5 text-xs text-zinc-400">
+              Status:{" "}
+              <span className={certStatus?.https_active ? "font-semibold text-emerald-300" : "text-zinc-400"}>
+                {certStatus?.https_active ? `Active on https://*:${certStatus.https_port}` : "Inactive (no certificate generated)"}
+              </span>
+              {certStatus?.expires_at && ` · Leaf expires ${new Date(certStatus.expires_at).toLocaleDateString()}`}
+            </p>
+          </div>
+          {certStatus?.https_active && (
+            <a
+              href={`https://${window.location.hostname}:${certStatus.https_port}`}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/40 bg-emerald-400/15 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-400/25"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              Open HTTPS (:{certStatus.https_port})
+            </a>
+          )}
+        </div>
+
+        <div className="space-y-2">
+          <label className="text-xs font-medium text-zinc-400">
+            LAN Hostnames, URLs, or IPs (comma-separated — <code className="font-mono-tech">localhost</code> &amp;{" "}
+            <code className="font-mono-tech">127.0.0.1</code> are always included)
+          </label>
+          <input
+            value={sanInput}
+            onChange={(e) => setSanInput(e.target.value)}
+            placeholder="192.168.1.50, tracktv.local, pi.tailnet.ts.net"
+            className="w-full rounded-xl border border-white/10 bg-[#090A0F] px-3.5 py-2 text-xs text-white focus:border-amber-400/60 focus:outline-none"
+          />
+          {certStatus?.fingerprint_sha256 && (
+            <p className="text-[11px] text-zinc-500">
+              Leaf SHA-256: <code className="font-mono-tech text-zinc-300">{certStatus.fingerprint_sha256}</code>
+            </p>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            disabled={generatingCert}
+            onClick={async () => {
+              setGeneratingCert(true);
+              try {
+                const hosts = sanInput.split(/[\s,]+/).filter(Boolean);
+                const res = await api.generateCerts(hosts, false);
+                setCertStatus(res);
+                setSanInput(res.sans.join(", "));
+                notify("HTTPS certificate generated and listener active on port " + res.https_port);
+              } catch (err) {
+                setError(err instanceof Error ? err.message : "Certificate generation failed");
+              } finally {
+                setGeneratingCert(false);
+              }
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-amber-300 disabled:opacity-60"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${generatingCert ? "animate-spin" : ""}`} />
+            {certStatus?.server_exists ? "Regenerate Leaf Certificate" : "Generate HTTPS Certificate"}
+          </button>
+
+          {certStatus?.ca_exists && (
+            <button
+              type="button"
+              disabled={generatingCert}
+              onClick={async () => {
+                if (!window.confirm("Rotate Root CA? All devices will need to re-trust the new Root CA certificate.")) return;
+                setGeneratingCert(true);
+                try {
+                  const hosts = sanInput.split(/[\s,]+/).filter(Boolean);
+                  const res = await api.generateCerts(hosts, true);
+                  setCertStatus(res);
+                  notify("Root CA rotated and HTTPS listener reloaded");
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : "Root CA rotation failed");
+                } finally {
+                  setGeneratingCert(false);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs font-semibold text-rose-300 hover:bg-rose-500/20"
+            >
+              <ShieldAlert className="h-3.5 w-3.5" />
+              Rotate Root CA
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Rolling Backups & Restore */}
+      <div className="rounded-2xl border border-white/10 bg-[#11141D] p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="flex items-center gap-2 text-base font-semibold text-white">
+              <Archive className="h-4 w-4 text-sky-400" />
+              Rolling SQLite Backups &amp; One-Click Restore
+            </h2>
+            <p className="mt-0.5 text-xs text-zinc-400">
+              Nightly compressed snapshots in <code className="font-mono-tech">/data/config/backups/</code>. Restoring automatically takes a pre-restore safety snapshot first.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={backingUp}
+            onClick={async () => {
+              setBackingUp(true);
+              try {
+                await api.runRollingBackup();
+                setBackups(await api.rollingBackups());
+                notify("Rolling snapshot created");
+              } catch (err) {
+                setError(err instanceof Error ? err.message : "Backup failed");
+              } finally {
+                setBackingUp(false);
+              }
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.04] px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:border-amber-400/50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${backingUp ? "animate-spin" : ""}`} />
+            Snapshot Now
+          </button>
+        </div>
+
+        {backups.length === 0 ? (
+          <p className="text-xs text-zinc-500">No rolling snapshots yet — click Snapshot Now or wait for the nightly 03:45 job.</p>
+        ) : (
+          <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+            {backups.map((b) => (
+              <div
+                key={b.filename}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.06] bg-[#090A0F] px-3.5 py-2 text-xs"
+              >
+                <div>
+                  <span className="font-mono-tech text-zinc-200">{b.filename}</span>
+                  <span className="ml-2 text-zinc-500">
+                    ({(b.size_bytes / 1024).toFixed(1)} KB · {new Date(b.created_at).toLocaleString()})
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={restoringFile === b.filename}
+                  onClick={async () => {
+                    if (!window.confirm(`Restore database from ${b.filename}? A safety snapshot of the current DB will be saved first.`)) return;
+                    setRestoringFile(b.filename);
+                    try {
+                      const res = await api.restoreRollingBackup(b.filename);
+                      notify(`Restored from ${res.restored_from} (safety: ${res.pre_restore_snapshot})`);
+                      loadUsers();
+                      setBackups(await api.rollingBackups());
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : "Restore failed");
+                    } finally {
+                      setRestoringFile(null);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-amber-400/35 bg-amber-400/10 px-2.5 py-1 text-[11px] font-semibold text-amber-300 hover:bg-amber-400/20"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  {restoringFile === b.filename ? "Restoring..." : "Restore"}
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* User List */}

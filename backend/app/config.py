@@ -15,7 +15,7 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "TrackTV"
-    app_version: str = "1.0.0"
+    app_version: str = "2.0.0"
 
     tmdb_api_key: str = ""
     tmdb_base_url: str = "https://api.themoviedb.org/3"
@@ -37,6 +37,9 @@ class Settings(BaseSettings):
     cache_dir: Optional[Path] = None
     static_dir: Path = Path("/app/static")
     secret_key: str = ""
+    admin_initial_password: str = ""
+    https_port: int = Field(default=4568, ge=1, le=65535)
+    backup_retention_count: int = Field(default=14, ge=1, le=90)
     session_ttl_days: int = Field(default=30, ge=1, le=365)
     log_level: str = "INFO"
 
@@ -68,6 +71,14 @@ class Settings(BaseSettings):
     @property
     def imports_dir(self) -> Path:
         return self.resolved_config_dir / "imports"
+
+    @property
+    def certs_dir(self) -> Path:
+        return self.resolved_config_dir / "certs"
+
+    @property
+    def backups_dir(self) -> Path:
+        return self.resolved_config_dir / "backups"
 
     @property
     def secret_key_path(self) -> Path:

@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import EpisodeLog, MediaCache, RewatchCycle, UserLibrary, ensure_utc
-from app.schemas.phase3 import (
+from app.schemas.stats import (
     HeatmapDay,
     StatsBreakdownItem,
     StatsOverviewResponse,
@@ -59,11 +59,13 @@ async def compute_stats_overview(
     ).scalars().all() if all_tids else []
     mc_map = {(m.tmdb_id, m.media_type): json.loads(m.payload_json) for m in mc_rows}
 
-    # Filter logs & completed movie cycles by year if specified
+    # Filter logs & completed movie cycles by year if specified (undated logs included in All Time)
     filtered_logs: list[EpisodeLog] = []
     for e in logs:
         dt = ensure_utc(e.watched_at)
         if dt is None:
+            if year is None:
+                filtered_logs.append(e)
             continue
         local_dt = dt.astimezone(tz)
         if year is None or local_dt.year == year:
@@ -120,8 +122,9 @@ async def compute_stats_overview(
         episode_minutes += avg_rt
         show_ep_counts[e.tmdb_id] = show_ep_counts.get(e.tmdb_id, 0) + 1
 
-        d_str = ensure_utc(e.watched_at).astimezone(tz).date().isoformat()
-        activity_dates[d_str] = activity_dates.get(d_str, 0) + 1
+        if e.watched_at is not None:
+            d_str = ensure_utc(e.watched_at).astimezone(tz).date().isoformat()
+            activity_dates[d_str] = activity_dates.get(d_str, 0) + 1
         if e.reaction_tag:
             reaction_counts[e.reaction_tag] = reaction_counts.get(e.reaction_tag, 0) + 1
 

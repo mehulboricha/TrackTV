@@ -195,6 +195,7 @@ async def upsert_library_entry(
             title=title,
             poster_path=body.poster_path,
             status=body.status or "Plan to Watch",
+            include_specials=bool(body.include_specials) if body.include_specials is not None else False,
             rating=round(body.rating * 2) / 2 if body.rating is not None else None,
             reaction_tag=body.reaction_tag,
             notes=body.notes,
@@ -205,6 +206,8 @@ async def upsert_library_entry(
     else:
         if body.status is not None:
             existing.status = body.status
+        if body.include_specials is not None:
+            existing.include_specials = body.include_specials
         if body.title:
             existing.title = body.title
         if body.poster_path is not None:

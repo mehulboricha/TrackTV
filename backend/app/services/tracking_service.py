@@ -1,9 +1,9 @@
-from datetime import date
+from datetime import date, datetime
 import json
 import logging
 from typing import Optional
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import (
@@ -15,6 +15,7 @@ from app.db.models import (
     SeasonCache,
     User,
     UserLibrary,
+    ensure_utc,
     utcnow,
 )
 from app.schemas.media import MediaType
@@ -35,12 +36,19 @@ from app.schemas.tracking import (
     ShowProgressResponse,
     UpNextItem,
     UpNextQueueResponse,
+    WaitingForSeasonItem,
 )
 from app.services.media_service import MediaService
 
 logger = logging.getLogger(__name__)
 
 ENDED_TV_STATUSES = frozenset({"Ended", "Canceled"})
+
+
+def _resolve_watched_at(watched_at: Optional[datetime], undated: bool) -> Optional[datetime]:
+    if undated:
+        return None
+    return ensure_utc(watched_at) or utcnow()
 
 
 class TrackingService:
@@ -336,7 +344,7 @@ class TrackingService:
                 tmdb_id=req.tmdb_id,
                 season_number=req.season_number,
                 episode_number=req.episode_number,
-                watched_at=utcnow(),
+                watched_at=_resolve_watched_at(req.watched_at, req.undated),
                 rewatch_number=rewatch_num,
                 rating=req.rating,
                 reaction_tag=req.reaction_tag,
@@ -345,6 +353,10 @@ class TrackingService:
             )
             db.add(log)
         else:
+            if req.undated:
+                log.watched_at = None
+            elif req.watched_at is not None:
+                log.watched_at = ensure_utc(req.watched_at)
             if req.rating is not None:
                 log.rating = req.rating
             if req.reaction_tag is not None:
@@ -414,10 +426,14 @@ class TrackingService:
                 tmdb_id=req.tmdb_id,
                 season_number=req.season_number,
                 episode_number=req.episode_number,
-                watched_at=utcnow(),
+                watched_at=None if req.clear_watched_at else (ensure_utc(req.watched_at) or utcnow()),
                 rewatch_number=rewatch_num,
             )
             db.add(log)
+        elif req.clear_watched_at:
+            log.watched_at = None
+        elif req.watched_at is not None:
+            log.watched_at = ensure_utc(req.watched_at)
 
         if req.clear_rating:
             log.rating = None
@@ -477,7 +493,7 @@ class TrackingService:
                 )
             ).scalars().all()
         )
-        now = utcnow()
+        watched_ts = _resolve_watched_at(req.watched_at, req.undated)
         for ep in episodes:
             ep_num = int(ep["episode_number"])
             if ep_num not in existing_eps:
@@ -487,7 +503,7 @@ class TrackingService:
                         tmdb_id=req.tmdb_id,
                         season_number=req.season_number,
                         episode_number=ep_num,
-                        watched_at=now,
+                        watched_at=watched_ts,
                         rewatch_number=rewatch_num,
                     )
                 )
@@ -515,7 +531,7 @@ class TrackingService:
             )
         ).all()
         existing_set = {(r[0], r[1]) for r in existing_rows}
-        now = utcnow()
+        watched_ts = _resolve_watched_at(req.watched_at, req.undated)
 
         for s in seasons:
             s_num = int(s["season_number"])
@@ -535,7 +551,7 @@ class TrackingService:
                             tmdb_id=req.tmdb_id,
                             season_number=s_num,
                             episode_number=ep_num,
-                            watched_at=now,
+                            watched_at=watched_ts,
                             rewatch_number=rewatch_num,
                         )
                     )
@@ -629,54 +645,89 @@ class TrackingService:
         today = date.today()
         today_iso = today.isoformat()
         items: list[UpNextItem] = []
+        waiting_for_season: list[WaitingForSeasonItem] = []
+
+        if not libs:
+            return UpNextQueueResponse(items=[], waiting_for_season=[], spoiler_shield=user.spoiler_shield)
+
+        # Batch-load EpisodeLogs for all Watching shows (eliminates N+1)
+        lib_tids = [lib.tmdb_id for lib in libs]
+        all_log_rows = (
+            await db.execute(
+                select(
+                    EpisodeLog.tmdb_id,
+                    EpisodeLog.rewatch_number,
+                    EpisodeLog.season_number,
+                    EpisodeLog.episode_number,
+                ).where(
+                    EpisodeLog.user_id == user.id,
+                    EpisodeLog.tmdb_id.in_(lib_tids),
+                )
+            )
+        ).all()
+        logs_by_show_rw: dict[tuple[int, int], set[tuple[int, int]]] = {}
+        for tid, rw, s_num, ep_num in all_log_rows:
+            logs_by_show_rw.setdefault((int(tid), int(rw)), set()).add((int(s_num), int(ep_num)))
 
         for lib in libs:
-            payload, seasons = await self._regular_seasons_from_cache(db, cache_db, lib.tmdb_id)
-            if not payload or not seasons:
+            payload, reg_seasons = await self._regular_seasons_from_cache(db, cache_db, lib.tmdb_id)
+            if not payload or not reg_seasons:
                 continue
 
+            min_season = 0 if getattr(lib, "include_specials", False) else 1
+            seasons = [
+                s
+                for s in (payload.get("seasons") or [])
+                if isinstance(s, dict)
+                and int(s.get("season_number") or 0) >= min_season
+                and int(s.get("episode_count") or 0) > 0
+            ]
+            seasons.sort(key=lambda s: int(s["season_number"]))
             total_episodes = sum(int(s.get("episode_count") or 0) for s in seasons)
             if total_episodes <= 0:
                 continue
 
-            watched_rows = (
-                await db.execute(
-                    select(EpisodeLog.season_number, EpisodeLog.episode_number).where(
-                        EpisodeLog.user_id == user.id,
-                        EpisodeLog.tmdb_id == lib.tmdb_id,
-                        EpisodeLog.rewatch_number == lib.current_rewatch,
-                        EpisodeLog.season_number >= 1,
-                    )
-                )
-            ).all()
-            watched_set = {(int(r[0]), int(r[1])) for r in watched_rows}
+            raw_watched = logs_by_show_rw.get((lib.tmdb_id, lib.current_rewatch), set())
+            watched_set = {(s_n, e_n) for s_n, e_n in raw_watched if s_n >= min_season}
             watched_count = len(watched_set)
 
-            # Collect all regular episodes once and classify aired vs. unaired
+            # Collect episodes and classify aired vs. unaired
             show_ended = str(payload.get("status") or "").strip() in ENDED_TV_STATUSES
             season_air_dates = {int(s["season_number"]): s.get("air_date") for s in seasons}
-            all_episodes: list[tuple[int, dict, bool]] = []
-            seen_unaired = False
+            raw_entries: list[tuple[int, dict]] = []
             for s in seasons:
                 s_num = int(s["season_number"])
                 s_count = int(s.get("episode_count") or 0)
-                s_air = season_air_dates.get(s_num)
                 episodes = await self._season_episodes(db, cache_db, lib.tmdb_id, s_num, s_count)
-                for ep in episodes:
-                    air = ep.get("air_date")
-                    if air:
-                        aired = str(air)[:10] <= today_iso
-                    elif seen_unaired:
-                        aired = False
-                    elif not show_ended and (
-                        (s_air and str(s_air)[:10] > today_iso) or ep.get("id") is not None
-                    ):
-                        aired = False
-                    else:
-                        aired = True
-                    if not aired:
-                        seen_unaired = True
-                    all_episodes.append((s_num, ep, aired))
+                raw_entries.extend((s_num, ep) for ep in episodes)
+
+            if min_season == 0:
+                raw_entries.sort(
+                    key=lambda pair: (
+                        str(pair[1].get("air_date") or "9999-99-99")[:10],
+                        pair[0] if pair[0] > 0 else 9999,
+                        int(pair[1].get("episode_number") or 0),
+                    )
+                )
+
+            all_episodes: list[tuple[int, dict, bool]] = []
+            seen_unaired = False
+            for s_num, ep in raw_entries:
+                s_air = season_air_dates.get(s_num)
+                air = ep.get("air_date")
+                if air:
+                    aired = str(air)[:10] <= today_iso
+                elif seen_unaired:
+                    aired = False
+                elif not show_ended and (
+                    (s_air and str(s_air)[:10] > today_iso) or ep.get("id") is not None
+                ):
+                    aired = False
+                else:
+                    aired = True
+                if not aired and s_num >= 1:
+                    seen_unaired = True
+                all_episodes.append((s_num, ep, aired))
 
             # 1) Next aired, unwatched episode
             next_aired: Optional[tuple[int, dict]] = None
@@ -699,6 +750,18 @@ class TrackingService:
 
             selected = next_aired or next_upcoming
             if selected is None:
+                if not show_ended:
+                    waiting_for_season.append(
+                        WaitingForSeasonItem(
+                            tmdb_id=lib.tmdb_id,
+                            title=lib.title,
+                            poster_path=lib.poster_path or payload.get("poster_path"),
+                            backdrop_path=payload.get("backdrop_path"),
+                            watched_count=watched_count,
+                            total_episodes=len([1 for _, _, a in all_episodes if a]) or total_episodes,
+                            status=str(payload.get("status") or "Returning Series"),
+                        )
+                    )
                 continue
             next_season_num, next_ep_data = selected
             is_upcoming = next_aired is None
@@ -750,7 +813,11 @@ class TrackingService:
 
         # Aired episodes first, preserving most-recently-updated (watched) order within each group
         items.sort(key=lambda i: i.is_upcoming)
-        return UpNextQueueResponse(items=items, spoiler_shield=user.spoiler_shield)
+        return UpNextQueueResponse(
+            items=items,
+            waiting_for_season=waiting_for_season,
+            spoiler_shield=user.spoiler_shield,
+        )
 
     # =========================================================================
     # CUSTOM LISTS
@@ -761,31 +828,61 @@ class TrackingService:
     ) -> list[CustomListResponse]:
         lists = (
             await db.execute(
-                select(CustomList).where(CustomList.user_id == user_id).order_by(CustomList.created_at.desc())
+                select(CustomList)
+                .where(or_(CustomList.user_id == user_id, CustomList.is_shared.is_(True)))
+                .order_by(CustomList.created_at.desc())
             )
         ).scalars().all()
+        if not lists:
+            return []
+
+        list_ids = [lst.id for lst in lists]
+        owner_ids = {lst.user_id for lst in lists}
+        owner_map = dict(
+            (await db.execute(select(User.id, User.username).where(User.id.in_(owner_ids)))).all()
+        )
+        all_items = (
+            await db.execute(
+                select(CustomListItem)
+                .where(CustomListItem.list_id.in_(list_ids))
+                .order_by(CustomListItem.position.asc(), CustomListItem.added_at.desc())
+            )
+        ).scalars().all()
+        items_by_list: dict[int, list[CustomListItem]] = {}
+        preview_tids: set[int] = set()
+        for it in all_items:
+            bucket = items_by_list.setdefault(it.list_id, [])
+            bucket.append(it)
+            if len(bucket) <= 4:
+                preview_tids.add(it.tmdb_id)
+
+        mc_map: dict[tuple[int, str], dict] = {}
+        if preview_tids:
+            mc_rows = (
+                await cache_db.execute(select(MediaCache).where(MediaCache.tmdb_id.in_(preview_tids)))
+            ).scalars().all()
+            for r in mc_rows:
+                try:
+                    mc_map[(r.tmdb_id, r.media_type)] = json.loads(r.payload_json)
+                except json.JSONDecodeError:
+                    pass
 
         result: list[CustomListResponse] = []
         for lst in lists:
-            items = (
-                await db.execute(
-                    select(CustomListItem)
-                    .where(CustomListItem.list_id == lst.id)
-                    .order_by(CustomListItem.position.asc(), CustomListItem.added_at.desc())
-                )
-            ).scalars().all()
-            posters: list[str] = []
-            for item in items[:4]:
-                mc = await cache_db.get(MediaCache, (item.tmdb_id, item.media_type))
-                if mc:
-                    parsed = json.loads(mc.payload_json)
-                    if parsed.get("poster_path"):
-                        posters.append(parsed["poster_path"])
+            items = items_by_list.get(lst.id, [])
+            posters = [
+                mc_map[(it.tmdb_id, it.media_type)]["poster_path"]
+                for it in items[:4]
+                if (it.tmdb_id, it.media_type) in mc_map
+                and mc_map[(it.tmdb_id, it.media_type)].get("poster_path")
+            ]
             result.append(
                 CustomListResponse(
                     id=lst.id,
                     name=lst.name,
                     description=lst.description,
+                    is_shared=bool(getattr(lst, "is_shared", False)),
+                    owner_username=owner_map.get(lst.user_id),
                     item_count=len(items),
                     preview_posters=posters,
                     created_at=lst.created_at,
@@ -800,15 +897,19 @@ class TrackingService:
             user_id=user_id,
             name=req.name.strip(),
             description=req.description.strip() if req.description else None,
+            is_shared=req.is_shared,
             created_at=utcnow(),
         )
         db.add(lst)
         await db.commit()
         await db.refresh(lst)
+        owner = await db.get(User, user_id)
         return CustomListResponse(
             id=lst.id,
             name=lst.name,
             description=lst.description,
+            is_shared=lst.is_shared,
+            owner_username=owner.username if owner else None,
             item_count=0,
             preview_posters=[],
             created_at=lst.created_at,
@@ -819,12 +920,16 @@ class TrackingService:
     ) -> Optional[CustomListDetailResponse]:
         lst = (
             await db.execute(
-                select(CustomList).where(CustomList.id == list_id, CustomList.user_id == user_id)
+                select(CustomList).where(
+                    CustomList.id == list_id,
+                    or_(CustomList.user_id == user_id, CustomList.is_shared.is_(True)),
+                )
             )
         ).scalar_one_or_none()
         if lst is None:
             return None
 
+        owner = await db.get(User, lst.user_id)
         raw_items = (
             await db.execute(
                 select(CustomListItem)
@@ -842,15 +947,27 @@ class TrackingService:
         ).all()
         lib_map = {(r[0], r[1]): r[2] for r in lib_rows}
 
+        mc_map: dict[tuple[int, str], dict] = {}
+        if raw_items:
+            mc_rows = (
+                await cache_db.execute(
+                    select(MediaCache).where(MediaCache.tmdb_id.in_({i.tmdb_id for i in raw_items}))
+                )
+            ).scalars().all()
+            for r in mc_rows:
+                try:
+                    mc_map[(r.tmdb_id, r.media_type)] = json.loads(r.payload_json)
+                except json.JSONDecodeError:
+                    pass
+
         views: list[CustomListItemView] = []
         for item in raw_items:
-            mc = await cache_db.get(MediaCache, (item.tmdb_id, item.media_type))
+            parsed = mc_map.get((item.tmdb_id, item.media_type))
             title = f"TMDB #{item.tmdb_id}"
             poster_path = None
             year = None
             vote_avg = 0.0
-            if mc:
-                parsed = json.loads(mc.payload_json)
+            if parsed:
                 title = parsed.get("title") or parsed.get("name") or title
                 poster_path = parsed.get("poster_path")
                 rel = parsed.get("release_date") or parsed.get("first_air_date") or ""
@@ -875,6 +992,8 @@ class TrackingService:
             id=lst.id,
             name=lst.name,
             description=lst.description,
+            is_shared=bool(getattr(lst, "is_shared", False)),
+            owner_username=owner.username if owner else None,
             created_at=lst.created_at,
             items=views,
         )
@@ -898,6 +1017,8 @@ class TrackingService:
             lst.name = req.name.strip()
         if req.description is not None:
             lst.description = req.description.strip() or None
+        if req.is_shared is not None:
+            lst.is_shared = req.is_shared
         await db.commit()
         lists = await self.list_custom_lists(db, cache_db, user_id)
         return next((x for x in lists if x.id == list_id), None)
@@ -925,7 +1046,10 @@ class TrackingService:
     ) -> Optional[CustomListDetailResponse]:
         lst = (
             await db.execute(
-                select(CustomList).where(CustomList.id == list_id, CustomList.user_id == user_id)
+                select(CustomList).where(
+                    CustomList.id == list_id,
+                    or_(CustomList.user_id == user_id, CustomList.is_shared.is_(True)),
+                )
             )
         ).scalar_one_or_none()
         if lst is None:
@@ -970,7 +1094,10 @@ class TrackingService:
     ) -> Optional[CustomListDetailResponse]:
         lst = (
             await db.execute(
-                select(CustomList).where(CustomList.id == list_id, CustomList.user_id == user_id)
+                select(CustomList).where(
+                    CustomList.id == list_id,
+                    or_(CustomList.user_id == user_id, CustomList.is_shared.is_(True)),
+                )
             )
         ).scalar_one_or_none()
         if lst is None:

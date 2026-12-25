@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import User
 from app.db.session import get_cache_db, get_db
-from app.schemas.phase4 import RecommendationsResponse
+from app.schemas.recommendations import RecommendationsResponse
 from app.services.auth import get_current_user
 from app.services.media_service import parse_exclude_keys
 
@@ -25,6 +25,8 @@ async def get_recommendations(
     from_watchlist: bool = Query(default=False),
     exclude_ids: Optional[str] = Query(default=None, max_length=2500),
     seed: int = Query(default=0, ge=0, le=1_000_000),
+    steer: Optional[str] = Query(default=None, pattern="^(lighter|shorter|wildcard|switch_vibe)$"),
+    more_like: Optional[str] = Query(default=None, max_length=32),
     limit: int = Query(default=24, ge=1, le=50),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -32,6 +34,7 @@ async def get_recommendations(
 ) -> RecommendationsResponse:
     rec_service = request.app.state.recommendation_service
     excl = [g.strip() for g in exclude_genres.split(",")] if exclude_genres else None
+    more_like_key = next(iter(parse_exclude_keys(more_like)), None) if more_like else None
     return await rec_service.get_recommendations(
         db=db,
         cache_db=cache_db,
@@ -46,6 +49,8 @@ async def get_recommendations(
         from_watchlist=from_watchlist,
         exclude_ids=parse_exclude_keys(exclude_ids),
         seed=seed,
+        steer=steer,
+        more_like=more_like_key,
         limit=limit,
     )
 
@@ -79,4 +84,4 @@ async def get_watch_together_blend(
             limit=limit,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail=str(exc)) from exc

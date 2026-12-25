@@ -54,6 +54,28 @@ class LoginResponse(BaseModel):
     access_token: str
 
 
+class SetupStatusResponse(BaseModel):
+    needs_setup: bool
+
+
+class InitialSetupRequest(BaseModel):
+    username: str = Field(default="admin", min_length=2, max_length=64)
+    display_name: str = Field(default="TrackTV Admin", min_length=1, max_length=120)
+    password: str = Field(min_length=4, max_length=128)
+    pin: Optional[str] = Field(default=None, pattern=r"^\d{4,8}$")
+    preferred_country: str = Field(default="IN", min_length=2, max_length=2)
+
+    @field_validator("username")
+    @classmethod
+    def validate_username(cls, v: str) -> str:
+        return _clean_username(v)
+
+    @field_validator("preferred_country")
+    @classmethod
+    def normalize_cc(cls, v: str) -> str:
+        return v.strip().upper()
+
+
 class UpdateMeRequest(BaseModel):
     display_name: Optional[str] = Field(default=None, min_length=1, max_length=120)
     avatar_color: Optional[str] = Field(default=None, pattern=r"^#[0-9A-Fa-f]{6}$")
@@ -76,6 +98,16 @@ class AdminSettingsResponse(BaseModel):
 
 class AdminSettingsUpdateRequest(BaseModel):
     debug_mode: bool
+
+
+class BackupFileSummary(BaseModel):
+    filename: str
+    size_bytes: int
+    created_at: datetime
+
+
+class RestoreBackupRequest(BaseModel):
+    filename: str = Field(min_length=1, max_length=255)
 
 
 class AdminUserSummary(UserResponse):

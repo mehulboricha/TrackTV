@@ -133,6 +133,7 @@ class LibraryEntryResponse(BaseModel):
     reaction_tag: Optional[str] = None
     rewatch_count: int = 0
     current_rewatch: int = 0
+    include_specials: bool = False
     notes: Optional[str] = None
     added_at: datetime
     updated_at: datetime
@@ -152,11 +153,30 @@ class LibraryUpsertRequest(BaseModel):
             "Completed",
         ]
     ] = None
+    include_specials: Optional[bool] = None
     rating: Optional[float] = Field(default=None, ge=0.5, le=5.0)
     clear_rating: bool = False
     reaction_tag: Optional[str] = Field(default=None, max_length=32)
     clear_reaction: bool = False
     notes: Optional[str] = None
+
+
+class TrailerVideo(BaseModel):
+    key: str
+    name: str
+    site: str = "YouTube"
+    type: str = "Trailer"
+    official: bool = False
+
+
+class HouseholdMemberEntry(BaseModel):
+    user_id: int
+    username: str
+    display_name: str
+    avatar_color: str
+    status: str
+    rating: Optional[float] = None
+    updated_at: datetime
 
 
 class MediaDetailResponse(BaseModel):
@@ -194,6 +214,8 @@ class MediaDetailResponse(BaseModel):
     accent: BackdropAccent = Field(default_factory=BackdropAccent)
     library_entry: Optional[LibraryEntryResponse] = None
     in_media_server: list[str] = Field(default_factory=list)
+    trailers: list[TrailerVideo] = Field(default_factory=list)
+    household_members: list[HouseholdMemberEntry] = Field(default_factory=list)
     cache_status: Literal["fresh", "stale_revalidating", "fetched"] = "fresh"
     cached_at: datetime
     expires_at: datetime

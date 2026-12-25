@@ -1,0 +1,184 @@
+import asyncio
+from datetime import datetime, timedelta, timezone
+import json
+from pathlib import Path
+
+from cryptography import x509
+from fastapi.testclient import TestClient
+from sqlalchemy import event
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+from app.config import Settings
+from app.db.models import Base, MediaCache, utcnow
+import app.db.session as session_mod
+import app.main as main_mod
+from app.services.auth import login_rate_limiter
+
+
+def _setup_v2_app(tmp_path: Path, initial_pw: str = ""):
+    cfg_dir = tmp_path / "config"
+    cache_dir = tmp_path / "cache"
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    engine = create_async_engine(f"sqlite+aiosqlite:///{cfg_dir}/tracktv.db", future=True)
+    cache_engine = create_async_engine(f"sqlite+aiosqlite:///{cache_dir}/cache.db", future=True)
+
+    @event.listens_for(engine.sync_engine, "connect")
+    def _pragmas(dbapi_conn, _):
+        cur = dbapi_conn.cursor()
+        cur.execute("PRAGMA journal_mode=WAL;")
+        cur.execute("PRAGMA foreign_keys=ON;")
+        cur.close()
+
+    @event.listens_for(cache_engine.sync_engine, "connect")
+    def _cache_pragmas(dbapi_conn, _):
+        cur = dbapi_conn.cursor()
+        cur.execute("PRAGMA journal_mode=WAL;")
+        cur.close()
+
+    async def _init():
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        await session_mod.init_cache_schema(cache_engine)
+
+    asyncio.run(_init())
+    test_session = async_sessionmaker(bind=engine, class_=AsyncSession, expire_on_commit=False)
+    test_cache_session = async_sessionmaker(bind=cache_engine, class_=AsyncSession, expire_on_commit=False)
+    session_mod.AsyncSessionLocal = test_session
+    session_mod.CacheSessionLocal = test_cache_session
+    session_mod.cache_engine = cache_engine
+    main_mod.AsyncSessionLocal = test_session
+    main_mod.CacheSessionLocal = test_cache_session
+    main_mod.cache_engine = cache_engine
+
+    async def override_get_db():
+        async with test_session() as s:
+            yield s
+
+    async def override_get_cache_db():
+        async with test_cache_session() as s:
+            yield s
+
+    async def _seed_cache():
+        async with test_cache_session() as db:
+            now = utcnow()
+            exp = now + timedelta(days=100)
+            for tid, title, genres in (
+                (101, "Dark Thriller", [{"name": "Thriller"}, {"name": "Crime"}]),
+                (102, "Light Comedy", [{"name": "Comedy"}, {"name": "Family"}]),
+            ):
+                db.add(
+                    MediaCache(
+                        tmdb_id=tid,
+                        media_type="movie",
+                        payload_json=json.dumps(
+                            {
+                                "id": tid,
+                                "title": title,
+                                "release_date": "2022-01-01",
+                                "runtime": 95,
+                                "genres": genres,
+                                "vote_average": 7.8,
+                                "credits": {"cast": [], "crew": []},
+                            }
+                        ),
+                        status="Released",
+                        cached_at=now,
+                        expires_at=exp,
+                    )
+                )
+            await db.commit()
+
+    asyncio.run(_seed_cache())
+    settings = Settings(
+        config_dir=cfg_dir,
+        cache_dir=cache_dir,
+        tmdb_api_key="",
+        default_country="IN",
+        admin_initial_password=initial_pw,
+    )
+    app = main_mod.create_app(custom_settings=settings)
+    app.dependency_overrides[session_mod.get_db] = override_get_db
+    app.dependency_overrides[session_mod.get_cache_db] = override_get_cache_db
+    return app, engine, cache_engine, settings
+
+
+def test_v2_setup_token_version_certs_backups_and_connectivity(tmp_path: Path):
+    login_rate_limiter._failures.clear()
+    login_rate_limiter._lockouts.clear()
+    app, engine, cache_engine, settings = _setup_v2_app(tmp_path, initial_pw="")
+    try:
+        with TestClient(app) as client:
+            # 1) Fresh DB requires First-Run Setup Wizard
+            assert client.get("/api/auth/setup-status").json()["needs_setup"] is True
+            setup = client.post(
+                "/api/auth/setup",
+                json={
+                    "username": "owner",
+                    "display_name": "Owner",
+                    "password": "secret-password",
+                    "preferred_country": "IN",
+                },
+            )
+            assert setup.status_code == 201
+            old_token = setup.json()["access_token"]
+            assert client.get("/api/auth/setup-status").json()["needs_setup"] is False
+
+            # 2) Password change bumps token_version -> old Bearer token is immediately revoked
+            upd = client.patch(
+                "/api/auth/me",
+                json={"current_password": "secret-password", "new_password": "new-secret-password"},
+            )
+            assert upd.status_code == 200
+            client.post("/api/auth/logout")
+            assert (
+                client.get("/api/auth/me", headers={"Authorization": f"Bearer {old_token}"}).status_code
+                == 401
+            )
+
+            # Re-login with new password
+            assert (
+                client.post(
+                    "/api/auth/login",
+                    json={"username": "owner", "password": "new-secret-password"},
+                ).status_code
+                == 200
+            )
+
+            # 3) Root CA + 395-day Apple-compliant Leaf Cert + .mobileconfig
+            cert_res = client.post(
+                "/api/certs/generate",
+                json={"hosts": ["https://192.168.1.50:4568", "tracktv.local"]},
+            )
+            assert cert_res.status_code == 200
+            cdata = cert_res.json()
+            assert cdata["ca_exists"] is True
+            assert cdata["server_exists"] is True
+            assert "192.168.1.50" in cdata["sans"]
+            assert "tracktv.local" in cdata["sans"]
+            assert "localhost" in cdata["sans"]
+
+            leaf = x509.load_pem_x509_certificate((settings.certs_dir / "server.crt").read_bytes())
+            validity_days = (leaf.not_valid_after_utc - leaf.not_valid_before_utc).days
+            assert 390 <= validity_days <= 398
+
+            assert client.get("/api/certs/ca.crt").status_code == 200
+            mc = client.get("/api/certs/tracktv-ca.mobileconfig")
+            assert mc.status_code == 200 and b"com.apple.security.root" in mc.content
+
+            # 4) Rolling SQLite backup
+            bk = client.post("/api/admin/backups/run")
+            assert bk.status_code == 201
+            assert len(client.get("/api/admin/backups").json()) >= 1
+
+            # 5) Track D steering + Connectivity endpoint
+            recs = client.get(
+                "/api/recommendations",
+                params={"exclude_ids": "movie:101", "seed": 1, "steer": "lighter"},
+            )
+            assert recs.status_code == 200
+            assert recs.json()["pivot_reason"] is not None
+            assert client.get("/api/connectivity").status_code == 200
+    finally:
+        asyncio.run(cache_engine.dispose())
+        asyncio.run(engine.dispose())

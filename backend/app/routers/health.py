@@ -96,3 +96,15 @@ async def cache_stats(
         database_counts=counts,
         image_cache=await image_cache.disk_stats(),
     )
+
+
+@router.get("/api/connectivity")
+async def get_connectivity(request: Request) -> dict:
+    offline = request.app.state.tmdb_client.is_wan_offline
+    return {"wan_online": not offline, "local_mode": offline}
+
+
+@router.post("/api/connectivity/check")
+async def check_connectivity(request: Request) -> dict:
+    online = await request.app.state.tmdb_client.probe_wan_connectivity(force=True)
+    return {"wan_online": online, "local_mode": not online}

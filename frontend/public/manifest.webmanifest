@@ -1,13 +1,42 @@
 {
-  "name": "TrackTV — Private Cinema & Series Companion",
+  "id": "/",
+  "name": "TrackTV — Private Cinema & Series Tracker",
   "short_name": "TrackTV",
-  "description": "Self-hosted, privacy-first TV show, movie, and anime tracker with local recommendations.",
+  "description": "Self-hosted, privacy-first TV show, movie, miniseries, and anime tracker.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
   "orientation": "portrait-primary",
   "background_color": "#090A0F",
   "theme_color": "#090A0F",
+  "categories": ["entertainment", "utilities"],
+  "shortcuts": [
+    {
+      "name": "Up Next",
+      "short_name": "Up Next",
+      "url": "/up-next",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Picks For You",
+      "short_name": "Picks",
+      "url": "/picks",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Library",
+      "short_name": "Library",
+      "url": "/library",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Calendar",
+      "short_name": "Calendar",
+      "url": "/calendar",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+    }
+  ],
   "icons": [
     {
       "src": "/icons/icon-192.png",

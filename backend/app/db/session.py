@@ -17,6 +17,7 @@ def _configure_sqlite_connection(dbapi_connection, _connection_record) -> None:
     cursor.execute("PRAGMA busy_timeout=5000;")
     cursor.execute("PRAGMA cache_size=-16000;")
     cursor.execute("PRAGMA temp_store=MEMORY;")
+    cursor.execute("PRAGMA mmap_size=67108864;")
     cursor.close()
 
 
@@ -36,6 +37,14 @@ async def init_cache_schema(target_engine: AsyncEngine) -> None:
     """Create disposable cache tables and FTS5 index inside cache.db idempotently."""
     async with target_engine.begin() as conn:
         await conn.run_sync(CacheBase.metadata.create_all)
+        # Idempotently add last_accessed_at for existing cache.db instances
+        cols = {row[1] for row in (await conn.execute(text("PRAGMA table_info(image_meta)"))).fetchall()}
+        if "last_accessed_at" not in cols:
+            await conn.execute(text("ALTER TABLE image_meta ADD COLUMN last_accessed_at DATETIME"))
+            await conn.execute(text("UPDATE image_meta SET last_accessed_at = cached_at WHERE last_accessed_at IS NULL"))
+        await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_image_meta_lru ON image_meta (last_accessed_at)"))
+        await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_image_meta_expires ON image_meta (expires_at)"))
+        await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_person_cache_expires ON person_cache (expires_at)"))
         await conn.execute(
             text(
                 """
@@ -73,6 +82,15 @@ CacheSessionLocal = async_sessionmaker(
     expire_on_commit=False,
     autoflush=False,
 )
+
+
+async def checkpoint_wal(target_engine: AsyncEngine) -> None:
+    """Flush WAL frames cleanly on shutdown so SD-card state stays consistent."""
+    try:
+        async with target_engine.begin() as conn:
+            await conn.execute(text("PRAGMA wal_checkpoint(TRUNCATE);"))
+    except Exception:
+        pass
 
 
 async def get_db() -> AsyncGenerator[AsyncSession, None]:

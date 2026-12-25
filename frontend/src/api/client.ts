@@ -1,3 +1,14 @@
+import {
+  clearAllClientCache,
+  dedupeInflight,
+  enqueueOfflineMutation,
+  getIdbCached,
+  invalidateCachePrefix,
+  listOfflineMutations,
+  removeOfflineMutation,
+  setCached,
+} from "./cache";
+
 export type MediaType = "movie" | "tv";
 
 export type LibraryStatus =
@@ -186,8 +197,19 @@ export interface UpNextItem {
   days_until_air: number | null;
 }
 
+export interface WaitingForSeasonItem {
+  tmdb_id: number;
+  title: string;
+  poster_path: string | null;
+  backdrop_path: string | null;
+  watched_count: number;
+  total_episodes: number;
+  status: string;
+}
+
 export interface UpNextQueueResponse {
   items: UpNextItem[];
+  waiting_for_season: WaitingForSeasonItem[];
   spoiler_shield: boolean;
 }
 
@@ -206,6 +228,8 @@ export interface CustomList {
   id: number;
   name: string;
   description: string | null;
+  is_shared?: boolean;
+  owner_username?: string | null;
   item_count: number;
   preview_posters: string[];
   created_at: string;
@@ -228,6 +252,8 @@ export interface CustomListDetail {
   id: number;
   name: string;
   description: string | null;
+  is_shared?: boolean;
+  owner_username?: string | null;
   created_at: string;
   items: CustomListItemView[];
 }
@@ -246,8 +272,27 @@ export interface LibraryEntry {
   reaction_tag: ReactionTag | null;
   rewatch_count: number;
   current_rewatch: number;
+  include_specials?: boolean;
   notes: string | null;
   added_at: string;
+  updated_at: string;
+}
+
+export interface TrailerVideo {
+  key: string;
+  name: string;
+  site: string;
+  type: string;
+  official: boolean;
+}
+
+export interface HouseholdMemberEntry {
+  user_id: number;
+  username: string;
+  display_name: string;
+  avatar_color: string;
+  status: string;
+  rating: number | null;
   updated_at: string;
 }
 
@@ -292,6 +337,8 @@ export interface MediaDetail {
   };
   library_entry: LibraryEntry | null;
   in_media_server: string[];
+  trailers?: TrailerVideo[];
+  household_members?: HouseholdMemberEntry[];
   cache_status: "fresh" | "stale_revalidating" | "fetched";
   cached_at: string;
   expires_at: string;
@@ -548,6 +595,38 @@ export interface RecommendationsResponse {
   results: RecommendationCard[];
   taste_summary: TasteSignalSummary;
   partner_display_name: string | null;
+  pivot_reason?: string | null;
+}
+
+export interface CertStatus {
+  ca_exists: boolean;
+  server_exists: boolean;
+  https_active: boolean;
+  https_port: number;
+  sans: string[];
+  fingerprint_sha256: string | null;
+  expires_at: string | null;
+  ca_fingerprint_sha256: string | null;
+  ca_expires_at: string | null;
+}
+
+export interface BackupFileSummary {
+  filename: string;
+  size_bytes: number;
+  created_at: string;
+}
+
+export interface IntegrationsConfigView {
+  media_server_type: string;
+  media_server_url: string;
+  has_media_server_key: boolean;
+  arr_provider: string;
+  arr_url: string;
+  has_arr_key: boolean;
+  ai_provider: string;
+  ai_model: string;
+  ai_base_url: string;
+  has_ai_key: boolean;
 }
 
 export type ServerType = "jellyfin" | "plex" | "emby";
@@ -606,26 +685,83 @@ export function imageProxyUrl(
 }
 
 async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
-  const resp = await fetch(url, {
-    credentials: "include",
-    headers: {
-      "Content-Type": "application/json",
-      ...(init?.headers ?? {}),
-    },
-    ...init,
-  });
-  if (!resp.ok) {
-    let detail = `HTTP ${resp.status}`;
-    try {
-      const err = await resp.json();
-      if (err?.detail) detail = String(err.detail);
-    } catch {
-      // ignore non-json error body
+  const method = (init?.method || "GET").toUpperCase();
+  const run = async (): Promise<T> => {
+    const resp = await fetch(url, {
+      credentials: "include",
+      headers: {
+        "Content-Type": "application/json",
+        ...(init?.headers ?? {}),
+      },
+      ...init,
+    });
+    if (!resp.ok) {
+      let detail = `HTTP ${resp.status}`;
+      try {
+        const err = await resp.json();
+        if (err?.detail) detail = String(err.detail);
+      } catch {
+        // ignore non-json error body
+      }
+      throw new Error(detail);
     }
-    throw new Error(detail);
+    if (resp.status === 204) return undefined as T;
+    return resp.json() as Promise<T>;
+  };
+
+  if (method === "GET") {
+    return dedupeInflight(url, run);
   }
-  if (resp.status === 204) return undefined as T;
-  return resp.json() as Promise<T>;
+  return run();
+}
+
+async function cachedGet<T>(url: string): Promise<T> {
+  try {
+    const data = await apiFetch<T>(url);
+    void setCached(url, data);
+    return data;
+  } catch (err) {
+    const fallback = await getIdbCached<T>(url);
+    if (fallback !== null) return fallback;
+    throw err;
+  }
+}
+
+async function queueableMutate<T>(url: string, method: string, body: unknown, invalidatePrefix = "/api/"): Promise<T> {
+  const serialized = JSON.stringify(body);
+  try {
+    const res = await apiFetch<T>(url, { method, body: serialized });
+    void invalidateCachePrefix(invalidatePrefix);
+    return res;
+  } catch (err) {
+    if (err instanceof TypeError || !navigator.onLine) {
+      await enqueueOfflineMutation(url, method, serialized);
+      return undefined as T;
+    }
+    throw err;
+  }
+}
+
+export async function flushOfflineMutations(): Promise<number> {
+  if (!navigator.onLine) return 0;
+  const items = await listOfflineMutations();
+  let flushed = 0;
+  for (const item of items) {
+    if (item.id === undefined) continue;
+    try {
+      await apiFetch(item.path, { method: item.method, body: item.body });
+      await removeOfflineMutation(item.id);
+      flushed++;
+    } catch (err) {
+      if (err instanceof TypeError) break; // Still offline
+      // Drop permanently rejected mutations (4xx)
+      await removeOfflineMutation(item.id);
+    }
+  }
+  if (flushed > 0) {
+    await invalidateCachePrefix("/api/");
+  }
+  return flushed;
 }
 
 export const api = {
@@ -642,38 +778,41 @@ export const api = {
       `/api/search?q=${encodeURIComponent(q)}&local_only=${localOnly ? "true" : "false"}`
     ),
   detail: (mediaType: MediaType, tmdbId: number, country: string) =>
-    apiFetch<MediaDetail>(`/api/media/${mediaType}/${tmdbId}?country=${encodeURIComponent(country)}`),
+    cachedGet<MediaDetail>(`/api/media/${mediaType}/${tmdbId}?country=${encodeURIComponent(country)}`),
   season: (tmdbId: number, seasonNumber: number) =>
     apiFetch<SeasonDetailResponse>(`/api/media/tv/${tmdbId}/season/${seasonNumber}`),
   person: (personId: number) => apiFetch<PersonDetail>(`/api/person/${personId}`),
-  library: () => apiFetch<LibraryEntry[]>("/api/library"),
+  library: () => cachedGet<LibraryEntry[]>("/api/library"),
   upsertLibrary: (body: {
     tmdb_id: number;
     media_type: MediaType;
     title?: string;
     poster_path?: string | null;
     status?: LibraryStatus;
+    include_specials?: boolean;
     rating?: number;
     clear_rating?: boolean;
     reaction_tag?: ReactionTag;
     clear_reaction?: boolean;
     notes?: string;
-  }) => apiFetch<LibraryEntry>("/api/library", { method: "POST", body: JSON.stringify(body) }),
+  }) => queueableMutate<LibraryEntry>("/api/library", "POST", body),
   removeLibrary: (mediaType: MediaType, tmdbId: number) =>
     apiFetch<void>(`/api/library/${mediaType}/${tmdbId}`, { method: "DELETE" }),
 
   // Phase 2 Tracking, Up Next, Rewatches & Custom Lists
-  upNext: () => apiFetch<UpNextQueueResponse>("/api/tracking/up-next"),
+  upNext: () => cachedGet<UpNextQueueResponse>("/api/tracking/up-next"),
   showProgress: (tmdbId: number) => apiFetch<ShowProgressResponse>(`/api/tracking/shows/${tmdbId}/progress`),
   watchEpisode: (body: {
     tmdb_id: number;
     season_number: number;
     episode_number: number;
+    watched_at?: string;
+    undated?: boolean;
     rating?: number;
     reaction_tag?: ReactionTag;
     favorite_character?: string;
     notes?: string;
-  }) => apiFetch<ShowProgressResponse>("/api/tracking/episodes/watch", { method: "POST", body: JSON.stringify(body) }),
+  }) => queueableMutate<ShowProgressResponse>("/api/tracking/episodes/watch", "POST", body),
   unwatchEpisode: (tmdbId: number, seasonNumber: number, episodeNumber: number) =>
     apiFetch<ShowProgressResponse>(
       `/api/tracking/episodes/watch/${tmdbId}/${seasonNumber}/${episodeNumber}`,
@@ -683,25 +822,38 @@ export const api = {
     tmdb_id: number;
     season_number: number;
     episode_number: number;
+    watched_at?: string;
+    clear_watched_at?: boolean;
     rating?: number;
     clear_rating?: boolean;
     reaction_tag?: ReactionTag;
     clear_reaction?: boolean;
     favorite_character?: string;
     notes?: string;
-  }) => apiFetch<EpisodeLog>("/api/tracking/episodes/log", { method: "PATCH", body: JSON.stringify(body) }),
-  markSeason: (tmdbId: number, seasonNumber: number, watched: boolean) =>
+  }) => queueableMutate<EpisodeLog>("/api/tracking/episodes/log", "PATCH", body),
+  markSeason: (
+    tmdbId: number,
+    seasonNumber: number,
+    watched: boolean,
+    opts?: { watched_at?: string; undated?: boolean }
+  ) =>
     apiFetch<ShowProgressResponse>("/api/tracking/episodes/mark-season", {
       method: "POST",
-      body: JSON.stringify({ tmdb_id: tmdbId, season_number: seasonNumber, watched }),
+      body: JSON.stringify({ tmdb_id: tmdbId, season_number: seasonNumber, watched, ...(opts || {}) }),
     }),
-  markUpToHere: (tmdbId: number, seasonNumber: number, episodeNumber?: number) =>
+  markUpToHere: (
+    tmdbId: number,
+    seasonNumber: number,
+    episodeNumber?: number,
+    opts?: { watched_at?: string; undated?: boolean }
+  ) =>
     apiFetch<ShowProgressResponse>("/api/tracking/episodes/mark-up-to", {
       method: "POST",
       body: JSON.stringify({
         tmdb_id: tmdbId,
         season_number: seasonNumber,
         ...(episodeNumber !== undefined ? { episode_number: episodeNumber } : {}),
+        ...(opts || {}),
       }),
     }),
   rewatchCycles: (mediaType: MediaType, tmdbId: number) =>
@@ -720,11 +872,11 @@ export const api = {
   unhideTitle: (mediaType: MediaType, tmdbId: number) =>
     apiFetch<void>(`/api/hidden/${mediaType}/${tmdbId}`, { method: "DELETE" }),
 
-  lists: () => apiFetch<CustomList[]>("/api/lists"),
-  createList: (body: { name: string; description?: string }) =>
+  lists: () => cachedGet<CustomList[]>("/api/lists"),
+  createList: (body: { name: string; description?: string; is_shared?: boolean }) =>
     apiFetch<CustomList>("/api/lists", { method: "POST", body: JSON.stringify(body) }),
   getList: (listId: number) => apiFetch<CustomListDetail>(`/api/lists/${listId}`),
-  updateList: (listId: number, body: { name?: string; description?: string }) =>
+  updateList: (listId: number, body: { name?: string; description?: string; is_shared?: boolean }) =>
     apiFetch<CustomList>(`/api/lists/${listId}`, { method: "PATCH", body: JSON.stringify(body) }),
   deleteList: (listId: number) => apiFetch<void>(`/api/lists/${listId}`, { method: "DELETE" }),
   addToList: (listId: number, mediaType: MediaType, tmdbId: number) =>
@@ -736,6 +888,18 @@ export const api = {
     apiFetch<CustomListDetail>(`/api/lists/${listId}/items/${mediaType}/${tmdbId}`, { method: "DELETE" }),
 
   // Auth & Profile
+  setupStatus: () => apiFetch<{ needs_setup: boolean }>("/api/auth/setup-status"),
+  initialSetup: (body: {
+    username: string;
+    display_name: string;
+    password: string;
+    pin?: string;
+    preferred_country: string;
+  }) =>
+    apiFetch<{ user: UserProfile; access_token: string }>("/api/auth/setup", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   profiles: () => apiFetch<PublicProfile[]>("/api/auth/profiles"),
   me: () => apiFetch<UserProfile>("/api/auth/me"),
   login: (body: { username: string; password?: string; pin?: string }) =>
@@ -743,7 +907,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
-  logout: () => apiFetch<void>("/api/auth/logout", { method: "POST" }),
+  logout: async () => {
+    await clearAllClientCache();
+    return apiFetch<void>("/api/auth/logout", { method: "POST" });
+  },
   updateMe: (body: {
     display_name?: string;
     avatar_color?: string;
@@ -869,6 +1036,8 @@ export const api = {
     from_watchlist?: boolean;
     exclude_ids?: string;
     seed?: number;
+    steer?: "lighter" | "shorter" | "wildcard" | "switch_vibe";
+    more_like?: string;
   } = {}) => {
     const qs = new URLSearchParams();
     if (params.mode) qs.set("mode", params.mode);
@@ -881,6 +1050,8 @@ export const api = {
     if (params.from_watchlist) qs.set("from_watchlist", "true");
     if (params.exclude_ids) qs.set("exclude_ids", params.exclude_ids);
     if (params.seed) qs.set("seed", String(params.seed));
+    if (params.steer) qs.set("steer", params.steer);
+    if (params.more_like) qs.set("more_like", params.more_like);
     const q = qs.toString();
     return apiFetch<RecommendationsResponse>(`/api/recommendations${q ? `?${q}` : ""}`);
   },
@@ -901,8 +1072,13 @@ export const api = {
     if (options?.seed) qs.set("seed", String(options.seed));
     return apiFetch<RecommendationsResponse>(`/api/recommendations/blend?${qs.toString()}`);
   },
+  aiDeepCutCurator: () =>
+    apiFetch<{ results: Array<{ tmdb_id: number; media_type: MediaType; title: string; poster_path: string | null; year: string | null; vote_average: number; reason: string }> }>(
+      "/api/recommendations/ai-curator",
+      { method: "POST" }
+    ),
 
-  // Phase 5: Media Server Scrobble Integrations & Franchise Collections
+  // Phase 5 & v2.0: Media Server Scrobble, Pull Sync, *arr, Certs, Backups & Connectivity
   integrationTokens: () => apiFetch<MediaServerToken[]>("/api/integrations/tokens"),
   createIntegrationToken: (serverType: ServerType, name: string) =>
     apiFetch<MediaServerToken>("/api/integrations/tokens", {
@@ -914,4 +1090,35 @@ export const api = {
   scrobbleEvents: () => apiFetch<ScrobbleEvent[]>("/api/integrations/events"),
   movieCollection: (tmdbId: number) =>
     apiFetch<MovieCollectionResponse | null>(`/api/media/movie/${tmdbId}/collection`),
+  integrationsConfig: () => apiFetch<IntegrationsConfigView>("/api/integrations/config"),
+  updateIntegrationsConfig: (body: Record<string, string | undefined>) =>
+    apiFetch<IntegrationsConfigView>("/api/integrations/config", {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
+  pullMediaSync: () => apiFetch<{ scanned: number; added: number }>("/api/integrations/pull-sync", { method: "POST" }),
+  arrStatus: () => apiFetch<{ configured: boolean; provider: string | null; ai_configured: boolean }>("/api/integrations/arr-status"),
+  requestMediaViaArr: (mediaType: MediaType, tmdbId: number, title: string) =>
+    apiFetch<{ requested: boolean; provider: string }>("/api/integrations/request", {
+      method: "POST",
+      body: JSON.stringify({ media_type: mediaType, tmdb_id: tmdbId, title }),
+    }),
+  certInfo: () => apiFetch<CertStatus>("/api/certs/info"),
+  certStatus: () => apiFetch<CertStatus>("/api/certs/status"),
+  generateCerts: (hosts: string[], rotate_ca = false) =>
+    apiFetch<CertStatus>("/api/certs/generate", {
+      method: "POST",
+      body: JSON.stringify({ hosts, rotate_ca }),
+    }),
+  rollingBackups: () => apiFetch<BackupFileSummary[]>("/api/admin/backups"),
+  runRollingBackup: () => apiFetch<BackupFileSummary>("/api/admin/backups/run", { method: "POST" }),
+  restoreRollingBackup: (filename: string) =>
+    apiFetch<{ status: string; restored_from: string; pre_restore_snapshot: string }>("/api/admin/backups/restore", {
+      method: "POST",
+      body: JSON.stringify({ filename }),
+    }),
+  connectivity: () => apiFetch<{ wan_online: boolean; local_mode: boolean }>("/api/connectivity"),
+  checkConnectivity: () => apiFetch<{ wan_online: boolean; local_mode: boolean }>("/api/connectivity/check", { method: "POST" }),
 };
+
+export { queueableMutate };

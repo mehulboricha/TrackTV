@@ -212,7 +212,7 @@ async def test_swr_etag_304_cast_crossref_and_fts5(tmp_path: Path):
             return httpx.Response(304, headers={"ETag": '"bb-etag-1"'})
         if path in show_payloads:
             assert request.url.params.get("append_to_response") == (
-                "credits,keywords,external_ids,recommendations,watch/providers"
+                "credits,keywords,external_ids,recommendations,watch/providers,videos"
             )
             etag = '"bb-etag-1"' if path == "/tv/1396" else '"bcs-etag-1"'
             return httpx.Response(200, json=show_payloads[path], headers={"ETag": etag})
@@ -311,6 +311,8 @@ async def test_image_cache_webp_and_lru_eviction(tmp_path: Path):
         tmdb_api_key="test_v3_key",
         tmdb_rate_limit_rps=20,
         data_dir=tmp_path,
+        config_dir=tmp_path / "config",
+        cache_dir=tmp_path / "cache",
         image_cache_max_mb=32,
     )
     client = TMDBClient(settings=settings, transport=httpx.MockTransport(handler))

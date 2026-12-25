@@ -18,7 +18,7 @@ from app.db.models import (
     UserLibrary,
     utcnow,
 )
-from app.schemas.phase3 import (
+from app.schemas.calendar import (
     CalendarEvent,
     CalendarResponse,
     NotificationChannelCreateRequest,

@@ -30,7 +30,7 @@ class EpisodeLogResponse(BaseModel):
     tmdb_id: int
     season_number: int
     episode_number: int
-    watched_at: datetime
+    watched_at: Optional[datetime] = None
     rewatch_number: int
     rating: Optional[float] = None
     reaction_tag: Optional[str] = None
@@ -43,6 +43,8 @@ class EpisodeWatchRequest(BaseModel):
     season_number: int = Field(ge=0)
     episode_number: int = Field(ge=1)
     rewatch_number: Optional[int] = Field(default=None, ge=0)
+    watched_at: Optional[datetime] = None
+    undated: bool = False
     rating: Optional[float] = None
     reaction_tag: Optional[ReactionTag] = None
     favorite_character: Optional[str] = Field(default=None, max_length=120)
@@ -59,6 +61,8 @@ class EpisodeLogUpdateRequest(BaseModel):
     season_number: int = Field(ge=0)
     episode_number: int = Field(ge=1)
     rewatch_number: Optional[int] = Field(default=None, ge=0)
+    watched_at: Optional[datetime] = None
+    clear_watched_at: bool = False
     rating: Optional[float] = None
     clear_rating: bool = False
     reaction_tag: Optional[ReactionTag] = None
@@ -76,12 +80,16 @@ class BulkSeasonWatchRequest(BaseModel):
     tmdb_id: int
     season_number: int = Field(ge=0)
     watched: bool = True
+    watched_at: Optional[datetime] = None
+    undated: bool = False
 
 
 class MarkUpToHereRequest(BaseModel):
     tmdb_id: int
     season_number: int = Field(ge=1)
     episode_number: Optional[int] = Field(default=None, ge=1)
+    watched_at: Optional[datetime] = None
+    undated: bool = False
 
 
 class RewatchCycleResponse(BaseModel):
@@ -144,19 +152,32 @@ class UpNextItem(BaseModel):
     days_until_air: Optional[int] = None
 
 
+class WaitingForSeasonItem(BaseModel):
+    tmdb_id: int
+    title: str
+    poster_path: Optional[str] = None
+    backdrop_path: Optional[str] = None
+    watched_count: int
+    total_episodes: int
+    status: str = "Returning Series"
+
+
 class UpNextQueueResponse(BaseModel):
     items: list[UpNextItem] = Field(default_factory=list)
+    waiting_for_season: list[WaitingForSeasonItem] = Field(default_factory=list)
     spoiler_shield: bool = True
 
 
 class CustomListCreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     description: Optional[str] = None
+    is_shared: bool = False
 
 
 class CustomListUpdateRequest(BaseModel):
     name: Optional[str] = Field(default=None, min_length=1, max_length=120)
     description: Optional[str] = None
+    is_shared: Optional[bool] = None
 
 
 class CustomListItemAddRequest(BaseModel):
@@ -181,6 +202,8 @@ class CustomListResponse(BaseModel):
     id: int
     name: str
     description: Optional[str] = None
+    is_shared: bool = False
+    owner_username: Optional[str] = None
     item_count: int = 0
     preview_posters: list[str] = Field(default_factory=list)
     created_at: datetime
@@ -190,5 +213,7 @@ class CustomListDetailResponse(BaseModel):
     id: int
     name: str
     description: Optional[str] = None
+    is_shared: bool = False
+    owner_username: Optional[str] = None
     created_at: datetime
     items: list[CustomListItemView] = Field(default_factory=list)

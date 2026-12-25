@@ -8,7 +8,8 @@ COPY frontend/package.json frontend/package-lock.json* ./
 RUN npm install --no-audit --no-fund
 
 COPY frontend/ ./
-RUN npm run build
+RUN npm run build && \
+    find dist/assets -type f \( -name "*.js" -o -name "*.css" -o -name "*.svg" \) -exec gzip -9 -k {} +
 
 
 # --- Stage 2: Lean Python 3.12 ARM64 runtime ---
@@ -35,10 +36,14 @@ COPY backend/app ./app
 # Copy compiled frontend static bundle from Stage 1
 COPY --from=frontend-builder /build/frontend/dist ./static
 
-# Prepare persistent config and disposable cache mount directories
-RUN mkdir -p /data/config /data/cache/image_cache
+# Prepare non-root user and persistent config/cache mount directories
+RUN groupadd -g 1000 tracktv && useradd -u 1000 -g 1000 -m -s /bin/sh tracktv && \
+    mkdir -p /data/config/certs /data/config/backups /data/cache/image_cache && \
+    chown -R 1000:1000 /app /data
 
-EXPOSE 4567
+USER 1000:1000
 
-# Single Uvicorn worker for SQLite WAL safety and minimal Raspberry Pi 4 RAM
-CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 4567 --workers 1 --proxy-headers"]
+EXPOSE 4567 4568
+
+# Single-process dual-port runner (HTTP 4567 + HTTPS 4568) for SQLite WAL safety and minimal Pi 4 RAM
+CMD ["sh", "-c", "alembic upgrade head && python -m app.server"]

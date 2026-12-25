@@ -5,18 +5,42 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select
 
 from app.config import Settings, get_settings
 from app.db.models import NotificationChannel, User, utcnow
-from app.db.session import AsyncSessionLocal, CacheSessionLocal, cache_engine, init_cache_schema
-from app.routers import admin, auth, health, hidden, images, media, phase3, phase4, phase5, tracking
+from app.db.session import (
+    AsyncSessionLocal,
+    CacheSessionLocal,
+    cache_engine,
+    checkpoint_wal,
+    engine,
+    init_cache_schema,
+)
+from app.routers import (
+    admin,
+    auth,
+    calendar,
+    certs,
+    health,
+    hidden,
+    images,
+    importers,
+    integrations,
+    media,
+    recommendations,
+    scrobble,
+    stats,
+    tracking,
+)
 from app.services.auth import get_or_create_secret_key, hash_secret
+from app.services.backup_service import create_rolling_backup_async
+from app.services.cert_service import maybe_renew_leaf_cert
 from app.services.calendar_service import CalendarService
 from app.services.hidden_title_service import HiddenTitleService
 from app.services.image_cache import ImageCacheService
@@ -34,22 +58,14 @@ from app.services.tracking_service import TrackingService
 
 
 async def _ensure_default_admin(settings: Settings) -> None:
-    async with AsyncSessionLocal() as db:
-        existing_admin = (
-            await db.execute(select(User).where(User.role == "admin").limit(1))
-        ).scalar_one_or_none()
-        if existing_admin is not None:
-            return
+    """Seed initial admin only when ADMIN_INITIAL_PASSWORD is provided on a fresh DB."""
+    initial_pw = settings.admin_initial_password.strip()
+    if not initial_pw:
+        return
 
-        existing_tracktv = (
-            await db.execute(select(User).where(User.username == "tracktv"))
-        ).scalar_one_or_none()
-        if existing_tracktv is not None:
-            existing_tracktv.role = "admin"
-            existing_tracktv.is_active = True
-            if not existing_tracktv.password_hash:
-                existing_tracktv.password_hash = hash_secret("tracktv")
-            await db.commit()
+    async with AsyncSessionLocal() as db:
+        any_user = (await db.execute(select(User.id).limit(1))).scalar_one_or_none()
+        if any_user is not None:
             return
 
         db.add(
@@ -57,11 +73,12 @@ async def _ensure_default_admin(settings: Settings) -> None:
                 username="tracktv",
                 display_name="TrackTV Admin",
                 avatar_color="#F59E0B",
-                password_hash=hash_secret("tracktv"),
+                password_hash=hash_secret(initial_pw),
                 role="admin",
                 is_active=True,
                 spoiler_shield=True,
                 preferred_country=settings.default_country,
+                token_version=1,
                 created_at=utcnow(),
             )
         )
@@ -180,6 +197,43 @@ def create_app(custom_settings: Settings | None = None, tmdb_transport=None) -> 
             id="daily_episode_alerts",
             replace_existing=True,
         )
+
+        async def _scheduled_cache_gc():
+            async with CacheSessionLocal() as cache_db:
+                await image_cache.run_cache_gc(cache_db)
+
+        scheduler.add_job(
+            _scheduled_cache_gc,
+            "cron",
+            hour=2,
+            minute=30,
+            id="cache_gc",
+            replace_existing=True,
+        )
+        scheduler.add_job(
+            create_rolling_backup_async,
+            "cron",
+            hour=3,
+            minute=45,
+            args=[settings],
+            id="rolling_backup",
+            replace_existing=True,
+        )
+
+        async def _cert_auto_renew():
+            if maybe_renew_leaf_cert(settings.certs_dir):
+                mgr = getattr(app.state, "https_manager", None)
+                if mgr is not None:
+                    await mgr.start_or_reload()
+
+        scheduler.add_job(
+            _cert_auto_renew,
+            "cron",
+            hour=4,
+            minute=30,
+            id="cert_auto_renew",
+            replace_existing=True,
+        )
         scheduler.start()
         app.state.scheduler = scheduler
 
@@ -196,6 +250,8 @@ def create_app(custom_settings: Settings | None = None, tmdb_transport=None) -> 
             pass
         scheduler.shutdown(wait=False)
         await tmdb_client.close()
+        await checkpoint_wal(engine)
+        await checkpoint_wal(cache_engine)
 
     app = FastAPI(
         title=settings.app_name,
@@ -215,12 +271,16 @@ def create_app(custom_settings: Settings | None = None, tmdb_transport=None) -> 
     app.include_router(health.router)
     app.include_router(auth.router)
     app.include_router(admin.router)
+    app.include_router(certs.router)
     app.include_router(media.router)
     app.include_router(tracking.router)
     app.include_router(hidden.router)
-    app.include_router(phase3.router)
-    app.include_router(phase4.router)
-    app.include_router(phase5.router)
+    app.include_router(importers.router)
+    app.include_router(calendar.router)
+    app.include_router(stats.router)
+    app.include_router(recommendations.router)
+    app.include_router(scrobble.router)
+    app.include_router(integrations.router)
     app.include_router(images.router)
 
     # Serve compiled Vite static bundle in single-container production
@@ -232,7 +292,25 @@ def create_app(custom_settings: Settings | None = None, tmdb_transport=None) -> 
 
     assets_dir = static_dir / "assets"
     if assets_dir.exists():
-        app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
+
+        @app.get("/assets/{file_path:path}", include_in_schema=False)
+        async def serve_precompressed_asset(file_path: str, request: Request):
+            target = (assets_dir / file_path).resolve()
+            if assets_dir.resolve() not in target.parents or not target.is_file():
+                raise HTTPException(status_code=404, detail="Asset not found")
+            headers = {"Cache-Control": "public, max-age=31536000, immutable"}
+            accept_enc = request.headers.get("accept-encoding", "")
+            gz_target = Path(f"{target}.gz")
+            if "gzip" in accept_enc and gz_target.is_file():
+                import mimetypes
+
+                ctype, _ = mimetypes.guess_type(str(target))
+                return Response(
+                    content=gz_target.read_bytes(),
+                    media_type=ctype or "application/octet-stream",
+                    headers={**headers, "Content-Encoding": "gzip", "Vary": "Accept-Encoding"},
+                )
+            return FileResponse(target, headers=headers)
 
     index_file = static_dir / "index.html"
     if index_file.exists():

@@ -36,3 +36,4 @@ class RecommendationsResponse(BaseModel):
     results: list[RecommendationCard] = Field(default_factory=list)
     taste_summary: TasteSignalSummary
     partner_display_name: Optional[str] = None
+    pivot_reason: Optional[str] = None

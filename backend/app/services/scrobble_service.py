@@ -17,7 +17,7 @@ from app.db.models import (
     utcnow,
 )
 from app.schemas.media import MediaType
-from app.schemas.phase5 import (
+from app.schemas.scrobble import (
     CollectionPartItem,
     MediaServerTokenResponse,
     MovieCollectionResponse,

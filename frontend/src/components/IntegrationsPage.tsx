@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Check, Copy, Plus, Radio, Server, Trash2 } from "lucide-react";
-import { api, MediaServerToken, ScrobbleEvent, ServerType } from "../api/client";
+import { Check, Copy, Plus, Radio, RefreshCw, Server, Sparkles, Trash2, Zap } from "lucide-react";
+import { api, IntegrationsConfigView, MediaServerToken, ScrobbleEvent, ServerType } from "../api/client";
 
 export function IntegrationsPage() {
   const [tokens, setTokens] = useState<MediaServerToken[]>([]);
@@ -10,9 +10,36 @@ export function IntegrationsPage() {
   const [name, setName] = useState("");
   const [copiedId, setCopiedId] = useState<number | null>(null);
 
+  // Pull Sync, *arr & AI Curator config (admin-editable)
+  const [cfg, setCfg] = useState<IntegrationsConfigView | null>(null);
+  const [msType, setMsType] = useState("jellyfin");
+  const [msUrl, setMsUrl] = useState("");
+  const [msKey, setMsKey] = useState("");
+  const [arrProvider, setArrProvider] = useState("");
+  const [arrUrl, setArrUrl] = useState("");
+  const [arrKey, setArrKey] = useState("");
+  const [aiProvider, setAiProvider] = useState("");
+  const [aiKey, setAiKey] = useState("");
+  const [aiModel, setAiModel] = useState("");
+  const [savingCfg, setSavingCfg] = useState(false);
+  const [pulling, setPulling] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+
   const load = () => {
     api.integrationTokens().then(setTokens).catch(() => {});
     api.scrobbleEvents().then(setEvents).catch(() => {});
+    api
+      .integrationsConfig()
+      .then((c) => {
+        setCfg(c);
+        setMsType(c.media_server_type || "jellyfin");
+        setMsUrl(c.media_server_url || "");
+        setArrProvider(c.arr_provider || "");
+        setArrUrl(c.arr_url || "");
+        setAiProvider(c.ai_provider || "");
+        setAiModel(c.ai_model || "");
+      })
+      .catch(() => {});
   };
 
   useEffect(() => {
@@ -171,6 +198,123 @@ export function IntegrationsPage() {
               </div>
             ))}
           </div>
+        )}
+      </section>
+
+      {/* Active Media Server Pull Sync, *arr & AI Deep-Cut Curator */}
+      <section className="rounded-2xl border border-white/10 bg-[#11141D] p-5 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="flex items-center gap-2 text-base font-semibold text-white">
+              <Zap className="h-4 w-4 text-sky-400" />
+              Active Library Pull Sync, *arr Requests &amp; AI Curator
+            </h2>
+            <p className="mt-0.5 text-xs text-zinc-400">
+              Optional integrations: pull your existing Jellyfin/Plex/Emby catalog, enable Request buttons via Jellyseerr/Overseerr/Radarr/Sonarr, or add an AI key for obscure picks.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={pulling}
+            onClick={async () => {
+              setPulling(true);
+              setMsg(null);
+              try {
+                const res = await api.pullMediaSync();
+                setMsg(`Pull sync complete: scanned ${res.scanned} items, added ${res.added} new badges.`);
+              } catch (err) {
+                setMsg(err instanceof Error ? err.message : "Pull sync failed");
+              } finally {
+                setPulling(false);
+              }
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-sky-400 px-3.5 py-2 text-xs font-semibold text-zinc-950 hover:bg-sky-300 disabled:opacity-60"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${pulling ? "animate-spin" : ""}`} />
+            {pulling ? "Syncing..." : "Pull Media Library Now"}
+          </button>
+        </div>
+
+        {cfg && (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setSavingCfg(true);
+              setMsg(null);
+              try {
+                const updated = await api.updateIntegrationsConfig({
+                  media_server_type: msType,
+                  media_server_url: msUrl,
+                  ...(msKey ? { media_server_api_key: msKey } : {}),
+                  arr_provider: arrProvider,
+                  arr_url: arrUrl,
+                  ...(arrKey ? { arr_api_key: arrKey } : {}),
+                  ai_provider: aiProvider,
+                  ai_model: aiModel,
+                  ...(aiKey ? { ai_api_key: aiKey } : {}),
+                });
+                setCfg(updated);
+                setMsKey("");
+                setArrKey("");
+                setAiKey("");
+                setMsg("Integration settings saved.");
+              } catch (err) {
+                setMsg(err instanceof Error ? err.message : "Failed to save settings");
+              } finally {
+                setSavingCfg(false);
+              }
+            }}
+            className="grid grid-cols-1 gap-4 md:grid-cols-3 text-xs"
+          >
+            <div className="space-y-2 rounded-xl border border-white/[0.06] bg-[#090A0F] p-3.5">
+              <div className="font-semibold text-zinc-200">Media Server Pull Sync</div>
+              <select value={msType} onChange={(e) => setMsType(e.target.value)} className="w-full rounded-lg border border-white/10 bg-[#11141D] px-2.5 py-1.5 text-white">
+                <option value="jellyfin">Jellyfin</option>
+                <option value="emby">Emby</option>
+                <option value="plex">Plex</option>
+              </select>
+              <input value={msUrl} onChange={(e) => setMsUrl(e.target.value)} placeholder="http://192.168.1.50:8096" className="w-full rounded-lg border border-white/10 bg-[#11141D] px-2.5 py-1.5 text-white" />
+              <input type="password" value={msKey} onChange={(e) => setMsKey(e.target.value)} placeholder={cfg.has_media_server_key ? "API Key saved (leave blank to keep)" : "API / X-Plex-Token"} className="w-full rounded-lg border border-white/10 bg-[#11141D] px-2.5 py-1.5 text-white" />
+            </div>
+
+            <div className="space-y-2 rounded-xl border border-white/[0.06] bg-[#090A0F] p-3.5">
+              <div className="font-semibold text-zinc-200">Jellyseerr / *arr Requests</div>
+              <select value={arrProvider} onChange={(e) => setArrProvider(e.target.value)} className="w-full rounded-lg border border-white/10 bg-[#11141D] px-2.5 py-1.5 text-white">
+                <option value="">Disabled</option>
+                <option value="jellyseerr">Jellyseerr</option>
+                <option value="overseerr">Overseerr</option>
+                <option value="radarr">Radarr</option>
+                <option value="sonarr">Sonarr</option>
+              </select>
+              <input value={arrUrl} onChange={(e) => setArrUrl(e.target.value)} placeholder="http://192.168.1.50:5055" className="w-full rounded-lg border border-white/10 bg-[#11141D] px-2.5 py-1.5 text-white" />
+              <input type="password" value={arrKey} onChange={(e) => setArrKey(e.target.value)} placeholder={cfg.has_arr_key ? "API Key saved (leave blank to keep)" : "API Key"} className="w-full rounded-lg border border-white/10 bg-[#11141D] px-2.5 py-1.5 text-white" />
+            </div>
+
+            <div className="space-y-2 rounded-xl border border-white/[0.06] bg-[#090A0F] p-3.5">
+              <div className="flex items-center gap-1.5 font-semibold text-zinc-200">
+                <Sparkles className="h-3.5 w-3.5 text-purple-300" /> AI Deep-Cut Curator
+              </div>
+              <select value={aiProvider} onChange={(e) => setAiProvider(e.target.value)} className="w-full rounded-lg border border-white/10 bg-[#11141D] px-2.5 py-1.5 text-white">
+                <option value="">Disabled</option>
+                <option value="gemini">Google Gemini</option>
+                <option value="groq">Groq</option>
+                <option value="openai">OpenAI / Compatible</option>
+              </select>
+              <input value={aiModel} onChange={(e) => setAiModel(e.target.value)} placeholder="Optional model override" className="w-full rounded-lg border border-white/10 bg-[#11141D] px-2.5 py-1.5 text-white" />
+              <input type="password" value={aiKey} onChange={(e) => setAiKey(e.target.value)} placeholder={cfg.has_ai_key ? "API Key saved (leave blank to keep)" : "API Key"} className="w-full rounded-lg border border-white/10 bg-[#11141D] px-2.5 py-1.5 text-white" />
+            </div>
+
+            <div className="md:col-span-3 flex items-center justify-between gap-3">
+              <span className="text-xs text-amber-300">{msg}</span>
+              <button
+                type="submit"
+                disabled={savingCfg}
+                className="rounded-xl bg-amber-400 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-amber-300 disabled:opacity-60"
+              >
+                {savingCfg ? "Saving..." : "Save Integration Settings"}
+              </button>
+            </div>
+          </form>
         )}
       </section>
     </div>

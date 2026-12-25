@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Check, Clock, Dices, Eye, EyeOff, Play, RotateCcw, Sparkles, Tv, X } from "lucide-react";
-import { api, imageProxyUrl, UpNextItem, UserProfile } from "../api/client";
+import { Check, ChevronDown, Clock, Dices, Eye, EyeOff, Play, RotateCcw, Sparkles, Tv, X } from "lucide-react";
+import { api, imageProxyUrl, UpNextItem, UserProfile, WaitingForSeasonItem } from "../api/client";
+import { triggerHaptic, updateAppBadge } from "../api/cache";
 
 interface UpNextPageProps {
   user: UserProfile;
@@ -17,6 +18,8 @@ function formatRemaining(mins: number): string {
 
 export function UpNextPage({ user, onUserUpdated }: UpNextPageProps) {
   const [items, setItems] = useState<UpNextItem[]>([]);
+  const [waitingForSeason, setWaitingForSeason] = useState<WaitingForSeasonItem[]>([]);
+  const [waitingOpen, setWaitingOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [peeked, setPeeked] = useState<Record<number, boolean>>({});
@@ -29,7 +32,11 @@ export function UpNextPage({ user, onUserUpdated }: UpNextPageProps) {
     setLoading(true);
     api
       .upNext()
-      .then((res) => setItems(res.items))
+      .then((res) => {
+        setItems(res.items);
+        setWaitingForSeason(res.waiting_for_season || []);
+        updateAppBadge(res.items.filter((i) => !i.is_upcoming).length);
+      })
       .catch(() => {})
       .finally(() => setLoading(false));
   };
@@ -45,7 +52,23 @@ export function UpNextPage({ user, onUserUpdated }: UpNextPageProps) {
 
   const handleMarkWatched = async (item: UpNextItem) => {
     const key = `${item.tmdb_id}-${item.next_season}-${item.next_episode}`;
+    const snapshot = items;
     setBusyKey(key);
+    triggerHaptic(10);
+    // Optimistic UI update (<16ms visual feedback)
+    setItems((current) =>
+      current.map((x) =>
+        x.tmdb_id === item.tmdb_id
+          ? {
+              ...x,
+              watched_count: x.watched_count + 1,
+              next_episode: x.next_episode + 1,
+              progress_percent: Math.min(100, Math.round(((x.watched_count + 1) / Math.max(1, x.total_episodes)) * 100)),
+              remaining_minutes: Math.max(0, x.remaining_minutes - (x.next_episode_runtime || 42)),
+            }
+          : x
+      )
+    );
     try {
       await api.watchEpisode({
         tmdb_id: item.tmdb_id,
@@ -53,6 +76,8 @@ export function UpNextPage({ user, onUserUpdated }: UpNextPageProps) {
         episode_number: item.next_episode,
       });
       const refreshed = await api.upNext();
+      setWaitingForSeason(refreshed.waiting_for_season || []);
+      updateAppBadge(refreshed.items.filter((i) => !i.is_upcoming).length);
       // Keep the card where it is: swap in the show's next episode (or the announced
       // episode once all aired ones are done) at the same index instead of reordering.
       setItems((current) => {
@@ -67,6 +92,8 @@ export function UpNextPage({ user, onUserUpdated }: UpNextPageProps) {
         }
         return updated;
       });
+    } catch {
+      setItems(snapshot);
     } finally {
       setBusyKey(null);
     }
@@ -297,6 +324,53 @@ export function UpNextPage({ user, onUserUpdated }: UpNextPageProps) {
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* Caught Up · Waiting for New Season Drawer */}
+      {waitingForSeason.length > 0 && (
+        <div className="rounded-2xl border border-white/10 bg-[#11141D]">
+          <button
+            type="button"
+            onClick={() => setWaitingOpen((v) => !v)}
+            className="flex w-full items-center justify-between px-4 py-3 text-left text-xs font-semibold text-zinc-300 hover:text-white"
+          >
+            <span className="flex items-center gap-2">
+              <Sparkles className="h-4 w-4 text-sky-400" />
+              Caught Up · Waiting for New Season ({waitingForSeason.length})
+            </span>
+            <ChevronDown className={`h-4 w-4 transition-transform ${waitingOpen ? "rotate-180" : ""}`} />
+          </button>
+          {waitingOpen && (
+            <div className="grid grid-cols-2 gap-3 border-t border-white/10 p-4 sm:grid-cols-4 md:grid-cols-6">
+              {waitingForSeason.map((w) => {
+                const p = imageProxyUrl(w.poster_path, "w185");
+                return (
+                  <Link
+                    key={w.tmdb_id}
+                    to={`/tv/${w.tmdb_id}`}
+                    className="group overflow-hidden rounded-xl border border-white/10 bg-[#090A0F] p-2 hover:border-amber-400/40"
+                  >
+                    <div className="aspect-[2/3] overflow-hidden rounded-lg bg-zinc-900">
+                      {p ? (
+                        <img src={p} alt={w.title} loading="lazy" decoding="async" className="h-full w-full object-cover" />
+                      ) : (
+                        <div className="flex h-full items-center justify-center text-zinc-600">
+                          <Tv className="h-6 w-6" />
+                        </div>
+                      )}
+                    </div>
+                    <div className="mt-1.5 line-clamp-1 text-xs font-semibold text-zinc-200 group-hover:text-amber-300">
+                      {w.title}
+                    </div>
+                    <div className="font-mono-tech text-[10px] text-sky-300">
+                      {w.watched_count}/{w.total_episodes} · {w.status}
+                    </div>
+                  </Link>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 

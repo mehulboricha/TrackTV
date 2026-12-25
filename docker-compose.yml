@@ -4,9 +4,12 @@ services:
       context: .
       dockerfile: Dockerfile
     container_name: tracktv
+    user: "${PUID:-1000}:${PGID:-1000}"
     restart: unless-stopped
+    stop_grace_period: 30s
     ports:
       - "${PORT:-4567}:4567"
+      - "${HTTPS_PORT:-4568}:4568"
     environment:
       TMDB_API_KEY: ${TMDB_API_KEY:-}
       TMDB_RATE_LIMIT_RPS: ${TMDB_RATE_LIMIT_RPS:-10}
@@ -16,6 +19,8 @@ services:
       WATCH_PROVIDERS_TTL_DAYS: ${WATCH_PROVIDERS_TTL_DAYS:-14}
       IMAGE_CACHE_MAX_MB: ${IMAGE_CACHE_MAX_MB:-4096}
       IMAGE_CACHE_TTL_DAYS: ${IMAGE_CACHE_TTL_DAYS:-175}
+      ADMIN_INITIAL_PASSWORD: ${ADMIN_INITIAL_PASSWORD:-}
+      HTTPS_PORT: ${HTTPS_PORT:-4568}
       DATA_DIR: /data
       CONFIG_DIR: /data/config
       CACHE_DIR: /data/cache

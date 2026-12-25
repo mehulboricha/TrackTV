@@ -1,25 +1,27 @@
-import { useEffect, useRef, useState } from "react";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
-import { Eye, Undo2 } from "lucide-react";
-import { api, UserProfile } from "./api/client";
-import { AdminPage } from "./components/AdminPage";
-import { CacheStatsPage } from "./components/CacheStatsPage";
-import { CalendarPage } from "./components/CalendarPage";
-import { DetailPage } from "./components/DetailPage";
-import { HiddenPage } from "./components/HiddenPage";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { Navigate, Route, Routes } from "react-router-dom";
+import { Eye, RefreshCw, Undo2, WifiOff } from "lucide-react";
+import { api, flushOfflineMutations, UserProfile } from "./api/client";
+import { listOfflineMutations, requestPersistentStorage, updateAppBadge } from "./api/cache";
 import { HomePage } from "./components/HomePage";
-import { ImporterPage } from "./components/ImporterPage";
-import { IntegrationsPage } from "./components/IntegrationsPage";
-import { LibraryPage } from "./components/LibraryPage";
-import { ListsPage } from "./components/ListsPage";
 import { LoginPage } from "./components/LoginPage";
 import { Navbar } from "./components/Navbar";
-import { ProfilePage } from "./components/ProfilePage";
-import { RecommendationsPage } from "./components/RecommendationsPage";
 import { ShortcutModal } from "./components/ShortcutModal";
-import { StatsPage } from "./components/StatsPage";
-import { UpNextPage } from "./components/UpNextPage";
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
+
+const AdminPage = lazy(() => import("./components/AdminPage").then((m) => ({ default: m.AdminPage })));
+const CacheStatsPage = lazy(() => import("./components/CacheStatsPage").then((m) => ({ default: m.CacheStatsPage })));
+const CalendarPage = lazy(() => import("./components/CalendarPage").then((m) => ({ default: m.CalendarPage })));
+const DetailPage = lazy(() => import("./components/DetailPage").then((m) => ({ default: m.DetailPage })));
+const HiddenPage = lazy(() => import("./components/HiddenPage").then((m) => ({ default: m.HiddenPage })));
+const ImporterPage = lazy(() => import("./components/ImporterPage").then((m) => ({ default: m.ImporterPage })));
+const IntegrationsPage = lazy(() => import("./components/IntegrationsPage").then((m) => ({ default: m.IntegrationsPage })));
+const LibraryPage = lazy(() => import("./components/LibraryPage").then((m) => ({ default: m.LibraryPage })));
+const ListsPage = lazy(() => import("./components/ListsPage").then((m) => ({ default: m.ListsPage })));
+const ProfilePage = lazy(() => import("./components/ProfilePage").then((m) => ({ default: m.ProfilePage })));
+const RecommendationsPage = lazy(() => import("./components/RecommendationsPage").then((m) => ({ default: m.RecommendationsPage })));
+const StatsPage = lazy(() => import("./components/StatsPage").then((m) => ({ default: m.StatsPage })));
+const UpNextPage = lazy(() => import("./components/UpNextPage").then((m) => ({ default: m.UpNextPage })));
 
 export function App() {
   const [user, setUser] = useState<UserProfile | null>(null);
@@ -29,16 +31,52 @@ export function App() {
   const [closeDropdownSignal, setCloseDropdownSignal] = useState(0);
   const [markSignal, setMarkSignal] = useState(0);
   const [installPromptEvent, setInstallPromptEvent] = useState<any>(null);
+  const [swRegistration, setSwRegistration] = useState<ServiceWorkerRegistration | null>(null);
+  const [wanOffline, setWanOffline] = useState(false);
+  const [offlineBannerDismissed, setOfflineBannerDismissed] = useState(false);
+  const [browserOffline, setBrowserOffline] = useState(!navigator.onLine);
+  const [queuedCount, setQueuedCount] = useState(0);
+  const [checkingConn, setCheckingConn] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
+    requestPersistentStorage();
     const onBeforeInstall = (e: Event) => {
       e.preventDefault();
       setInstallPromptEvent(e);
     };
+    const onSwUpdate = (e: Event) => {
+      setSwRegistration((e as CustomEvent<ServiceWorkerRegistration>).detail);
+    };
+    const syncQueueCount = () => {
+      listOfflineMutations().then((items) => setQueuedCount(items.length)).catch(() => {});
+    };
+    const onOnline = () => {
+      setBrowserOffline(false);
+      void flushOfflineMutations().then(() => syncQueueCount());
+    };
+    const onOffline = () => setBrowserOffline(true);
+
+    syncQueueCount();
     window.addEventListener("beforeinstallprompt", onBeforeInstall);
-    return () => window.removeEventListener("beforeinstallprompt", onBeforeInstall);
+    window.addEventListener("tracktv:sw-update", onSwUpdate);
+    window.addEventListener("tracktv:queue-changed", syncQueueCount);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", onBeforeInstall);
+      window.removeEventListener("tracktv:sw-update", onSwUpdate);
+      window.removeEventListener("tracktv:queue-changed", syncQueueCount);
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
   }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    api.connectivity().then((c) => setWanOffline(c.local_mode)).catch(() => {});
+    api.upNext().then((q) => updateAppBadge(q.items.filter((i) => !i.is_upcoming).length)).catch(() => {});
+  }, [user]);
 
   useEffect(() => {
     api
@@ -121,8 +159,7 @@ export function App() {
   }
 
   return (
-    <BrowserRouter>
-      <div className="min-h-screen bg-[#090A0F] text-zinc-100">
+      <div className="flex min-h-screen flex-col bg-[#090A0F] text-zinc-100">
         <Navbar
           user={user}
           country={country}
@@ -161,8 +198,60 @@ export function App() {
             </div>
           </div>
         )}
-        <main className="pb-20 lg:pb-0">
-          <Routes>
+        {(browserOffline || (wanOffline && !offlineBannerDismissed)) && (
+          <div className="border-b border-amber-400/25 bg-amber-500/10 px-4 py-2 text-xs text-amber-200">
+            <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <WifiOff className="h-3.5 w-3.5 text-amber-300" />
+                <span>
+                  {browserOffline
+                    ? "Offline Mode · Viewing cached data"
+                    : "Internet Offline · Local Mode Active"}
+                  {queuedCount > 0 ? ` (${queuedCount} pending check-in${queuedCount === 1 ? "" : "s"} queued)` : ""}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                {!browserOffline && (
+                  <button
+                    type="button"
+                    disabled={checkingConn}
+                    onClick={async () => {
+                      setCheckingConn(true);
+                      try {
+                        const res = await api.checkConnectivity();
+                        setWanOffline(res.local_mode);
+                      } finally {
+                        setCheckingConn(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-amber-400/30 bg-amber-400/15 px-2.5 py-1 text-[11px] font-semibold text-amber-200 hover:bg-amber-400/25"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${checkingConn ? "animate-spin" : ""}`} />
+                    Check Connection
+                  </button>
+                )}
+                {!browserOffline && (
+                  <button
+                    type="button"
+                    onClick={() => setOfflineBannerDismissed(true)}
+                    className="text-[11px] text-amber-300/70 hover:text-amber-200"
+                  >
+                    Dismiss
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+        <main className="flex-1 pb-20 lg:pb-8">
+          <Suspense
+            fallback={
+              <div className="flex min-h-[50vh] items-center justify-center">
+                <div className="h-8 w-8 animate-spin rounded-full border-2 border-amber-400 border-t-transparent" />
+              </div>
+            }
+          >
+            <Routes>
             <Route path="/" element={<HomePage user={user} />} />
             <Route
               path="/up-next"
@@ -226,10 +315,38 @@ export function App() {
               }
             />
           </Routes>
+          </Suspense>
         </main>
+        <footer className="border-t border-white/[0.06] px-4 py-5 pb-24 text-center text-[11px] text-zinc-500 lg:pb-6">
+          <p>
+            Metadata &amp; artwork powered by{" "}
+            <a href="https://www.themoviedb.org/" target="_blank" rel="noreferrer" className="text-zinc-400 underline hover:text-amber-300">
+              TMDB
+            </a>{" "}
+            (not endorsed or certified by TMDB). Ratings dataset courtesy of{" "}
+            <a href="https://developer.imdb.com/non-commercial-datasets/" target="_blank" rel="noreferrer" className="text-zinc-400 underline hover:text-amber-300">
+              IMDb
+            </a>
+            .
+          </p>
+        </footer>
+        {swRegistration && (
+          <div className="fixed bottom-20 right-4 z-50 flex items-center gap-3 rounded-2xl border border-amber-400/40 bg-[#11141D] px-4 py-3 text-xs text-white shadow-xl lg:bottom-5">
+            <span>New TrackTV update ready</span>
+            <button
+              type="button"
+              onClick={() => {
+                swRegistration.waiting?.postMessage({ type: "SKIP_WAITING" });
+                window.location.reload();
+              }}
+              className="rounded-lg bg-amber-400 px-3 py-1 font-semibold text-zinc-950 hover:bg-amber-300"
+            >
+              Reload
+            </button>
+          </div>
+        )}
         <ShortcutModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
       </div>
-    </BrowserRouter>
   );
 }
 

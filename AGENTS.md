@@ -4,8 +4,8 @@
 >
 > **Living Maintenance Rule:** Update `AGENTS.md` automatically whenever architecture, schema/migrations, API routes, frontend UX conventions, env vars, or important operational quirks change, and push to `origin/main` when network permits.
 >
-> **Current Milestone:** Phase 5 Complete + Production Polish (v1.0.0)
-> **Last Updated:** 2026-12-20
+> **Current Milestone:** v2.0.0 — Production Hardening, Dual-Port HTTPS, Extreme Caching, Adaptive Steering, LAN-Only Resilience & GitHub Polish
+> **Last Updated:** 2026-12-26
 
 ---
 
@@ -175,7 +175,10 @@ tracktv/
   - `IMDB_SYNC_INTERVAL_HOURS=24` (`1..168`)
   - `DATA_DIR=/data`, `CONFIG_DIR=/data/config`, `CACHE_DIR=/data/cache`, `PORT=4567`, `SECRET_KEY=` (auto-generated 32-byte key saved in `/data/config/.secret_key` if omitted).
 - **Container Entrypoint:** `alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 4567 --workers 1 --proxy-headers`.
-- **Host Tooling Quirks (macOS dev machine):**
+- **Auth & Security (`0010_v2_core_hardening`):** First-Run Setup Wizard (or `ADMIN_INITIAL_PASSWORD`), per-IP/username login rate limiter, `token_version` session revocation, HTTPS-aware `Secure` cookies, non-root `1000:1000` container, `wal_checkpoint(TRUNCATE)` on shutdown, and nightly gzipped rolling backups (`/data/config/backups/`) + one-click restore.
+- **Built-In Dual-Port HTTPS (`4568`):** Single-process `uvicorn` dual-port runner (`backend/app/server.py`), ECDSA P-256 Root CA + 395-day Apple-compliant leaf certs (`cert_service.py`), auto-renewal (`<30d`), Admin cert UI, and all-user `.crt` / `.mobileconfig` trust guides.
+- **Client/Server Performance & LAN-Only Mode:** `ImageMeta.last_accessed_at` LRU + 75% free-disk cap + `Semaphore(2)` Pillow bound + scheduled GC, pre-compressed `.gz` Vite assets, HTTP `304` on `/api/images/*`, `React.lazy` + `manualChunks`, Memory+IDB SWR cache + offline mutation queue, WAN fail-fast detection (`/api/connectivity`), and Track D adaptive session repulsion + steering nudges.
+- **Domain Refactor:** Replaced `phase3/4/5` routers/schemas with domain modules (`importers`, `calendar`, `stats`, `recommendations`, `scrobble`, `certs`, `integrations`).
   - Use standalone `docker-compose` binary (not `docker compose`).
   - Use `/Library/Developer/CommandLineTools/usr/bin/git` inside sandboxed shells if `/usr/bin/git` fails on `xcode_select_link`.
   - Keep `.env` secrets (`TMDB_API_KEY`, etc.) intact and never print them in logs or responses.
