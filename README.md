@@ -70,7 +70,15 @@ cp .env.example .env
 ```
 Add your TMDB v3 API key or v4 Read Access Token to `TMDB_API_KEY` inside `.env`.
 
-### 2. Build & Start (Port `4567`)
+### 2A. Pull Prebuilt Multi-Arch Image from GHCR (Recommended for Raspberry Pi 4)
+Prebuilt `linux/arm64` and `linux/amd64` images are published to `ghcr.io/mehulboricha/tracktv` (`:latest`, `:2.0.0`, and rolling `:edge` from `main`):
+
+```bash
+docker compose -f docker-compose.ghcr.yml pull
+docker compose -f docker-compose.ghcr.yml up -d
+```
+
+### 2B. Or Build From Source (Port `4567` HTTP / `4568` HTTPS)
 ```bash
 docker compose up -d --build
 # or if using standalone docker-compose binary:

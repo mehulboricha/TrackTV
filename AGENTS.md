@@ -39,6 +39,7 @@ tracktv/
 ├── README.md
 ├── AGENTS.md
 ├── docker-compose.yml
+├── docker-compose.ghcr.yml
 ├── docs/
 │   └── screenshots/
 ├── backend/
