@@ -118,7 +118,8 @@ async def run_imdb_bulk_sync(
     force: bool = True,
 ) -> int:
     async with _imdb_sync_lock:
-        tmp_gz = Path(tempfile.mktemp(prefix="imdb-ratings-", suffix=".tsv.gz"))
+        with tempfile.NamedTemporaryFile(prefix="imdb-ratings-", suffix=".tsv.gz", delete=False) as tf:
+            tmp_gz = Path(tf.name)
         try:
             prev_etag: Optional[str] = None
             prev_lm: Optional[str] = None
