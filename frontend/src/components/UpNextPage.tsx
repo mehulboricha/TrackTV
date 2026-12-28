@@ -108,38 +108,40 @@ export function UpNextPage({ user, onUserUpdated }: UpNextPageProps) {
   };
 
   return (
-    <div className="mx-auto max-w-6xl space-y-6 px-4 py-8 sm:px-6 pb-16">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+    <div className="mx-auto max-w-6xl space-y-4 sm:space-y-6 px-3.5 py-4 sm:px-6 sm:py-8 pb-20 sm:pb-16">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4">
         <div>
-          <h1 className="flex items-center gap-2.5 text-2xl font-bold text-white">
-            <Play className="h-6 w-6 text-amber-400" />
+          <h1 className="flex items-center gap-2 text-xl sm:text-2xl font-bold text-white">
+            <Play className="h-5 w-5 sm:h-6 sm:w-6 text-amber-400" />
             Up Next
           </h1>
-          <p className="mt-1 text-sm text-zinc-400">
+          <p className="mt-0.5 sm:mt-1 text-xs sm:text-sm text-zinc-400">
             Pick up right where you left off across your active series.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
           {items.length > 1 && (
             <button
               onClick={spinPick}
-              className="inline-flex items-center gap-2 rounded-xl border border-amber-400/35 bg-amber-400/10 px-3.5 py-2 text-xs font-semibold text-amber-300 transition hover:bg-amber-400/20"
+              className="inline-flex items-center justify-center gap-1.5 sm:gap-2 rounded-xl border border-amber-400/35 bg-amber-400/10 px-3 py-2 text-xs font-semibold text-amber-300 transition hover:bg-amber-400/20 active:scale-[0.98]"
             >
-              <Dices className="h-4 w-4" />
-              Surprise Me Tonight
+              <Dices className="h-4 w-4 shrink-0" />
+              <span className="truncate">Surprise Me</span>
             </button>
           )}
           <button
             onClick={() => void toggleSpoilerShield()}
-            className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
+            className={`inline-flex items-center justify-center gap-1.5 sm:gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition active:scale-[0.98] ${
+              items.length <= 1 ? "col-span-2 sm:col-span-1" : ""
+            } ${
               user.spoiler_shield
                 ? "border-sky-400/40 bg-sky-400/15 text-sky-200"
                 : "border-white/10 bg-[#11141D] text-zinc-300 hover:text-white"
             }`}
           >
-            {user.spoiler_shield ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-            Spoiler Shield: {user.spoiler_shield ? "ON" : "OFF"}
+            {user.spoiler_shield ? <EyeOff className="h-4 w-4 shrink-0" /> : <Eye className="h-4 w-4 shrink-0" />}
+            <span className="truncate">Shield: {user.spoiler_shield ? "ON" : "OFF"}</span>
           </button>
         </div>
       </div>
@@ -179,105 +181,162 @@ export function UpNextPage({ user, onUserUpdated }: UpNextPageProps) {
             return (
               <div
                 key={item.tmdb_id}
-                className={`flex flex-col md:flex-row gap-4 overflow-hidden rounded-2xl border p-4 transition ${
+                className={`rounded-2xl border p-3.5 sm:p-4 transition ${
                   isPicked
                     ? "border-amber-400 bg-amber-400/[0.08] shadow-[0_0_30px_-10px_rgba(245,158,11,0.45)]"
                     : "border-white/10 bg-[#11141D]"
                 }`}
               >
-                {/* Show Poster + Still preview */}
-                <Link to={`/tv/${item.tmdb_id}`} className="flex gap-3 shrink-0">
-                  <div className="h-28 w-20 overflow-hidden rounded-xl bg-zinc-900">
-                    {poster ? (
-                      <img src={poster} alt={item.title} className="h-full w-full object-cover" />
-                    ) : (
-                      <div className="flex h-full w-full items-center justify-center text-zinc-600">
-                        <Tv className="h-6 w-6" />
-                      </div>
-                    )}
-                  </div>
-                  <div className="relative hidden sm:block h-28 w-48 overflow-hidden rounded-xl bg-zinc-900">
-                    {still ? (
-                      <img
-                        src={still}
-                        alt=""
-                        className={`h-full w-full object-cover transition duration-300 ${
-                          shieldActive ? "blur-md scale-110 opacity-60" : ""
-                        }`}
-                      />
-                    ) : (
-                      <div className="flex h-full w-full items-center justify-center text-zinc-700">
-                        <Tv className="h-7 w-7" />
-                      </div>
-                    )}
-                    {shieldActive && (
-                      <span className="absolute inset-0 flex items-center justify-center text-[11px] font-semibold text-zinc-200 bg-black/35">
-                        Spoiler Shielded
-                      </span>
-                    )}
-                  </div>
-                </Link>
+                <div className="flex items-start gap-3.5 sm:gap-4">
+                  {/* Show Poster + Still preview */}
+                  <Link to={`/tv/${item.tmdb_id}`} className="flex gap-3 shrink-0">
+                    <div className="h-[114px] w-[76px] sm:h-28 sm:w-20 overflow-hidden rounded-xl bg-zinc-900 ring-1 ring-white/10">
+                      {poster ? (
+                        <img src={poster} alt={item.title} className="h-full w-full object-cover" />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center text-zinc-600">
+                          <Tv className="h-6 w-6" />
+                        </div>
+                      )}
+                    </div>
+                    <div className="relative hidden md:block h-28 w-48 overflow-hidden rounded-xl bg-zinc-900 ring-1 ring-white/10">
+                      {still ? (
+                        <img
+                          src={still}
+                          alt=""
+                          className={`h-full w-full object-cover transition duration-300 ${
+                            shieldActive ? "blur-md scale-110 opacity-60" : ""
+                          }`}
+                        />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center text-zinc-700">
+                          <Tv className="h-7 w-7" />
+                        </div>
+                      )}
+                      {shieldActive && (
+                        <span className="absolute inset-0 flex items-center justify-center text-[11px] font-semibold text-zinc-200 bg-black/35">
+                          Spoiler Shielded
+                        </span>
+                      )}
+                    </div>
+                  </Link>
 
-                {/* Episode Info & Progress */}
-                <div className="flex flex-1 flex-col justify-between min-w-0">
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
+                  {/* Episode Info & Desktop Progress */}
+                  <div className="flex flex-1 flex-col justify-between min-w-0">
+                    <div>
+                      <div className="mb-1 flex flex-wrap items-center gap-1.5">
+                        <span className="rounded-md bg-amber-400/20 px-2 py-0.5 font-mono-tech text-[11px] font-bold text-amber-300">
+                          S{String(item.next_season).padStart(2, "0")}E
+                          {String(item.next_episode).padStart(2, "0")}
+                        </span>
+                        {item.next_episode_runtime && (
+                          <span className="font-mono-tech text-[11px] text-zinc-400">
+                            · {item.next_episode_runtime}m
+                          </span>
+                        )}
+                        {item.is_upcoming && (
+                          <span className="inline-flex items-center gap-1 rounded-md bg-sky-400/15 px-2 py-0.5 text-[11px] font-semibold text-sky-300">
+                            <Clock className="h-3 w-3" /> Upcoming
+                          </span>
+                        )}
+                        {item.rewatch_number > 0 && (
+                          <span className="inline-flex items-center gap-1 rounded-md bg-sky-400/15 px-2 py-0.5 text-[11px] font-semibold text-sky-300">
+                            <RotateCcw className="h-3 w-3" /> Rewatch #{item.rewatch_number}
+                          </span>
+                        )}
+                        {isPicked && (
+                          <span className="rounded-md bg-amber-400 px-2 py-0.5 text-[10px] font-bold uppercase text-zinc-950">
+                            Tonight’s Pick
+                          </span>
+                        )}
+                      </div>
+
                       <Link
                         to={`/tv/${item.tmdb_id}`}
-                        className="text-lg font-bold text-white hover:text-amber-300 transition"
+                        className="block text-base sm:text-lg font-bold leading-snug text-white hover:text-amber-300 transition line-clamp-1 sm:line-clamp-none"
                       >
                         {item.title}
                       </Link>
-                      <span className="rounded-md bg-amber-400/20 px-2 py-0.5 font-mono-tech text-xs font-bold text-amber-300">
-                        S{String(item.next_season).padStart(2, "0")}E
-                        {String(item.next_episode).padStart(2, "0")}
-                      </span>
-                      {item.is_upcoming && (
-                        <span className="inline-flex items-center gap-1 rounded-md bg-sky-400/15 px-2 py-0.5 text-[11px] font-semibold text-sky-300">
-                          <Clock className="h-3 w-3" /> Upcoming
-                        </span>
-                      )}
-                      {item.rewatch_number > 0 && (
-                        <span className="inline-flex items-center gap-1 rounded-md bg-sky-400/15 px-2 py-0.5 text-[11px] font-semibold text-sky-300">
-                          <RotateCcw className="h-3 w-3" /> Rewatch #{item.rewatch_number}
-                        </span>
-                      )}
-                      {isPicked && (
-                        <span className="rounded-md bg-amber-400 px-2 py-0.5 text-[10px] font-bold uppercase text-zinc-950">
-                          Tonight’s Pick
-                        </span>
-                      )}
-                    </div>
 
-                    <div
-                      className={`mt-1 text-sm font-medium text-zinc-200 transition ${
-                        shieldActive ? "blur-[5px] select-none" : ""
-                      }`}
-                    >
-                      {item.next_episode_name}
-                    </div>
-                    {item.next_episode_overview && (
-                      <p
-                        className={`mt-1 line-clamp-2 text-xs text-zinc-400 transition ${
+                      <div
+                        className={`mt-0.5 text-xs sm:text-sm font-medium text-zinc-200 line-clamp-1 transition ${
                           shieldActive ? "blur-[5px] select-none" : ""
                         }`}
                       >
-                        {item.next_episode_overview}
-                      </p>
-                    )}
-                    {item.is_upcoming && item.next_episode_air_date && (
-                      <p className="mt-1.5 inline-flex items-center gap-1.5 rounded-lg bg-sky-400/10 px-2.5 py-1 text-[11px] font-semibold text-sky-200">
-                        <Clock className="h-3 w-3" />
-                        Airs {new Date(`${item.next_episode_air_date}T00:00:00`).toLocaleDateString(undefined, {
-                          day: "numeric", month: "short", year: "numeric",
-                        })}
-                        {item.days_until_air !== null && ` · ${item.days_until_air} day${item.days_until_air === 1 ? "" : "s"} left`}
-                      </p>
-                    )}
+                        {item.next_episode_name}
+                      </div>
+                      {item.next_episode_overview && (
+                        <p
+                          className={`mt-1 line-clamp-2 text-xs leading-relaxed text-zinc-400 transition ${
+                            shieldActive ? "blur-[5px] select-none" : ""
+                          }`}
+                        >
+                          {item.next_episode_overview}
+                        </p>
+                      )}
+                      {item.is_upcoming && item.next_episode_air_date && (
+                        <p className="mt-1.5 inline-flex items-center gap-1.5 rounded-lg bg-sky-400/10 px-2.5 py-1 text-[11px] font-semibold text-sky-200">
+                          <Clock className="h-3 w-3" />
+                          Airs {new Date(`${item.next_episode_air_date}T00:00:00`).toLocaleDateString(undefined, {
+                            day: "numeric", month: "short", year: "numeric",
+                          })}
+                          {item.days_until_air !== null && ` · ${item.days_until_air} day${item.days_until_air === 1 ? "" : "s"} left`}
+                        </p>
+                      )}
+                    </div>
+
+                    {/* Desktop Progress bar */}
+                    <div className="hidden md:block mt-3 space-y-1.5">
+                      <div className="flex items-center justify-between font-mono-tech text-[11px] text-zinc-400">
+                        <span>
+                          {item.watched_count}/{item.total_episodes} episodes ({item.progress_percent}%)
+                        </span>
+                        <span className="flex items-center gap-1">
+                          <Clock className="h-3 w-3" /> {formatRemaining(item.remaining_minutes)}
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                        <div
+                          className="h-full rounded-full bg-amber-400 transition-all"
+                          style={{ width: `${Math.max(3, item.progress_percent)}%` }}
+                        />
+                      </div>
+                    </div>
                   </div>
 
-                  {/* Progress bar */}
-                  <div className="mt-3 space-y-1.5">
+                  {/* Desktop Actions */}
+                  <div className="hidden md:flex flex-col items-end justify-between gap-2 self-stretch shrink-0">
+                    {user.spoiler_shield ? (
+                      <button
+                        type="button"
+                        onClick={() => setPeeked((p) => ({ ...p, [item.tmdb_id]: !p[item.tmdb_id] }))}
+                        className="rounded-lg border border-white/10 px-2.5 py-1 text-[11px] text-zinc-400 hover:text-white"
+                      >
+                        {shieldActive ? "Reveal Info" : "Hide Info"}
+                      </button>
+                    ) : (
+                      <span />
+                    )}
+                    {item.is_upcoming ? (
+                      <span className="rounded-xl border border-sky-400/25 bg-sky-400/10 px-4 py-2.5 text-center text-[11px] font-semibold text-sky-200">
+                        Not Aired Yet
+                      </span>
+                    ) : (
+                      <button
+                        disabled={busyKey === key}
+                        onClick={() => void handleMarkWatched(item)}
+                        className="inline-flex items-center gap-2 rounded-xl bg-amber-400 px-4 py-2.5 text-xs font-bold text-zinc-950 transition hover:bg-amber-300 disabled:opacity-60"
+                      >
+                        <Check className="h-4 w-4" />
+                        {busyKey === key ? "Marking..." : "Mark Watched"}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Mobile Progress + Full-width Touch Actions */}
+                <div className="md:hidden mt-3 space-y-2.5 border-t border-white/[0.06] pt-2.5">
+                  <div className="space-y-1.5">
                     <div className="flex items-center justify-between font-mono-tech text-[11px] text-zinc-400">
                       <span>
                         {item.watched_count}/{item.total_episodes} episodes ({item.progress_percent}%)
@@ -293,33 +352,32 @@ export function UpNextPage({ user, onUserUpdated }: UpNextPageProps) {
                       />
                     </div>
                   </div>
-                </div>
 
-                {/* Actions */}
-                <div className="flex md:flex-col items-center md:items-end justify-between gap-2 shrink-0">
-                  {user.spoiler_shield && (
-                    <button
-                      type="button"
-                      onClick={() => setPeeked((p) => ({ ...p, [item.tmdb_id]: !p[item.tmdb_id] }))}
-                      className="rounded-lg border border-white/10 px-2.5 py-1 text-[11px] text-zinc-400 hover:text-white"
-                    >
-                      {shieldActive ? "Reveal Info" : "Hide Info"}
-                    </button>
-                  )}
-                  {item.is_upcoming ? (
-                    <span className="rounded-xl border border-sky-400/25 bg-sky-400/10 px-4 py-2.5 text-center text-[11px] font-semibold text-sky-200">
-                      Not Aired Yet
-                    </span>
-                  ) : (
-                    <button
-                      disabled={busyKey === key}
-                      onClick={() => void handleMarkWatched(item)}
-                      className="inline-flex items-center gap-2 rounded-xl bg-amber-400 px-4 py-2.5 text-xs font-bold text-zinc-950 transition hover:bg-amber-300 disabled:opacity-60"
-                    >
-                      <Check className="h-4 w-4" />
-                      {busyKey === key ? "Marking..." : "Mark Watched"}
-                    </button>
-                  )}
+                  <div className="flex items-center gap-2">
+                    {user.spoiler_shield && (
+                      <button
+                        type="button"
+                        onClick={() => setPeeked((p) => ({ ...p, [item.tmdb_id]: !p[item.tmdb_id] }))}
+                        className="rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5 text-xs font-medium text-zinc-300 hover:text-white active:scale-[0.98]"
+                      >
+                        {shieldActive ? "Reveal" : "Hide"}
+                      </button>
+                    )}
+                    {item.is_upcoming ? (
+                      <span className="flex-1 rounded-xl border border-sky-400/25 bg-sky-400/10 px-4 py-2.5 text-center text-xs font-semibold text-sky-200">
+                        Not Aired Yet
+                      </span>
+                    ) : (
+                      <button
+                        disabled={busyKey === key}
+                        onClick={() => void handleMarkWatched(item)}
+                        className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-amber-400 px-4 py-2.5 text-xs font-bold text-zinc-950 transition hover:bg-amber-300 active:scale-[0.98] disabled:opacity-60"
+                      >
+                        <Check className="h-4 w-4" />
+                        {busyKey === key ? "Marking..." : "Mark Watched"}
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             );
@@ -342,7 +400,7 @@ export function UpNextPage({ user, onUserUpdated }: UpNextPageProps) {
             <ChevronDown className={`h-4 w-4 transition-transform ${waitingOpen ? "rotate-180" : ""}`} />
           </button>
           {waitingOpen && (
-            <div className="grid grid-cols-2 gap-3 border-t border-white/10 p-4 sm:grid-cols-4 md:grid-cols-6">
+            <div className="grid grid-cols-3 gap-2.5 border-t border-white/10 p-3 sm:grid-cols-4 md:grid-cols-6 sm:gap-3 sm:p-4">
               {waitingForSeason.map((w) => {
                 const p = imageProxyUrl(w.poster_path, "w185");
                 return (
