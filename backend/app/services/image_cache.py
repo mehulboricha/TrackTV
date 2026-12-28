@@ -48,7 +48,7 @@ def _rgb_to_hex(r: int, g: int, b: int) -> str:
 def _extract_cinema_accents(img: Image.Image) -> tuple[str, str]:
     """Sample vibrant + muted dark-mode-safe cinema accents from an image."""
     thumb = img.convert("RGB").resize((36, 36), Image.Resampling.BILINEAR)
-    pixels = list(thumb.getdata())
+    pixels = list(thumb.get_flattened_data() if hasattr(thumb, "get_flattened_data") else thumb.getdata())
     if not pixels:
         return "#F59E0B", "#1E293B"
 

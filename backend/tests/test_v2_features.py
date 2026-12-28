@@ -188,6 +188,31 @@ def test_v2_setup_token_version_certs_backups_and_connectivity(tmp_path: Path):
             assert recs.status_code == 200
             assert recs.json()["pivot_reason"] is not None
             assert client.get("/api/connectivity").status_code == 200
+
+            # 6) user_cache ETag / 304 Not Modified & write invalidation (Issue #22)
+            un1 = client.get("/api/tracking/up-next")
+            assert un1.status_code == 200
+            etag_un1 = un1.headers.get("etag")
+            assert etag_un1
+            un_304 = client.get("/api/tracking/up-next", headers={"If-None-Match": etag_un1})
+            assert un_304.status_code == 304
+
+            st1 = client.get("/api/stats/overview")
+            assert st1.status_code == 200
+            etag_st1 = st1.headers.get("etag")
+            assert etag_st1
+            st_304 = client.get("/api/stats/overview", headers={"If-None-Match": etag_st1})
+            assert st_304.status_code == 304
+
+            # Mutate library -> invalidates user_cache & rotates ETag
+            lib_res = client.post(
+                "/api/library",
+                json={"tmdb_id": 101, "media_type": "movie", "title": "Test Movie", "status": "Completed"},
+            )
+            assert lib_res.status_code == 200
+            st2 = client.get("/api/stats/overview", headers={"If-None-Match": etag_st1})
+            assert st2.status_code == 200
+            assert st2.headers.get("etag") != etag_st1
     finally:
         asyncio.run(cache_engine.dispose())
         asyncio.run(engine.dispose())

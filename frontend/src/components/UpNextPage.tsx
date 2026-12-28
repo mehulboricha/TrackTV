@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { Check, ChevronDown, Clock, Dices, Eye, EyeOff, Play, RotateCcw, Sparkles, Tv, X } from "lucide-react";
 import { api, imageProxyUrl, UpNextItem, UserProfile, WaitingForSeasonItem } from "../api/client";
 import { triggerHaptic, updateAppBadge } from "../api/cache";
@@ -17,6 +17,7 @@ function formatRemaining(mins: number): string {
 }
 
 export function UpNextPage({ user, onUserUpdated }: UpNextPageProps) {
+  const navigate = useNavigate();
   const [items, setItems] = useState<UpNextItem[]>([]);
   const [waitingForSeason, setWaitingForSeason] = useState<WaitingForSeasonItem[]>([]);
   const [waitingOpen, setWaitingOpen] = useState(false);
@@ -24,6 +25,7 @@ export function UpNextPage({ user, onUserUpdated }: UpNextPageProps) {
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [peeked, setPeeked] = useState<Record<number, boolean>>({});
   const [pickedId, setPickedId] = useState<number | null>(null);
+  const [focusedIndex, setFocusedIndex] = useState<number>(-1);
   const [spotlightOpen, setSpotlightOpen] = useState(false);
 
   const pickedItem = items.find((item) => item.tmdb_id === pickedId) ?? null;
@@ -44,6 +46,41 @@ export function UpNextPage({ user, onUserUpdated }: UpNextPageProps) {
   useEffect(() => {
     loadQueue();
   }, []);
+
+  // Keyboard navigation (j/k to move focus, Enter to open, m to mark watched)
+  useEffect(() => {
+    if (spotlightOpen || items.length === 0) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) {
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === "j") {
+        e.preventDefault();
+        setFocusedIndex((idx) => {
+          const next = Math.min(items.length - 1, idx + 1);
+          document.getElementById(`upnext-card-${items[next]?.tmdb_id}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+          return next;
+        });
+      } else if (e.key === "k") {
+        e.preventDefault();
+        setFocusedIndex((idx) => {
+          const next = Math.max(0, idx <= 0 ? 0 : idx - 1);
+          document.getElementById(`upnext-card-${items[next]?.tmdb_id}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+          return next;
+        });
+      } else if (e.key === "Enter" && focusedIndex >= 0 && items[focusedIndex]) {
+        const cur = items[focusedIndex];
+        navigate(`/tv/${cur.tmdb_id}?season=${cur.next_season}&episode=${cur.next_episode}`);
+      } else if (e.key === "m" && focusedIndex >= 0 && items[focusedIndex]) {
+        const cur = items[focusedIndex];
+        if (!cur.is_upcoming) void handleMarkWatched(cur);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [items, focusedIndex, spotlightOpen, navigate]);
 
   const toggleSpoilerShield = async () => {
     const updated = await api.updateMe({ spoiler_shield: !user.spoiler_shield });
@@ -169,7 +206,7 @@ export function UpNextPage({ user, onUserUpdated }: UpNextPageProps) {
         </div>
       ) : (
         <div className="space-y-4">
-          {items.map((item) => {
+          {items.map((item, idx) => {
             const poster = imageProxyUrl(item.poster_path, "w185");
             // Announced episodes often have no still yet; use the show backdrop so the
             // preview keeps the same size/layout as aired cards.
@@ -177,15 +214,20 @@ export function UpNextPage({ user, onUserUpdated }: UpNextPageProps) {
             const shieldActive = user.spoiler_shield && !peeked[item.tmdb_id];
             const key = `${item.tmdb_id}-${item.next_season}-${item.next_episode}`;
             const isPicked = pickedId === item.tmdb_id;
+            const isFocused = focusedIndex === idx;
             const epUrl = `/tv/${item.tmdb_id}?season=${item.next_season}&episode=${item.next_episode}`;
 
             return (
               <div
                 key={item.tmdb_id}
+                id={`upnext-card-${item.tmdb_id}`}
+                onClick={() => setFocusedIndex(idx)}
                 className={`rounded-2xl border p-3.5 sm:p-4 transition ${
                   isPicked
                     ? "border-amber-400 bg-amber-400/[0.08] shadow-[0_0_30px_-10px_rgba(245,158,11,0.45)]"
-                    : "border-white/10 bg-[#11141D]"
+                    : isFocused
+                      ? "border-amber-400/70 bg-[#141824] ring-1 ring-amber-400/40"
+                      : "border-white/10 bg-[#11141D]"
                 }`}
               >
                 <div className="flex items-start gap-3.5 sm:gap-4">

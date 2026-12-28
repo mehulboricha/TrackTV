@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, Film, ListPlus, Plus, Trash2, Tv } from "lucide-react";
+import { ArrowLeft, Download, Film, ListPlus, Plus, Trash2, Tv } from "lucide-react";
 import { api, CustomList, CustomListDetail, imageProxyUrl } from "../api/client";
 
 export function ListsPage() {
@@ -59,6 +59,45 @@ export function ListsPage() {
     setDetail(updated);
   };
 
+  const handleExportList = (format: "json" | "csv") => {
+    if (!detail) return;
+    const slug = detail.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "") || "list";
+    let content: string;
+    let mime: string;
+    if (format === "json") {
+      content = JSON.stringify(
+        {
+          name: detail.name,
+          description: detail.description,
+          items: detail.items.map((i) => ({
+            tmdb_id: i.tmdb_id,
+            media_type: i.media_type,
+            title: i.title,
+            added_at: i.added_at,
+          })),
+        },
+        null,
+        2
+      );
+      mime = "application/json";
+    } else {
+      const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+      const rows = ["tmdb_id,media_type,title,added_at"];
+      for (const i of detail.items) {
+        rows.push([esc(i.tmdb_id), esc(i.media_type), esc(i.title), esc(i.added_at)].join(","));
+      }
+      content = rows.join("\n");
+      mime = "text/csv;charset=utf-8";
+    }
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `tracktv-${slug}.${format}`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   if (listId) {
     return (
       <div className="mx-auto max-w-7xl space-y-6 px-4 py-8 sm:px-6 pb-16">
@@ -82,12 +121,32 @@ export function ListsPage() {
                 <h1 className="text-2xl font-bold text-white">{detail.name}</h1>
                 {detail.description && <p className="mt-1 text-sm text-zinc-400">{detail.description}</p>}
               </div>
-              <button
-                onClick={() => void handleDeleteList(detail.id)}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-1.5 text-xs font-semibold text-red-300 hover:bg-red-500/20"
-              >
-                <Trash2 className="h-3.5 w-3.5" /> Delete List
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {detail.items.length > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleExportList("csv")}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#11141D] px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:border-amber-400/40 hover:text-amber-300"
+                    >
+                      <Download className="h-3.5 w-3.5" /> Export CSV
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleExportList("json")}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#11141D] px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:border-amber-400/40 hover:text-amber-300"
+                    >
+                      <Download className="h-3.5 w-3.5" /> Export JSON
+                    </button>
+                  </>
+                )}
+                <button
+                  onClick={() => void handleDeleteList(detail.id)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-1.5 text-xs font-semibold text-red-300 hover:bg-red-500/20"
+                >
+                  <Trash2 className="h-3.5 w-3.5" /> Delete List
+                </button>
+              </div>
             </div>
 
             {detail.items.length === 0 ? (
