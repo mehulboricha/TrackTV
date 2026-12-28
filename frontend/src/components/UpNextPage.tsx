@@ -177,6 +177,7 @@ export function UpNextPage({ user, onUserUpdated }: UpNextPageProps) {
             const shieldActive = user.spoiler_shield && !peeked[item.tmdb_id];
             const key = `${item.tmdb_id}-${item.next_season}-${item.next_episode}`;
             const isPicked = pickedId === item.tmdb_id;
+            const epUrl = `/tv/${item.tmdb_id}?season=${item.next_season}&episode=${item.next_episode}`;
 
             return (
               <div
@@ -189,7 +190,7 @@ export function UpNextPage({ user, onUserUpdated }: UpNextPageProps) {
               >
                 <div className="flex items-start gap-3.5 sm:gap-4">
                   {/* Show Poster + Still preview */}
-                  <Link to={`/tv/${item.tmdb_id}`} className="flex gap-3 shrink-0">
+                  <Link to={epUrl} className="flex gap-3 shrink-0">
                     <div className="h-[114px] w-[76px] sm:h-28 sm:w-20 overflow-hidden rounded-xl bg-zinc-900 ring-1 ring-white/10">
                       {poster ? (
                         <img src={poster} alt={item.title} className="h-full w-full object-cover" />
@@ -252,7 +253,7 @@ export function UpNextPage({ user, onUserUpdated }: UpNextPageProps) {
                       </div>
 
                       <Link
-                        to={`/tv/${item.tmdb_id}`}
+                        to={epUrl}
                         className="block text-base sm:text-lg font-bold leading-snug text-white hover:text-amber-300 transition line-clamp-1 sm:line-clamp-none"
                       >
                         {item.title}
@@ -571,7 +572,7 @@ export function UpNextPage({ user, onUserUpdated }: UpNextPageProps) {
                   <Dices className="h-4 w-4" /> Roll Again
                 </button>
                 <Link
-                  to={`/tv/${pickedItem.tmdb_id}`}
+                  to={`/tv/${pickedItem.tmdb_id}?season=${pickedItem.next_season}&episode=${pickedItem.next_episode}`}
                   onClick={() => setSpotlightOpen(false)}
                   className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.04] px-4 py-2.5 text-xs font-semibold text-zinc-200 hover:border-white/30"
                 >

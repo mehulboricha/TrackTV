@@ -94,6 +94,8 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
 
   const [selectedSeason, setSelectedSeason] = useState<number | null>(null);
   const userPickedSeasonRef = useRef(false);
+  const scrolledTargetRef = useRef<string | null>(null);
+  const [highlightedEp, setHighlightedEp] = useState<string | null>(null);
   const [seasonData, setSeasonData] = useState<SeasonDetailResponse | null>(null);
   const [loadingSeason, setLoadingSeason] = useState(false);
   const [peekedEpisodes, setPeekedEpisodes] = useState<Record<string, boolean>>({});
@@ -209,6 +211,28 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
       cancelled = true;
     };
   }, [validType, tmdbId, selectedSeason]);
+
+  useEffect(() => {
+    if (validType !== "tv" || loadingSeason || !seasonData || !tmdbId) return;
+    const epParam = searchParams.get("episode");
+    const targetEp = epParam !== null ? Number(epParam) : NaN;
+    if (Number.isNaN(targetEp)) return;
+    const seasonParam = searchParams.get("season");
+    if (seasonParam !== null && Number(seasonParam) !== seasonData.season_number) return;
+
+    const targetKey = `${tmdbId}-${seasonData.season_number}-${targetEp}`;
+    if (scrolledTargetRef.current === targetKey) return;
+
+    const el = document.getElementById(`ep-${seasonData.season_number}-${targetEp}`);
+    if (!el) return;
+    scrolledTargetRef.current = targetKey;
+    setHighlightedEp(`${seasonData.season_number}-${targetEp}`);
+    requestAnimationFrame(() => {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+    const timer = window.setTimeout(() => setHighlightedEp(null), 3200);
+    return () => window.clearTimeout(timer);
+  }, [validType, tmdbId, loadingSeason, seasonData, searchParams]);
 
   const upsertTitleMeta = useCallback(
     async (patch: {
@@ -1141,14 +1165,18 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
                   const isWatched = Boolean(log);
                   const epKey = `${ep.season_number}-${ep.episode_number}`;
                   const shielded = !isWatched && user.spoiler_shield && !peekedEpisodes[epKey];
+                  const isTargetHighlighted = highlightedEp === epKey;
 
                   return (
                     <div
                       key={ep.id}
+                      id={`ep-${ep.season_number}-${ep.episode_number}`}
                       className={`flex flex-col sm:flex-row gap-4 rounded-xl border p-3 transition ${
-                        isWatched
-                          ? "border-emerald-500/25 bg-emerald-500/[0.04]"
-                          : "border-white/[0.06] bg-white/[0.02]"
+                        isTargetHighlighted
+                          ? "border-amber-400 bg-amber-400/[0.08] ring-2 ring-amber-400/50 shadow-[0_0_24px_-8px_rgba(245,158,11,0.5)]"
+                          : isWatched
+                            ? "border-emerald-500/25 bg-emerald-500/[0.04]"
+                            : "border-white/[0.06] bg-white/[0.02]"
                       }`}
                     >
                       <div className="relative h-24 w-40 shrink-0 overflow-hidden rounded-lg bg-zinc-900">

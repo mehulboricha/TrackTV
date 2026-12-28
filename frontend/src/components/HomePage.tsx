@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { AlertTriangle, Check, Clock, EyeOff, Film, Flame, Play, RefreshCw, Sparkles, Star, Tv } from "lucide-react";
-import { api, imageProxyUrl, MediaSummary, UpNextItem, UserProfile } from "../api/client";
+import { api, imageProxyUrl, MediaSummary, UpNextItem, UpNextQueueResponse, UserProfile } from "../api/client";
+import { getIdbCached, getMemCached } from "../api/cache";
 import { MediaCard, MediaCardSkeleton } from "./MediaCard";
 import { HideButton } from "./HideButton";
 
@@ -19,8 +20,21 @@ export function HomePage({ user }: HomePageProps) {
   const [searchParams, setSearchParams] = useSearchParams();
   const filter = parseDiscoverFilter(searchParams.get("type"));
 
+  const upNextHintKey = `tracktv_has_upnext_${user.id}`;
   const [items, setItems] = useState<MediaSummary[]>([]);
-  const [upNextItems, setUpNextItems] = useState<UpNextItem[]>([]);
+  const [upNextItems, setUpNextItems] = useState<UpNextItem[]>(
+    () => getMemCached<UpNextQueueResponse>("/api/tracking/up-next")?.items ?? []
+  );
+  const [upNextLoaded, setUpNextLoaded] = useState<boolean>(
+    () => getMemCached<UpNextQueueResponse>("/api/tracking/up-next") !== null
+  );
+  const [expectUpNext] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(upNextHintKey) === "1";
+    } catch {
+      return false;
+    }
+  });
   const [source, setSource] = useState<"tmdb_cached" | "local_fallback">("tmdb_cached");
   const [tmdbConfigured, setTmdbConfigured] = useState(true);
   const [loading, setLoading] = useState(true);
@@ -90,11 +104,31 @@ export function HomePage({ user }: HomePageProps) {
   useEffect(() => loadTrending(), [loadTrending]);
 
   useEffect(() => {
+    let cancelled = false;
+    getIdbCached<UpNextQueueResponse>("/api/tracking/up-next").then((cached) => {
+      if (cancelled || !cached) return;
+      setUpNextItems((prev) => (prev.length > 0 ? prev : cached.items));
+      setUpNextLoaded(true);
+    });
     api
       .upNext()
-      .then((res) => setUpNextItems(res.items))
-      .catch(() => {});
-  }, []);
+      .then((res) => {
+        if (cancelled) return;
+        setUpNextItems(res.items);
+        setUpNextLoaded(true);
+        try {
+          localStorage.setItem(upNextHintKey, res.items.length > 0 ? "1" : "0");
+        } catch {
+          // ignore storage errors
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setUpNextLoaded(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [upNextHintKey]);
 
   const quickMarkNext = async (ep: UpNextItem) => {
     await api.watchEpisode({
@@ -141,7 +175,20 @@ export function HomePage({ user }: HomePageProps) {
       )}
 
       {/* Up Next Strip */}
-      {upNextItems.length > 0 && (
+      {!upNextLoaded && expectUpNext ? (
+        <section className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="flex items-center gap-2 text-lg font-bold text-white">
+              <Play className="h-4 w-4 text-amber-400" /> Up Next for {user.display_name}
+            </h2>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+            {[1, 2, 3].map((i) => (
+              <div key={i} className="h-[88px] rounded-2xl skeleton-shimmer" />
+            ))}
+          </div>
+        </section>
+      ) : upNextItems.length > 0 && (
         <section className="space-y-3">
           <div className="flex items-center justify-between">
             <h2 className="flex items-center gap-2 text-lg font-bold text-white">
@@ -154,17 +201,18 @@ export function HomePage({ user }: HomePageProps) {
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
             {upNextItems.slice(0, 3).map((ep) => {
               const poster = imageProxyUrl(ep.poster_path, "w185");
+              const epUrl = `/tv/${ep.tmdb_id}?season=${ep.next_season}&episode=${ep.next_episode}`;
               return (
                 <div
                   key={ep.tmdb_id}
                   className="flex items-center gap-3 rounded-2xl border border-white/10 bg-[#11141D] p-3"
                 >
-                  <Link to={`/tv/${ep.tmdb_id}`} className="h-16 w-11 shrink-0 overflow-hidden rounded-lg bg-zinc-900">
+                  <Link to={epUrl} className="h-16 w-11 shrink-0 overflow-hidden rounded-lg bg-zinc-900">
                     {poster && <img src={poster} alt={ep.title} decoding="async" className="h-full w-full object-cover" />}
                   </Link>
                   <div className="min-w-0 flex-1">
                     <Link
-                      to={`/tv/${ep.tmdb_id}`}
+                      to={epUrl}
                       className="block truncate text-sm font-semibold text-white hover:text-amber-300"
                     >
                       {ep.title}
