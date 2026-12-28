@@ -38,7 +38,7 @@ jobs:
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+            type=raw,value=latest
             type=raw,value=edge,enable=${{ github.ref == 'refs/heads/main' }}
 
       - uses: docker/build-push-action@v7
@@ -54,17 +54,42 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Cleanup old GHCR versions (keep single latest build only)
+      - name: Resolve retained multi-arch digests & prune old GHCR versions
+        id: prune
         if: success() && steps.build.outputs.digest != ''
-        continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITHUB_ACTOR: ${{ github.actor }}
           REPO: ${{ github.repository }}
           KEPT_DIGEST: ${{ steps.build.outputs.digest }}
+          PUSHED_TAGS: ${{ steps.meta.outputs.tags }}
         run: |
+          set -euo pipefail
+          KEEP_FILE="/tmp/keep_digests.txt"
+          CHILD_FILE="/tmp/child_digests.txt"
+          : > "$KEEP_FILE"
+          : > "$CHILD_FILE"
+
+          echo "$KEPT_DIGEST" >> "$KEEP_FILE"
+
+          while IFS= read -r tag; do
+            [ -z "$tag" ] && continue
+            echo "Inspecting multi-arch OCI index for $tag"
+            raw_json="$(docker buildx imagetools inspect --raw "$tag")"
+            echo "$raw_json" | jq -r '.manifests[]?.digest // empty' >> "$CHILD_FILE"
+          done <<< "$PUSHED_TAGS"
+
+          sort -u "$CHILD_FILE" -o "$CHILD_FILE"
+          if [ ! -s "$CHILD_FILE" ]; then
+            echo "Safety abort: resolved child manifest digest list is empty — skipping prune."
+            exit 1
+          fi
+
+          cat "$CHILD_FILE" >> "$KEEP_FILE"
+          sort -u "$KEEP_FILE" -o "$KEEP_FILE"
+          echo "Retaining digests:"
+          cat "$KEEP_FILE"
+
           python3 - << 'EOF'
-          import base64
           import json
           import os
           import time
@@ -72,43 +97,16 @@ jobs:
           import urllib.request
 
           token = os.environ["GITHUB_TOKEN"]
-          actor = os.environ["GITHUB_ACTOR"]
           repo = os.environ["REPO"].lower()
           owner, pkg = repo.split("/", 1)
           kept_digest = os.environ["KEPT_DIGEST"].strip()
 
-          # 1) Exchange GITHUB_TOKEN for a GHCR pull token and inspect the pushed multi-arch index
-          basic = base64.b64encode(f"{actor}:{token}".encode()).decode()
-          tok_req = urllib.request.Request(
-              f"https://ghcr.io/token?scope=repository:{repo}:pull&service=ghcr.io",
-              headers={"Authorization": f"Basic {basic}"},
-          )
-          with urllib.request.urlopen(tok_req, timeout=15) as r:
-              ghcr_token = json.loads(r.read())["token"]
+          with open("/tmp/keep_digests.txt", "r", encoding="utf-8") as f:
+              keep_digests = {line.strip() for line in f if line.strip()}
 
-          idx_req = urllib.request.Request(
-              f"https://ghcr.io/v2/{repo}/manifests/{kept_digest}",
-              headers={
-                  "Authorization": f"Bearer {ghcr_token}",
-                  "Accept": (
-                      "application/vnd.oci.image.index.v1+json, "
-                      "application/vnd.docker.distribution.manifest.list.v2+json, "
-                      "application/vnd.oci.image.manifest.v1+json, "
-                      "application/vnd.docker.distribution.manifest.v2+json"
-                  ),
-              },
-          )
-          with urllib.request.urlopen(idx_req, timeout=15) as r:
-              manifest = json.loads(r.read())
+          if len(keep_digests) < 2:
+              raise SystemExit("Safety abort: fewer than 2 digests in keep_digests.")
 
-          keep_digests = {kept_digest}
-          for m in manifest.get("manifests") or []:
-              if m.get("digest"):
-                  keep_digests.add(m["digest"])
-
-          print(f"Retaining {len(keep_digests)} manifest digest(s) for {kept_digest}: {sorted(keep_digests)}")
-
-          # 2) List all container package versions for this repo (with retry + endpoint fallback)
           gh_headers = {
               "Authorization": f"Bearer {token}",
               "Accept": "application/vnd.github+json",
@@ -152,15 +150,38 @@ jobs:
           deleted = 0
           for v in versions:
               v_digest = v.get("name")
-              if v_digest in keep_digests:
+              tags = ((v.get("metadata") or {}).get("container") or {}).get("tags") or []
+              if v_digest in keep_digests or tags:
+                  if tags and v_digest not in keep_digests:
+                      print(f"Preserving tagged version {v['id']} ({v_digest}, tags={tags})")
                   continue
               vid = v["id"]
               try:
                   gh_request(f"{base_api}/{vid}", method="DELETE")
                   deleted += 1
-                  print(f"Deleted old GHCR version {vid} ({v_digest})")
+                  print(f"Deleted orphaned GHCR version {vid} ({v_digest})")
               except urllib.error.HTTPError as exc:
                   print(f"Skipped deleting {vid} ({v_digest}): HTTP {exc.code}")
 
-          print(f"GHCR cleanup complete: deleted {deleted} old version(s).")
+          print(f"GHCR cleanup complete: deleted {deleted} orphaned version(s).")
           EOF
+
+      - name: Verify pushed tags & child platform manifests after prune
+        if: success()
+        env:
+          IMAGE_BASE: ghcr.io/mehulboricha/tracktv
+          PUSHED_TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          set -euo pipefail
+          while IFS= read -r tag; do
+            [ -z "$tag" ] && continue
+            echo "Verifying index $tag"
+            docker buildx imagetools inspect --raw "$tag" > /dev/null
+          done <<< "$PUSHED_TAGS"
+
+          while IFS= read -r digest; do
+            [ -z "$digest" ] && continue
+            echo "Verifying child manifest ${IMAGE_BASE}@${digest}"
+            docker buildx imagetools inspect --raw "${IMAGE_BASE}@${digest}" > /dev/null
+          done < /tmp/child_digests.txt
+          echo "All multi-arch tag indexes and child platform manifests verified!"
