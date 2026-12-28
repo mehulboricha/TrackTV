@@ -12,6 +12,10 @@ permissions:
   contents: read
   packages: write
 
+concurrency:
+  group: ghcr-release
+  cancel-in-progress: false
+
 jobs:
   docker-release:
     runs-on: ubuntu-latest
@@ -52,6 +56,7 @@ jobs:
 
       - name: Cleanup old GHCR versions (keep single latest build only)
         if: success() && steps.build.outputs.digest != ''
+        continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_ACTOR: ${{ github.actor }}
@@ -62,6 +67,7 @@ jobs:
           import base64
           import json
           import os
+          import time
           import urllib.error
           import urllib.request
 
@@ -102,7 +108,7 @@ jobs:
 
           print(f"Retaining {len(keep_digests)} manifest digest(s) for {kept_digest}: {sorted(keep_digests)}")
 
-          # 2) List all container package versions for this repo
+          # 2) List all container package versions for this repo (with retry + endpoint fallback)
           gh_headers = {
               "Authorization": f"Bearer {token}",
               "Accept": "application/vnd.github+json",
@@ -110,15 +116,28 @@ jobs:
           }
 
           def gh_request(url, method="GET"):
-              req = urllib.request.Request(url, headers=gh_headers, method=method)
-              with urllib.request.urlopen(req, timeout=15) as r:
-                  body = r.read()
-                  return json.loads(body) if body else None
+              for attempt in range(3):
+                  req = urllib.request.Request(url, headers=gh_headers, method=method)
+                  try:
+                      with urllib.request.urlopen(req, timeout=15) as r:
+                          body = r.read()
+                          return json.loads(body) if body else None
+                  except urllib.error.HTTPError as exc:
+                      if exc.code >= 500 and attempt < 2:
+                          time.sleep(2 * (attempt + 1))
+                          continue
+                      raise
+
+          base_api = f"https://api.github.com/users/{owner}/packages/container/{pkg}/versions"
+          try:
+              gh_request(f"{base_api}?per_page=1&page=1")
+          except urllib.error.HTTPError:
+              base_api = f"https://api.github.com/user/packages/container/{pkg}/versions"
 
           versions = []
           page = 1
           while True:
-              batch = gh_request(f"https://api.github.com/user/packages/container/{pkg}/versions?per_page=100&page={page}")
+              batch = gh_request(f"{base_api}?per_page=100&page={page}")
               if not batch:
                   break
               versions.extend(batch)
@@ -137,7 +156,7 @@ jobs:
                   continue
               vid = v["id"]
               try:
-                  gh_request(f"https://api.github.com/user/packages/container/{pkg}/versions/{vid}", method="DELETE")
+                  gh_request(f"{base_api}/{vid}", method="DELETE")
                   deleted += 1
                   print(f"Deleted old GHCR version {vid} ({v_digest})")
               except urllib.error.HTTPError as exc:
