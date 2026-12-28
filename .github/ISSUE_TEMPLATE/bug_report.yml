@@ -1,0 +1,36 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in TrackTV
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Clear, concise description of the bug.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Host OS/arch, Docker Compose version, and browser/PWA mode.
+      placeholder: "Raspberry Pi 4 (linux/arm64), Docker Compose v2, iOS Safari PWA"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Click ...
+        3. See error
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant container logs
+      description: Paste sanitized logs (`docker compose logs --tail=100`). Do not include `.env` secrets or tokens.
+      render: shell

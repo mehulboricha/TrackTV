@@ -1,0 +1,19 @@
+name: Feature Request
+description: Suggest a new feature or improvement for TrackTV
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What workflow or pain point would this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe how you'd like it to work while keeping Pi 4 footprint and TMDB API usage lean.
+    validations:
+      required: true

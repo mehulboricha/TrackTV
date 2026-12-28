@@ -48,8 +48,9 @@ tracktv/
 ├── docker-compose.ghcr.yml        # Prebuilt ghcr.io/mehulboricha/tracktv:latest compose
 ├── .github/
 │   ├── dependabot.yml
-│   ├── ISSUE_TEMPLATE/ (bug_report.md, feature_request.md)
+│   ├── ISSUE_TEMPLATE/ (bug_report.yml, feature_request.yml, config.yml)
 │   ├── PULL_REQUEST_TEMPLATE.md
+│   ├── release.yml
 │   └── workflows/
 │       ├── ci.yml                 # Backend ruff/pytest, frontend tsc/build, Docker smoke check
 │       └── release.yml            # Multi-arch (linux/arm64, linux/amd64) GHCR publish + safe OCI prune
@@ -195,3 +196,4 @@ tracktv/
 
 - **Status:** TrackTV **v2.0.0** is feature-complete, running in single-container Docker (`4567` HTTP / `4568` HTTPS), verified (`13 passed` in `test_v2_features.py`, live `/api/health` ok), and synced with `origin/main` (including mobile Up Next layout polish, instant Home Up Next hydration, episode auto-scroll, and root `apple-touch-icon` PWA fix).
 - **Pending:** None.
+- **Public Repo & Screenshots:** Polished `README.md`, YAML issue forms, `.github/release.yml`, OCI Dockerfile labels, CI `permissions`/`concurrency`, synthetic demo screenshots (`docs/screenshots/`), and `docs/assets/social-preview.png` (`1280×640`).

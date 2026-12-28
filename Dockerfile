@@ -15,6 +15,10 @@ RUN npm run build && \
 # --- Stage 2: Lean Python 3.12 ARM64 runtime ---
 FROM python:3.12-slim AS runtime
 
+LABEL org.opencontainers.image.source="https://github.com/mehulboricha/TrackTV" \
+      org.opencontainers.image.description="Self-hosted, privacy-first TV show, movie, miniseries & anime tracker for Raspberry Pi 4 and macOS" \
+      org.opencontainers.image.licenses="MIT"
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
