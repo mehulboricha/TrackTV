@@ -55,13 +55,17 @@ export function requestPersistentStorage(): void {
   }
 }
 
-export function getMemCached<T>(key: string): T | null {
+export function getMemCacheEntry<T>(key: string): CacheRecord<T> | null {
   const hit = memCache.get(key);
   if (!hit) return null;
   // Refresh LRU position
   memCache.delete(key);
   memCache.set(key, hit);
-  return hit.data as T;
+  return hit as CacheRecord<T>;
+}
+
+export function getMemCached<T>(key: string): T | null {
+  return getMemCacheEntry<T>(key)?.data ?? null;
 }
 
 export async function getIdbCached<T>(key: string): Promise<T | null> {

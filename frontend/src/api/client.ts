@@ -3,6 +3,7 @@ import {
   dedupeInflight,
   enqueueOfflineMutation,
   getIdbCached,
+  getMemCacheEntry,
   invalidateCachePrefix,
   listOfflineMutations,
   removeOfflineMutation,
@@ -715,27 +716,46 @@ async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
   return run();
 }
 
-async function cachedGet<T>(url: string): Promise<T> {
-  try {
-    const data = await apiFetch<T>(url);
-    void setCached(url, data);
-    return data;
-  } catch (err) {
-    const fallback = await getIdbCached<T>(url);
-    if (fallback !== null) return fallback;
-    throw err;
+async function cachedGet<T>(url: string, freshTtlMs = 20_000): Promise<T> {
+  const mem = getMemCacheEntry<T>(url);
+  if (mem !== null) {
+    if (Date.now() - mem.updatedAt >= freshTtlMs) {
+      void apiFetch<T>(url)
+        .then((fresh) => setCached(url, fresh))
+        .catch(() => {});
+    }
+    return mem.data;
   }
+
+  const idb = await getIdbCached<T>(url);
+  if (idb !== null) {
+    void apiFetch<T>(url)
+      .then((fresh) => setCached(url, fresh))
+      .catch(() => {});
+    return idb;
+  }
+
+  const data = await apiFetch<T>(url);
+  void setCached(url, data);
+  return data;
+}
+
+async function mutatingFetch<T>(url: string, init?: RequestInit, invalidatePrefix = "/api/"): Promise<T> {
+  const res = await apiFetch<T>(url, init);
+  await invalidateCachePrefix(invalidatePrefix);
+  return res;
 }
 
 async function queueableMutate<T>(url: string, method: string, body: unknown, invalidatePrefix = "/api/"): Promise<T> {
   const serialized = JSON.stringify(body);
   try {
     const res = await apiFetch<T>(url, { method, body: serialized });
-    void invalidateCachePrefix(invalidatePrefix);
+    await invalidateCachePrefix(invalidatePrefix);
     return res;
   } catch (err) {
     if (err instanceof TypeError || !navigator.onLine) {
       await enqueueOfflineMutation(url, method, serialized);
+      window.dispatchEvent(new CustomEvent("tracktv:queue-changed"));
       return undefined as T;
     }
     throw err;
@@ -771,18 +791,18 @@ export const api = {
     const qs = new URLSearchParams({ media_type: mediaType, time_window: "week" });
     if (options?.exclude_ids) qs.set("exclude_ids", options.exclude_ids);
     if (options?.seed) qs.set("seed", String(options.seed));
-    return apiFetch<TrendingResponse>(`/api/discover/trending?${qs.toString()}`);
+    return cachedGet<TrendingResponse>(`/api/discover/trending?${qs.toString()}`, 60_000);
   },
   search: (q: string, localOnly = false) =>
     apiFetch<SearchResponse>(
       `/api/search?q=${encodeURIComponent(q)}&local_only=${localOnly ? "true" : "false"}`
     ),
   detail: (mediaType: MediaType, tmdbId: number, country: string) =>
-    cachedGet<MediaDetail>(`/api/media/${mediaType}/${tmdbId}?country=${encodeURIComponent(country)}`),
+    cachedGet<MediaDetail>(`/api/media/${mediaType}/${tmdbId}?country=${encodeURIComponent(country)}`, 30_000),
   season: (tmdbId: number, seasonNumber: number) =>
-    apiFetch<SeasonDetailResponse>(`/api/media/tv/${tmdbId}/season/${seasonNumber}`),
-  person: (personId: number) => apiFetch<PersonDetail>(`/api/person/${personId}`),
-  library: () => cachedGet<LibraryEntry[]>("/api/library"),
+    cachedGet<SeasonDetailResponse>(`/api/media/tv/${tmdbId}/season/${seasonNumber}`, 60_000),
+  person: (personId: number) => cachedGet<PersonDetail>(`/api/person/${personId}`, 300_000),
+  library: () => cachedGet<LibraryEntry[]>("/api/library", 20_000),
   upsertLibrary: (body: {
     tmdb_id: number;
     media_type: MediaType;
@@ -797,10 +817,10 @@ export const api = {
     notes?: string;
   }) => queueableMutate<LibraryEntry>("/api/library", "POST", body),
   removeLibrary: (mediaType: MediaType, tmdbId: number) =>
-    apiFetch<void>(`/api/library/${mediaType}/${tmdbId}`, { method: "DELETE" }),
+    mutatingFetch<void>(`/api/library/${mediaType}/${tmdbId}`, { method: "DELETE" }),
 
   // Phase 2 Tracking, Up Next, Rewatches & Custom Lists
-  upNext: () => cachedGet<UpNextQueueResponse>("/api/tracking/up-next"),
+  upNext: () => cachedGet<UpNextQueueResponse>("/api/tracking/up-next", 15_000),
   showProgress: (tmdbId: number) => apiFetch<ShowProgressResponse>(`/api/tracking/shows/${tmdbId}/progress`),
   watchEpisode: (body: {
     tmdb_id: number;
@@ -814,7 +834,7 @@ export const api = {
     notes?: string;
   }) => queueableMutate<ShowProgressResponse>("/api/tracking/episodes/watch", "POST", body),
   unwatchEpisode: (tmdbId: number, seasonNumber: number, episodeNumber: number) =>
-    apiFetch<ShowProgressResponse>(
+    mutatingFetch<ShowProgressResponse>(
       `/api/tracking/episodes/watch/${tmdbId}/${seasonNumber}/${episodeNumber}`,
       { method: "DELETE" }
     ),
@@ -837,7 +857,7 @@ export const api = {
     watched: boolean,
     opts?: { watched_at?: string; undated?: boolean }
   ) =>
-    apiFetch<ShowProgressResponse>("/api/tracking/episodes/mark-season", {
+    mutatingFetch<ShowProgressResponse>("/api/tracking/episodes/mark-season", {
       method: "POST",
       body: JSON.stringify({ tmdb_id: tmdbId, season_number: seasonNumber, watched, ...(opts || {}) }),
     }),
@@ -847,7 +867,7 @@ export const api = {
     episodeNumber?: number,
     opts?: { watched_at?: string; undated?: boolean }
   ) =>
-    apiFetch<ShowProgressResponse>("/api/tracking/episodes/mark-up-to", {
+    mutatingFetch<ShowProgressResponse>("/api/tracking/episodes/mark-up-to", {
       method: "POST",
       body: JSON.stringify({
         tmdb_id: tmdbId,
@@ -859,33 +879,42 @@ export const api = {
   rewatchCycles: (mediaType: MediaType, tmdbId: number) =>
     apiFetch<RewatchCycle[]>(`/api/tracking/rewatch/${mediaType}/${tmdbId}`),
   startRewatch: (mediaType: MediaType, tmdbId: number) =>
-    apiFetch<RewatchCycle[]>(`/api/tracking/rewatch/${mediaType}/${tmdbId}/start`, { method: "POST" }),
+    mutatingFetch<RewatchCycle[]>(`/api/tracking/rewatch/${mediaType}/${tmdbId}/start`, { method: "POST" }),
   completeRewatch: (mediaType: MediaType, tmdbId: number, body: { rating?: number; notes?: string } = {}) =>
-    apiFetch<RewatchCycle[]>(`/api/tracking/rewatch/${mediaType}/${tmdbId}/complete`, {
+    mutatingFetch<RewatchCycle[]>(`/api/tracking/rewatch/${mediaType}/${tmdbId}/complete`, {
       method: "POST",
       body: JSON.stringify(body),
     }),
 
   hiddenTitles: () => apiFetch<HiddenTitle[]>("/api/hidden"),
   hideTitle: (body: { tmdb_id: number; media_type: MediaType; title: string; poster_path?: string | null }) =>
-    apiFetch<HiddenTitle>("/api/hidden", { method: "POST", body: JSON.stringify(body) }),
+    mutatingFetch<HiddenTitle>("/api/hidden", { method: "POST", body: JSON.stringify(body) }),
   unhideTitle: (mediaType: MediaType, tmdbId: number) =>
-    apiFetch<void>(`/api/hidden/${mediaType}/${tmdbId}`, { method: "DELETE" }),
+    mutatingFetch<void>(`/api/hidden/${mediaType}/${tmdbId}`, { method: "DELETE" }),
 
-  lists: () => cachedGet<CustomList[]>("/api/lists"),
+  lists: () => cachedGet<CustomList[]>("/api/lists", 30_000),
   createList: (body: { name: string; description?: string; is_shared?: boolean }) =>
-    apiFetch<CustomList>("/api/lists", { method: "POST", body: JSON.stringify(body) }),
+    mutatingFetch<CustomList>("/api/lists", { method: "POST", body: JSON.stringify(body) }, "/api/lists"),
   getList: (listId: number) => apiFetch<CustomListDetail>(`/api/lists/${listId}`),
   updateList: (listId: number, body: { name?: string; description?: string; is_shared?: boolean }) =>
-    apiFetch<CustomList>(`/api/lists/${listId}`, { method: "PATCH", body: JSON.stringify(body) }),
-  deleteList: (listId: number) => apiFetch<void>(`/api/lists/${listId}`, { method: "DELETE" }),
+    mutatingFetch<CustomList>(`/api/lists/${listId}`, { method: "PATCH", body: JSON.stringify(body) }, "/api/lists"),
+  deleteList: (listId: number) =>
+    mutatingFetch<void>(`/api/lists/${listId}`, { method: "DELETE" }, "/api/lists"),
   addToList: (listId: number, mediaType: MediaType, tmdbId: number) =>
-    apiFetch<CustomListDetail>(`/api/lists/${listId}/items`, {
-      method: "POST",
-      body: JSON.stringify({ media_type: mediaType, tmdb_id: tmdbId }),
-    }),
+    mutatingFetch<CustomListDetail>(
+      `/api/lists/${listId}/items`,
+      {
+        method: "POST",
+        body: JSON.stringify({ media_type: mediaType, tmdb_id: tmdbId }),
+      },
+      "/api/lists"
+    ),
   removeFromList: (listId: number, mediaType: MediaType, tmdbId: number) =>
-    apiFetch<CustomListDetail>(`/api/lists/${listId}/items/${mediaType}/${tmdbId}`, { method: "DELETE" }),
+    mutatingFetch<CustomListDetail>(
+      `/api/lists/${listId}/items/${mediaType}/${tmdbId}`,
+      { method: "DELETE" },
+      "/api/lists"
+    ),
 
   // Auth & Profile
   setupStatus: () => apiFetch<{ needs_setup: boolean }>("/api/auth/setup-status"),
@@ -1000,7 +1029,7 @@ export const api = {
     if (start) qs.set("start", start);
     if (end) qs.set("end", end);
     const q = qs.toString();
-    return apiFetch<CalendarResponse>(`/api/calendar${q ? `?${q}` : ""}`);
+    return cachedGet<CalendarResponse>(`/api/calendar${q ? `?${q}` : ""}`, 60_000);
   },
   calendarToken: (rotate = false) =>
     apiFetch<CalendarTokenResponse>(`/api/calendar/token?rotate=${rotate ? "true" : "false"}`),
@@ -1022,7 +1051,7 @@ export const api = {
     apiFetch<{ delivered: boolean }>(`/api/notifications/channels/${id}/test`, { method: "POST" }),
 
   statsOverview: (year?: number) =>
-    apiFetch<StatsOverviewResponse>(`/api/stats/overview${year ? `?year=${year}` : ""}`),
+    cachedGet<StatsOverviewResponse>(`/api/stats/overview${year ? `?year=${year}` : ""}`, 60_000),
 
   // Phase 4: Local Hybrid Recommendations, Tonight's Pick & Watch-Together Blend
   recommendations: (params: {
@@ -1053,7 +1082,7 @@ export const api = {
     if (params.steer) qs.set("steer", params.steer);
     if (params.more_like) qs.set("more_like", params.more_like);
     const q = qs.toString();
-    return apiFetch<RecommendationsResponse>(`/api/recommendations${q ? `?${q}` : ""}`);
+    return cachedGet<RecommendationsResponse>(`/api/recommendations${q ? `?${q}` : ""}`, 45_000);
   },
   recommendationBlend: (
     partnerUserId: number,
@@ -1070,7 +1099,7 @@ export const api = {
     if (maxRuntime) qs.set("max_runtime", String(maxRuntime));
     if (options?.exclude_ids) qs.set("exclude_ids", options.exclude_ids);
     if (options?.seed) qs.set("seed", String(options.seed));
-    return apiFetch<RecommendationsResponse>(`/api/recommendations/blend?${qs.toString()}`);
+    return cachedGet<RecommendationsResponse>(`/api/recommendations/blend?${qs.toString()}`, 45_000);
   },
   aiDeepCutCurator: () =>
     apiFetch<{ results: Array<{ tmdb_id: number; media_type: MediaType; title: string; poster_path: string | null; year: string | null; vote_average: number; reason: string }> }>(
@@ -1092,12 +1121,20 @@ export const api = {
     apiFetch<MovieCollectionResponse | null>(`/api/media/movie/${tmdbId}/collection`),
   integrationsConfig: () => apiFetch<IntegrationsConfigView>("/api/integrations/config"),
   updateIntegrationsConfig: (body: Record<string, string | undefined>) =>
-    apiFetch<IntegrationsConfigView>("/api/integrations/config", {
-      method: "PUT",
-      body: JSON.stringify(body),
-    }),
+    mutatingFetch<IntegrationsConfigView>(
+      "/api/integrations/config",
+      {
+        method: "PUT",
+        body: JSON.stringify(body),
+      },
+      "/api/integrations"
+    ),
   pullMediaSync: () => apiFetch<{ scanned: number; added: number }>("/api/integrations/pull-sync", { method: "POST" }),
-  arrStatus: () => apiFetch<{ configured: boolean; provider: string | null; ai_configured: boolean }>("/api/integrations/arr-status"),
+  arrStatus: () =>
+    cachedGet<{ configured: boolean; provider: string | null; ai_configured: boolean }>(
+      "/api/integrations/arr-status",
+      300_000
+    ),
   requestMediaViaArr: (mediaType: MediaType, tmdbId: number, title: string) =>
     apiFetch<{ requested: boolean; provider: string }>("/api/integrations/request", {
       method: "POST",

@@ -1,4 +1,4 @@
-const CACHE_NAME = "tracktv-pwa-v4";
+const CACHE_NAME = "tracktv-pwa-v5";
 const MAX_CACHE_ENTRIES = 400;
 const SHELL_URLS = ["/", "/manifest.webmanifest", "/logo.png", "/apple-touch-icon.png", "/icons/favicon-32.png", "/icons/icon-192.png"];
 
@@ -47,6 +47,7 @@ self.addEventListener("fetch", (event) => {
     url.pathname.startsWith("/api/images/") ||
     url.pathname.startsWith("/assets/") ||
     url.pathname.startsWith("/icons/") ||
+    url.pathname === "/manifest.webmanifest" ||
     url.pathname === "/apple-touch-icon.png" ||
     url.pathname === "/apple-touch-icon-precomposed.png" ||
     url.pathname === "/logo.png" ||

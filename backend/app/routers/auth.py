@@ -23,6 +23,7 @@ from app.services.auth import (
     set_session_cookie,
     verify_secret,
 )
+from app.services.user_cache import invalidate_user_cache
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -272,6 +273,7 @@ async def update_me(
         user.token_version += 1
 
     await db.commit()
+    invalidate_user_cache(user.id)
     await db.refresh(user)
     if creds_changed:
         settings = request.app.state.settings

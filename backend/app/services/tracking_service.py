@@ -39,6 +39,7 @@ from app.schemas.tracking import (
     WaitingForSeasonItem,
 )
 from app.services.media_service import MediaService
+from app.services.user_cache import get_user_cache, invalidate_user_cache, set_user_cache
 
 logger = logging.getLogger(__name__)
 
@@ -369,6 +370,7 @@ class TrackingService:
         await db.flush()
         await self._reconcile_tv_completion(db, cache_db, lib)
         await db.commit()
+        invalidate_user_cache(user_id)
         return await self.get_show_progress(db, cache_db, user_id, req.tmdb_id)
 
     async def unwatch_episode(
@@ -403,6 +405,7 @@ class TrackingService:
         if lib is not None:
             await self._reconcile_tv_completion(db, cache_db, lib, promote_to_watching=False)
         await db.commit()
+        invalidate_user_cache(user_id)
         return await self.get_show_progress(db, cache_db, user_id, tmdb_id)
 
     async def update_episode_log(
@@ -453,6 +456,7 @@ class TrackingService:
         await db.flush()
         await self._reconcile_tv_completion(db, cache_db, lib)
         await db.commit()
+        invalidate_user_cache(user_id)
         await db.refresh(log)
         return EpisodeLogResponse.model_validate(log, from_attributes=True)
 
@@ -511,6 +515,7 @@ class TrackingService:
         await db.flush()
         await self._reconcile_tv_completion(db, cache_db, lib)
         await db.commit()
+        invalidate_user_cache(user_id)
         return await self.get_show_progress(db, cache_db, user_id, req.tmdb_id)
 
     async def mark_up_to_here(
@@ -559,6 +564,7 @@ class TrackingService:
         await db.flush()
         await self._reconcile_tv_completion(db, cache_db, lib)
         await db.commit()
+        invalidate_user_cache(user_id)
         return await self.get_show_progress(db, cache_db, user_id, req.tmdb_id)
 
     async def start_rewatch(
@@ -572,6 +578,7 @@ class TrackingService:
         lib.updated_at = utcnow()
         await self._ensure_cycle(db, user_id, media_type, tmdb_id, lib.current_rewatch)
         await db.commit()
+        invalidate_user_cache(user_id)
         return await self.list_cycles(db, user_id, media_type, tmdb_id)
 
     async def complete_watch_cycle(
@@ -609,6 +616,7 @@ class TrackingService:
         lib.rewatch_count = max(lib.rewatch_count, lib.current_rewatch)
         lib.updated_at = utcnow()
         await db.commit()
+        invalidate_user_cache(user_id)
         return await self.list_cycles(db, user_id, media_type, tmdb_id)
 
     async def list_cycles(
@@ -630,6 +638,11 @@ class TrackingService:
     async def get_up_next_queue(
         self, db: AsyncSession, cache_db: AsyncSession, user: User
     ) -> UpNextQueueResponse:
+        cache_key = f"s:{int(user.spoiler_shield)}"
+        cached = get_user_cache("up_next", user.id, cache_key, ttl_seconds=120.0)
+        if cached is not None:
+            return cached[0]
+
         libs = (
             await db.execute(
                 select(UserLibrary)
@@ -648,9 +661,11 @@ class TrackingService:
         waiting_for_season: list[WaitingForSeasonItem] = []
 
         if not libs:
-            return UpNextQueueResponse(items=[], waiting_for_season=[], spoiler_shield=user.spoiler_shield)
+            empty_res = UpNextQueueResponse(items=[], waiting_for_season=[], spoiler_shield=user.spoiler_shield)
+            set_user_cache("up_next", user.id, empty_res, cache_key, ttl_seconds=120.0)
+            return empty_res
 
-        # Batch-load EpisodeLogs for all Watching shows (eliminates N+1)
+        # Batch-load EpisodeLogs, MediaCache, and SeasonCache for all Watching shows (eliminates N+1)
         lib_tids = [lib.tmdb_id for lib in libs]
         all_log_rows = (
             await db.execute(
@@ -669,8 +684,43 @@ class TrackingService:
         for tid, rw, s_num, ep_num in all_log_rows:
             logs_by_show_rw.setdefault((int(tid), int(rw)), set()).add((int(s_num), int(ep_num)))
 
+        mc_rows = (
+            await cache_db.execute(
+                select(MediaCache).where(MediaCache.tmdb_id.in_(lib_tids), MediaCache.media_type == "tv")
+            )
+        ).scalars().all()
+        mc_payload_map: dict[int, dict] = {}
+        for mc in mc_rows:
+            try:
+                mc_payload_map[int(mc.tmdb_id)] = json.loads(mc.payload_json)
+            except json.JSONDecodeError:
+                pass
+
+        sc_rows = (
+            await cache_db.execute(select(SeasonCache).where(SeasonCache.tmdb_id.in_(lib_tids)))
+        ).scalars().all()
+        sc_eps_map: dict[tuple[int, int], list[dict]] = {}
+        for sc in sc_rows:
+            try:
+                eps = json.loads(sc.payload_json).get("episodes") or []
+                if eps:
+                    sc_eps_map[(int(sc.tmdb_id), int(sc.season_number))] = sorted(
+                        eps, key=lambda e: int(e.get("episode_number") or 0)
+                    )
+            except json.JSONDecodeError:
+                pass
+
         for lib in libs:
-            payload, reg_seasons = await self._regular_seasons_from_cache(db, cache_db, lib.tmdb_id)
+            payload = mc_payload_map.get(lib.tmdb_id)
+            if payload is None:
+                payload, reg_seasons = await self._regular_seasons_from_cache(db, cache_db, lib.tmdb_id)
+            else:
+                reg_seasons = [
+                    s
+                    for s in (payload.get("seasons") or [])
+                    if isinstance(s, dict) and int(s.get("season_number") or 0) >= 1 and int(s.get("episode_count") or 0) > 0
+                ]
+                reg_seasons.sort(key=lambda s: int(s["season_number"]))
             if not payload or not reg_seasons:
                 continue
 
@@ -698,7 +748,9 @@ class TrackingService:
             for s in seasons:
                 s_num = int(s["season_number"])
                 s_count = int(s.get("episode_count") or 0)
-                episodes = await self._season_episodes(db, cache_db, lib.tmdb_id, s_num, s_count)
+                episodes = sc_eps_map.get((lib.tmdb_id, s_num))
+                if episodes is None:
+                    episodes = await self._season_episodes(db, cache_db, lib.tmdb_id, s_num, s_count)
                 raw_entries.extend((s_num, ep) for ep in episodes)
 
             if min_season == 0:
@@ -813,11 +865,13 @@ class TrackingService:
 
         # Aired episodes first, preserving most-recently-updated (watched) order within each group
         items.sort(key=lambda i: i.is_upcoming)
-        return UpNextQueueResponse(
+        result = UpNextQueueResponse(
             items=items,
             waiting_for_season=waiting_for_season,
             spoiler_shield=user.spoiler_shield,
         )
+        set_user_cache("up_next", user.id, result, cache_key, ttl_seconds=120.0)
+        return result
 
     # =========================================================================
     # CUSTOM LISTS

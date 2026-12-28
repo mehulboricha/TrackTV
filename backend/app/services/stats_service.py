@@ -13,6 +13,7 @@ from app.schemas.stats import (
     StatsOverviewResponse,
     YearlyWrappedSummary,
 )
+from app.services.user_cache import get_user_cache, set_user_cache
 
 
 def _compute_longest_streak(dates: set[date]) -> int:
@@ -37,6 +38,11 @@ async def compute_stats_overview(
     year: Optional[int] = None,
     tz_name: str = "Asia/Kolkata",
 ) -> StatsOverviewResponse:
+    cache_key = f"y:{year or 'all'}:{tz_name}"
+    cached = get_user_cache("stats", user_id, cache_key, ttl_seconds=300.0)
+    if cached is not None:
+        return cached[0]
+
     try:
         tz = ZoneInfo(tz_name)
     except Exception:
@@ -227,7 +233,7 @@ async def compute_stats_overview(
             items.sort(key=lambda i: i.count, reverse=True)
         return items[:12]
 
-    return StatsOverviewResponse(
+    result = StatsOverviewResponse(
         wrapped=wrapped,
         status_counts=status_counts,
         heatmap=heatmap,
@@ -237,3 +243,5 @@ async def compute_stats_overview(
         reactions=_to_items(reaction_counts),
         ratings=_to_items(rating_counts, sort_by_key=True),
     )
+    set_user_cache("stats", user_id, result, cache_key, ttl_seconds=300.0)
+    return result

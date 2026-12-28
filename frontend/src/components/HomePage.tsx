@@ -131,22 +131,41 @@ export function HomePage({ user }: HomePageProps) {
   }, [upNextHintKey]);
 
   const quickMarkNext = async (ep: UpNextItem) => {
-    await api.watchEpisode({
-      tmdb_id: ep.tmdb_id,
-      season_number: ep.next_season,
-      episode_number: ep.next_episode,
-    });
-    const refreshed = await api.upNext();
-    // Keep the quick-mark strip stable too: advance this show in place until refresh.
-    setUpNextItems((current) => {
-      const index = current.findIndex((x) => x.tmdb_id === ep.tmdb_id);
-      const nextForShow = refreshed.items.find((x) => x.tmdb_id === ep.tmdb_id);
-      if (index === -1) return refreshed.items;
-      const updated = [...current];
-      if (nextForShow) updated[index] = nextForShow;
-      else updated.splice(index, 1);
-      return updated;
-    });
+    const snapshot = upNextItems;
+    setUpNextItems((current) =>
+      current.map((x) =>
+        x.tmdb_id === ep.tmdb_id
+          ? {
+              ...x,
+              watched_count: x.watched_count + 1,
+              next_episode: x.next_episode + 1,
+              progress_percent: Math.min(100, Math.round(((x.watched_count + 1) / Math.max(1, x.total_episodes)) * 100)),
+              remaining_minutes: Math.max(0, x.remaining_minutes - (x.next_episode_runtime || 42)),
+            }
+          : x
+      )
+    );
+    try {
+      const res = await api.watchEpisode({
+        tmdb_id: ep.tmdb_id,
+        season_number: ep.next_season,
+        episode_number: ep.next_episode,
+      });
+      if (res === undefined) return; // Queued offline: keep optimistic state
+      const refreshed = await api.upNext();
+      // Keep the quick-mark strip stable too: advance this show in place until refresh.
+      setUpNextItems((current) => {
+        const index = current.findIndex((x) => x.tmdb_id === ep.tmdb_id);
+        const nextForShow = refreshed.items.find((x) => x.tmdb_id === ep.tmdb_id);
+        if (index === -1) return refreshed.items;
+        const updated = [...current];
+        if (nextForShow) updated[index] = nextForShow;
+        else updated.splice(index, 1);
+        return updated;
+      });
+    } catch {
+      setUpNextItems(snapshot);
+    }
   };
 
   const hero = items[0];

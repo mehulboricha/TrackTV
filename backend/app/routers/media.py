@@ -17,6 +17,7 @@ from app.schemas.media import (
     TrendingResponse,
 )
 from app.services.auth import get_current_user, get_optional_user
+from app.services.user_cache import invalidate_user_cache
 from app.services.media_service import parse_exclude_keys
 from app.services.tmdb_client import TMDBCircuitOpenError, TMDBNotConfiguredError, TMDBUpstreamError
 
@@ -228,6 +229,7 @@ async def upsert_library_entry(
         existing.updated_at = now
 
     await db.commit()
+    invalidate_user_cache(current_user.id)
     await db.refresh(existing)
     return LibraryEntryResponse.model_validate(existing, from_attributes=True)
 
@@ -248,4 +250,5 @@ async def delete_library_entry(
     if existing:
         await db.delete(existing)
         await db.commit()
+        invalidate_user_cache(current_user.id)
     return Response(status_code=204)

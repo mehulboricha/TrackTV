@@ -21,6 +21,7 @@ from app.schemas.tracking import (
     UpNextQueueResponse,
 )
 from app.services.auth import get_current_user
+from app.services.user_cache import get_user_cache
 
 router = APIRouter(prefix="/api", tags=["tracking"])
 
@@ -28,12 +29,21 @@ router = APIRouter(prefix="/api", tags=["tracking"])
 @router.get("/tracking/up-next", response_model=UpNextQueueResponse)
 async def get_up_next(
     request: Request,
+    response: Response,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     cache_db: AsyncSession = Depends(get_cache_db),
-) -> UpNextQueueResponse:
+):
     service = request.app.state.tracking_service
-    return await service.get_up_next_queue(db, cache_db, current_user)
+    res = await service.get_up_next_queue(db, cache_db, current_user)
+    cached = get_user_cache("up_next", current_user.id, f"s:{int(current_user.spoiler_shield)}")
+    if cached is not None:
+        _, etag = cached
+        if request.headers.get("if-none-match") == etag:
+            return Response(status_code=304, headers={"ETag": etag, "Cache-Control": "private, no-cache"})
+        response.headers["ETag"] = etag
+        response.headers["Cache-Control"] = "private, no-cache"
+    return res
 
 
 @router.get("/tracking/shows/{tmdb_id}/progress", response_model=ShowProgressResponse)

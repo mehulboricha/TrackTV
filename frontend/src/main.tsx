@@ -23,6 +23,16 @@ if ("serviceWorker" in navigator) {
   });
 }
 
+// Prevent accidental pinch-zoom on iOS Safari / trackpads for native app feel
+document.addEventListener("gesturestart", (e) => e.preventDefault(), { passive: false });
+document.addEventListener(
+  "touchmove",
+  (e) => {
+    if (e.touches.length > 1) e.preventDefault();
+  },
+  { passive: false }
+);
+
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <BrowserRouter>

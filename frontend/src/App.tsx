@@ -75,7 +75,16 @@ export function App() {
   useEffect(() => {
     if (!user) return;
     api.connectivity().then((c) => setWanOffline(c.local_mode)).catch(() => {});
-    api.upNext().then((q) => updateAppBadge(q.items.filter((i) => !i.is_upcoming).length)).catch(() => {});
+    if (navigator.onLine) {
+      void flushOfflineMutations().then((n) => {
+        if (n > 0) {
+          window.dispatchEvent(new CustomEvent("tracktv:queue-changed"));
+        }
+        api.upNext().then((q) => updateAppBadge(q.items.filter((i) => !i.is_upcoming).length)).catch(() => {});
+      });
+    } else {
+      api.upNext().then((q) => updateAppBadge(q.items.filter((i) => !i.is_upcoming).length)).catch(() => {});
+    }
   }, [user]);
 
   useEffect(() => {

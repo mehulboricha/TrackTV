@@ -91,7 +91,8 @@ tracktv/
 │   │   │   ├── scrobble_service.py# Jellyfin/Plex/Emby webhook receiver & media_server_inventory
 │   │   │   ├── stats_service.py   # Yearly Wrapped, 52-week heatmap, streaks, breakdowns
 │   │   │   ├── tmdb_client.py     # TokenBucket, singleflight, ETag 304, 429/circuit breaker, IPv4 fallback, WAN status
-│   │   │   └── tracking_service.py# Aired-only Up Next, Waiting for Season, historical logs, completion rules, rewatches
+│   │   │   ├── tracking_service.py# Batched Up Next, Waiting for Season, historical logs, completion rules, rewatches
+│   │   │   └── user_cache.py      # Per-user in-memory micro-cache + ETag generation & write invalidation
 │   │   └── routers/               # admin, auth, calendar, certs, health, hidden, images, importers, integrations, media, recommendations, scrobble, stats, tracking
 │   └── tests/                     # conftest.py + 8 test modules (auth, hidden/upcoming, phase2-5, tmdb/cache, v2)
 └── frontend/
@@ -99,7 +100,7 @@ tracktv/
     ├── public/
     │   ├── apple-touch-icon.png, apple-touch-icon-precomposed.png, favicon.ico, logo.png
     │   ├── manifest.webmanifest   # Standalone PWA manifest + shortcuts
-    │   ├── sw.js                  # Service Worker (tracktv-pwa-v4): shell + /api/images/* CacheFirst
+    │   ├── sw.js                  # Service Worker (tracktv-pwa-v5): shell + manifest + /api/images/* CacheFirst
     │   └── icons/                 # apple-touch-icon.png, favicon-32.png, icon-192.png, icon-512.png, icon-maskable.png
     └── src/
         ├── App.tsx, index.css, main.tsx
@@ -113,7 +114,7 @@ tracktv/
 ### Module Communication
 - `server.py` creates one `asyncio` event loop running HTTP (`4567`) and, when certs exist (or hot-reloaded by `/api/certs/generate`), HTTPS (`4568`) sharing a single `FastAPI` instance (`main.py`).
 - `main.py` serves `/api/*`, serves pre-compressed `.gz` Vite assets when `Accept-Encoding: gzip` is present, and falls back to `static/index.html` for client-side routes.
-- Frontend `client.ts` deduplicates concurrent GETs (`dedupeInflight`), caches responses in `Memory LRU + IndexedDB` (`cache.ts`), and queues offline check-ins/ratings in IndexedDB (`offline_queue`) for automatic flush when connectivity returns.
+- Frontend `client.ts` deduplicates concurrent GETs (`dedupeInflight`), serves true SWR from `Memory LRU + IndexedDB` (`cache.ts`) with strict `mutatingFetch`/`queueableMutate` invalidation, prefetches `MediaCard` details on hover, and flushes offline check-ins/ratings (`offline_queue`) on reconnect and authenticated boot.
 
 ---
 

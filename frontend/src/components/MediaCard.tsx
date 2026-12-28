@@ -1,12 +1,36 @@
+import { useRef } from "react";
 import { Link } from "react-router-dom";
 import { BookmarkCheck, Film, Star, Tv } from "lucide-react";
-import { imageProxyUrl, MediaSummary } from "../api/client";
+import { api, imageProxyUrl, MediaSummary } from "../api/client";
 import { HideButton } from "./HideButton";
 
 export function MediaCard({ item, onHidden }: { item: MediaSummary; onHidden?: () => void }) {
   const poster = imageProxyUrl(item.poster_path, "w342");
+  const prefetchTimer = useRef<number | null>(null);
+
+  const schedulePrefetch = () => {
+    if ((navigator as { connection?: { saveData?: boolean } }).connection?.saveData) return;
+    if (prefetchTimer.current !== null) return;
+    prefetchTimer.current = window.setTimeout(() => {
+      prefetchTimer.current = null;
+      const country = localStorage.getItem("tracktv_country") || "IN";
+      void api.detail(item.media_type, item.tmdb_id, country).catch(() => {});
+    }, 120);
+  };
+
+  const cancelPrefetch = () => {
+    if (prefetchTimer.current !== null) {
+      window.clearTimeout(prefetchTimer.current);
+      prefetchTimer.current = null;
+    }
+  };
+
   return (
-    <div className="group relative flex flex-col overflow-hidden rounded-2xl border border-white/[0.07] bg-[#11141D] transition-transform duration-200 hover:-translate-y-1 hover:border-amber-400/40">
+    <div
+      onMouseEnter={schedulePrefetch}
+      onMouseLeave={cancelPrefetch}
+      className="group relative flex flex-col overflow-hidden rounded-2xl border border-white/[0.07] bg-[#11141D] transition-transform duration-200 hover:-translate-y-1 hover:border-amber-400/40"
+    >
       <Link to={`/${item.media_type}/${item.tmdb_id}`} className="block">
         <div className="relative aspect-[2/3] w-full overflow-hidden bg-zinc-900">
           {poster ? (

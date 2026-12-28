@@ -223,7 +223,7 @@ export function Navbar({
 
   return (
     <>
-      <header className="sticky top-0 z-40 border-b border-white/[0.08] bg-[#090A0F]/92 backdrop-blur-xl pt-[env(safe-area-inset-top)]">
+      <header className="sticky top-0 z-40 border-b border-white/[0.08] bg-[#090A0F]/96 md:bg-[#090A0F]/92 md:backdrop-blur-xl pt-[env(safe-area-inset-top)]">
         {/* Tier 1: Brand + Spacious Command Search Bar + Region/Controls/Profile */}
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-2.5 px-4 py-2.5 sm:px-6 md:flex-nowrap">
           <Link to="/" className="order-1 shrink-0">
@@ -649,7 +649,7 @@ export function Navbar({
       </header>
 
       {/* Mobile-First Fixed Bottom Navigation Bar */}
-      <nav className="fixed bottom-0 inset-x-0 z-40 flex lg:hidden items-center border-t border-white/10 bg-[#090A0F]/95 px-2 pb-[max(0.35rem,env(safe-area-inset-bottom))] pt-1 backdrop-blur-xl">
+      <nav className="fixed bottom-0 inset-x-0 z-40 flex lg:hidden items-center border-t border-white/10 bg-[#090A0F]/96 px-2 pb-[max(0.35rem,env(safe-area-inset-bottom))] pt-1">
         <Link to="/" className={mobileTabClass("/")}>
           <Compass className="h-5 w-5" />
           <span>Discover</span>
