@@ -345,8 +345,19 @@ export function App() {
             <button
               type="button"
               onClick={() => {
-                swRegistration.waiting?.postMessage({ type: "SKIP_WAITING" });
-                window.location.reload();
+                if (!swRegistration.waiting) {
+                  window.location.reload();
+                  return;
+                }
+                let reloaded = false;
+                const reloadOnce = () => {
+                  if (reloaded) return;
+                  reloaded = true;
+                  window.location.reload();
+                };
+                navigator.serviceWorker?.addEventListener("controllerchange", reloadOnce, { once: true });
+                swRegistration.waiting.postMessage({ type: "SKIP_WAITING" });
+                window.setTimeout(reloadOnce, 800);
               }}
               className="rounded-lg bg-amber-400 px-3 py-1 font-semibold text-zinc-950 hover:bg-amber-300"
             >

@@ -9,6 +9,9 @@ if ("serviceWorker" in navigator) {
     navigator.serviceWorker
       .register("/sw.js")
       .then((reg) => {
+        if (reg.waiting && navigator.serviceWorker.controller) {
+          window.dispatchEvent(new CustomEvent("tracktv:sw-update", { detail: reg }));
+        }
         reg.addEventListener("updatefound", () => {
           const installing = reg.installing;
           if (!installing) return;
