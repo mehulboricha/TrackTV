@@ -32,6 +32,13 @@ async def get_debug_mode_flag(db: AsyncSession) -> bool:
     return bool(row and row.value.strip().lower() == "true")
 
 
+async def get_backups_enabled_flag(db: AsyncSession) -> bool:
+    row = await db.get(AppSetting, "backups_enabled")
+    if row is None:
+        return True
+    return row.value.strip().lower() != "false"
+
+
 def to_user_response(
     user: User,
     impersonated_by_id: int | None = None,

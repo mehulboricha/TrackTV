@@ -93,7 +93,7 @@ On a fresh install, TrackTV launches a **First-Run Setup Wizard** to create your
 ### 4. Built-In LAN HTTPS (Port `4568`) & Installable PWA
 1. Sign in as Admin and open **Admin Controls → HTTPS & Local CA Certificates**.
 2. Enter your LAN IP / `.local` hostname / Tailscale domain and click **Generate HTTPS Certificate**.
-3. On any household device, open **Profile & Security → Install & Trust HTTPS Certificate** (or the link on the login screen) to download `tracktv-ca.crt` or the one-tap Apple `.mobileconfig` profile.
+3. Download `tracktv-ca.crt` (Mac/Windows/Android) or `tracktv-ca.mobileconfig` (iPhone/iPad) directly from the **Admin Controls → HTTPS & Local CA Certificates** card (or from **Profile & Security → Install & Trust HTTPS Certificate** / the login screen).
 4. Access TrackTV at **`https://<your-host>:4568`** to unlock full PWA installation, App Badging, and offline check-in queueing!
 
 ### 5. LAN-Only Resilience
@@ -106,7 +106,7 @@ When your Internet (WAN) goes down while your LAN stays up, TrackTV automaticall
 TrackTV separates permanent user state from re-fetchable caches across two volume mounts:
 
 - `./data/config:/data/config` — **Back this up!** Contains `tracktv.db` (users, libraries, episode logs, rewatches, custom lists, webhook tokens, import jobs), `.secret_key`, and `imports/`.
-- `./data/cache:/data/cache` — **Safe to exclude from backups or wipe anytime.** Contains `cache.db` (TMDB metadata cache, FTS5 search index, IMDb bulk ratings, sync state) and `image_cache/` (4 GB WebP cache). Deleted cache files are automatically recreated/re-fetched on demand.
+- `./data/cache:/data/cache` — **Safe to exclude from backups or wipe anytime.** Contains `cache.db` (TMDB metadata cache, FTS5 search index, IMDb bulk ratings, sync state), `image_cache/` (4 GB WebP cache), and `backups/` (toggleable rolling SQLite snapshots). Deleted cache files are automatically recreated/re-fetched on demand.
 
 ---
 
@@ -118,7 +118,7 @@ TrackTV separates permanent user state from re-fetchable caches across two volum
 | `PORT` | `4567` | Host & container HTTP port |
 | `HTTPS_PORT` | `4568` | Built-in LAN HTTPS port |
 | `ADMIN_INITIAL_PASSWORD` | *(empty)* | Optional headless initial admin password (skips Setup Wizard) |
-| `BACKUP_RETENTION_COUNT` | `14` | Number of nightly gzipped SQLite snapshots kept in `/data/config/backups/` |
+| `BACKUP_RETENTION_COUNT` | `14` | Number of nightly gzipped SQLite snapshots kept in `/data/cache/backups/` (toggleable in Admin) |
 | `PUID` / `PGID` | `1000` | Non-root container UID/GID |
 | `TMDB_RATE_LIMIT_RPS` | `10` | Max outbound TMDB requests per second |
 | `DEFAULT_COUNTRY` | `IN` | Default ISO 3166-1 country for OTT Watch Providers |

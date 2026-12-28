@@ -78,7 +78,7 @@ class Settings(BaseSettings):
 
     @property
     def backups_dir(self) -> Path:
-        return self.resolved_config_dir / "backups"
+        return self.resolved_cache_dir / "backups"
 
     @property
     def secret_key_path(self) -> Path:

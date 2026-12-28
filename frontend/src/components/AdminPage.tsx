@@ -5,6 +5,7 @@ import {
   Archive,
   Check,
   Database,
+  Download,
   Edit3,
   ExternalLink,
   Eye,
@@ -59,8 +60,11 @@ export function AdminPage({ currentUser, onUserUpdated, onImpersonated }: AdminP
 
   // Rolling Backups
   const [backups, setBackups] = useState<BackupFileSummary[]>([]);
+  const [backupsEnabled, setBackupsEnabled] = useState<boolean>(true);
+  const [savingBackupsToggle, setSavingBackupsToggle] = useState(false);
   const [backingUp, setBackingUp] = useState(false);
   const [restoringFile, setRestoringFile] = useState<string | null>(null);
+  const [deletingFile, setDeletingFile] = useState<string | null>(null);
 
   // Create User form
   const [showCreate, setShowCreate] = useState(false);
@@ -101,7 +105,13 @@ export function AdminPage({ currentUser, onUserUpdated, onImpersonated }: AdminP
   useEffect(() => {
     loadUsers();
     api.syncStatus().then(setSyncStatus).catch(() => {});
-    api.adminSettings().then((s) => setDebugMode(s.debug_mode)).catch(() => {});
+    api
+      .adminSettings()
+      .then((s) => {
+        setDebugMode(s.debug_mode);
+        setBackupsEnabled(s.backups_enabled);
+      })
+      .catch(() => {});
     api
       .certStatus()
       .then((cs) => {
@@ -117,7 +127,7 @@ export function AdminPage({ currentUser, onUserUpdated, onImpersonated }: AdminP
     setSavingDebug(true);
     try {
       const next = !debugMode;
-      const res = await api.adminUpdateSettings(next);
+      const res = await api.adminUpdateSettings({ debug_mode: next });
       setDebugMode(res.debug_mode);
       onUserUpdated({ ...currentUser, debug_mode: res.debug_mode });
       notify(res.debug_mode ? "Admin Debug Mode enabled" : "Admin Debug Mode disabled");
@@ -483,18 +493,43 @@ export function AdminPage({ currentUser, onUserUpdated, onImpersonated }: AdminP
               {certStatus?.expires_at && ` · Leaf expires ${new Date(certStatus.expires_at).toLocaleDateString()}`}
             </p>
           </div>
-          {certStatus?.https_active && (
-            <a
-              href={`https://${window.location.hostname}:${certStatus.https_port}`}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/40 bg-emerald-400/15 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-400/25"
-            >
-              <ExternalLink className="h-3.5 w-3.5" />
-              Open HTTPS (:{certStatus.https_port})
-            </a>
+          {certStatus?.ca_exists && (
+            <div className="flex flex-wrap items-center gap-2">
+              <a
+                href="/api/certs/ca.crt"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-400 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-300"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Download CA (.crt · Mac)
+              </a>
+              <a
+                href="/api/certs/tracktv-ca.mobileconfig"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.04] px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:border-amber-400/50"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Apple Profile (.mobileconfig · iPhone)
+              </a>
+              {certStatus.https_active && (
+                <a
+                  href={`https://${window.location.hostname}:${certStatus.https_port}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/40 bg-emerald-400/15 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-400/25"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  Open HTTPS (:{certStatus.https_port})
+                </a>
+              )}
+            </div>
           )}
         </div>
+
+        {certStatus?.ca_exists && (
+          <p className="rounded-xl border border-white/[0.06] bg-[#090A0F] px-3.5 py-2 text-[11px] text-zinc-400">
+            <strong className="text-zinc-200">Mac:</strong> Double-click <code className="font-mono-tech">tracktv-ca.crt</code> → Keychain Access → <strong className="text-zinc-200">Always Trust</strong>.{" "}
+            <strong className="text-zinc-200">iPhone/iPad:</strong> Install <code className="font-mono-tech">.mobileconfig</code> in Settings → enable in <strong className="text-zinc-200">General → About → Certificate Trust Settings</strong>.
+          </p>
+        )}
 
         <div className="space-y-2">
           <label className="text-xs font-medium text-zinc-400">
@@ -574,29 +609,54 @@ export function AdminPage({ currentUser, onUserUpdated, onImpersonated }: AdminP
               Rolling SQLite Backups &amp; One-Click Restore
             </h2>
             <p className="mt-0.5 text-xs text-zinc-400">
-              Nightly compressed snapshots in <code className="font-mono-tech">/data/config/backups/</code>. Restoring automatically takes a pre-restore safety snapshot first.
+              Nightly compressed snapshots in <code className="font-mono-tech">/data/cache/backups/</code>. Restoring automatically takes a pre-restore safety snapshot first.
             </p>
           </div>
-          <button
-            type="button"
-            disabled={backingUp}
-            onClick={async () => {
-              setBackingUp(true);
-              try {
-                await api.runRollingBackup();
-                setBackups(await api.rollingBackups());
-                notify("Rolling snapshot created");
-              } catch (err) {
-                setError(err instanceof Error ? err.message : "Backup failed");
-              } finally {
-                setBackingUp(false);
-              }
-            }}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.04] px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:border-amber-400/50"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${backingUp ? "animate-spin" : ""}`} />
-            Snapshot Now
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={savingBackupsToggle}
+              onClick={async () => {
+                setSavingBackupsToggle(true);
+                try {
+                  const res = await api.adminUpdateSettings({ backups_enabled: !backupsEnabled });
+                  setBackupsEnabled(res.backups_enabled);
+                  notify(res.backups_enabled ? "Nightly backups enabled" : "Nightly backups disabled");
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : "Failed to update backup setting");
+                } finally {
+                  setSavingBackupsToggle(false);
+                }
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                backupsEnabled
+                  ? "border-emerald-400/40 bg-emerald-400/15 text-emerald-200"
+                  : "border-white/15 bg-white/[0.04] text-zinc-400 hover:text-white"
+              }`}
+            >
+              Nightly Backups: {backupsEnabled ? "ON" : "OFF"}
+            </button>
+            <button
+              type="button"
+              disabled={backingUp}
+              onClick={async () => {
+                setBackingUp(true);
+                try {
+                  await api.runRollingBackup();
+                  setBackups(await api.rollingBackups());
+                  notify("Rolling snapshot created");
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : "Backup failed");
+                } finally {
+                  setBackingUp(false);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.04] px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:border-amber-400/50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${backingUp ? "animate-spin" : ""}`} />
+              Snapshot Now
+            </button>
+          </div>
         </div>
 
         {backups.length === 0 ? (
@@ -614,28 +674,52 @@ export function AdminPage({ currentUser, onUserUpdated, onImpersonated }: AdminP
                     ({(b.size_bytes / 1024).toFixed(1)} KB · {new Date(b.created_at).toLocaleString()})
                   </span>
                 </div>
-                <button
-                  type="button"
-                  disabled={restoringFile === b.filename}
-                  onClick={async () => {
-                    if (!window.confirm(`Restore database from ${b.filename}? A safety snapshot of the current DB will be saved first.`)) return;
-                    setRestoringFile(b.filename);
-                    try {
-                      const res = await api.restoreRollingBackup(b.filename);
-                      notify(`Restored from ${res.restored_from} (safety: ${res.pre_restore_snapshot})`);
-                      loadUsers();
-                      setBackups(await api.rollingBackups());
-                    } catch (err) {
-                      setError(err instanceof Error ? err.message : "Restore failed");
-                    } finally {
-                      setRestoringFile(null);
-                    }
-                  }}
-                  className="inline-flex items-center gap-1 rounded-lg border border-amber-400/35 bg-amber-400/10 px-2.5 py-1 text-[11px] font-semibold text-amber-300 hover:bg-amber-400/20"
-                >
-                  <RotateCcw className="h-3 w-3" />
-                  {restoringFile === b.filename ? "Restoring..." : "Restore"}
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={restoringFile === b.filename}
+                    onClick={async () => {
+                      if (!window.confirm(`Restore database from ${b.filename}? A safety snapshot of the current DB will be saved first.`)) return;
+                      setRestoringFile(b.filename);
+                      try {
+                        const res = await api.restoreRollingBackup(b.filename);
+                        notify(`Restored from ${res.restored_from} (safety: ${res.pre_restore_snapshot})`);
+                        loadUsers();
+                        setBackups(await api.rollingBackups());
+                      } catch (err) {
+                        setError(err instanceof Error ? err.message : "Restore failed");
+                      } finally {
+                        setRestoringFile(null);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-amber-400/35 bg-amber-400/10 px-2.5 py-1 text-[11px] font-semibold text-amber-300 hover:bg-amber-400/20"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    {restoringFile === b.filename ? "Restoring..." : "Restore"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={deletingFile === b.filename}
+                    onClick={async () => {
+                      if (!window.confirm(`Delete backup ${b.filename}?`)) return;
+                      setDeletingFile(b.filename);
+                      try {
+                        await api.deleteRollingBackup(b.filename);
+                        setBackups((prev) => prev.filter((x) => x.filename !== b.filename));
+                        notify(`Deleted ${b.filename}`);
+                      } catch (err) {
+                        setError(err instanceof Error ? err.message : "Delete failed");
+                      } finally {
+                        setDeletingFile(null);
+                      }
+                    }}
+                    title="Delete backup"
+                    className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2 py-1 text-[11px] font-semibold text-rose-300 hover:bg-rose-500/20"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    Delete
+                  </button>
+                </div>
               </div>
             ))}
           </div>

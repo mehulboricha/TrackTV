@@ -166,10 +166,19 @@ def test_v2_setup_token_version_certs_backups_and_connectivity(tmp_path: Path):
             mc = client.get("/api/certs/tracktv-ca.mobileconfig")
             assert mc.status_code == 200 and b"com.apple.security.root" in mc.content
 
-            # 4) Rolling SQLite backup
+            # 4) Rolling SQLite backup (under cache/backups), toggle ON/OFF, and delete
+            assert settings.backups_dir == settings.resolved_cache_dir / "backups"
+            assert client.get("/api/admin/settings").json()["backups_enabled"] is True
+            assert client.patch("/api/admin/settings", json={"backups_enabled": False}).json()["backups_enabled"] is False
+            assert client.patch("/api/admin/settings", json={"backups_enabled": True}).json()["backups_enabled"] is True
+
             bk = client.post("/api/admin/backups/run")
             assert bk.status_code == 201
+            bk_name = bk.json()["filename"]
+            assert (settings.backups_dir / bk_name).exists()
             assert len(client.get("/api/admin/backups").json()) >= 1
+            assert client.delete(f"/api/admin/backups/{bk_name}").status_code == 204
+            assert not (settings.backups_dir / bk_name).exists()
 
             # 5) Track D steering + Connectivity endpoint
             recs = client.get(

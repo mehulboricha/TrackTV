@@ -37,6 +37,7 @@ from app.routers import (
     stats,
     tracking,
 )
+from app.routers.auth import get_backups_enabled_flag
 from app.services.auth import get_or_create_secret_key, hash_secret
 from app.services.backup_service import create_rolling_backup_async
 from app.services.cert_service import maybe_renew_leaf_cert
@@ -209,12 +210,17 @@ def create_app(custom_settings: Settings | None = None, tmdb_transport=None) -> 
             id="cache_gc",
             replace_existing=True,
         )
+        async def _scheduled_rolling_backup():
+            async with AsyncSessionLocal() as db:
+                if not await get_backups_enabled_flag(db):
+                    return
+            await create_rolling_backup_async(settings)
+
         scheduler.add_job(
-            create_rolling_backup_async,
+            _scheduled_rolling_backup,
             "cron",
             hour=3,
             minute=45,
-            args=[settings],
             id="rolling_backup",
             replace_existing=True,
         )

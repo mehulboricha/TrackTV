@@ -38,7 +38,7 @@ COPY --from=frontend-builder /build/frontend/dist ./static
 
 # Prepare non-root user and persistent config/cache mount directories
 RUN groupadd -g 1000 tracktv && useradd -u 1000 -g 1000 -m -s /bin/sh tracktv && \
-    mkdir -p /data/config/certs /data/config/backups /data/cache/image_cache && \
+    mkdir -p /data/config/certs /data/cache/backups /data/cache/image_cache && \
     chown -R 1000:1000 /app /data
 
 USER 1000:1000

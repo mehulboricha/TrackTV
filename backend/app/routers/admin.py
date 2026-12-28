@@ -4,7 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import AppSetting, EpisodeLog, User, UserLibrary, utcnow
 from app.db.session import engine, get_db
-from app.routers.auth import get_debug_mode_flag, to_user_response
+from app.routers.auth import get_backups_enabled_flag, get_debug_mode_flag, to_user_response
 from app.schemas.auth import (
     AdminCreateUserRequest,
     AdminSettingsResponse,
@@ -16,7 +16,12 @@ from app.schemas.auth import (
     RestoreBackupRequest,
 )
 from app.services.auth import create_session_token, hash_secret, require_admin, set_session_cookie
-from app.services.backup_service import create_rolling_backup_async, list_backups, restore_backup_async
+from app.services.backup_service import (
+    create_rolling_backup_async,
+    delete_backup,
+    list_backups,
+    restore_backup_async,
+)
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
@@ -227,7 +232,10 @@ async def get_admin_settings(
     _admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> AdminSettingsResponse:
-    return AdminSettingsResponse(debug_mode=await get_debug_mode_flag(db))
+    return AdminSettingsResponse(
+        debug_mode=await get_debug_mode_flag(db),
+        backups_enabled=await get_backups_enabled_flag(db),
+    )
 
 
 @router.patch("/settings", response_model=AdminSettingsResponse)
@@ -236,16 +244,25 @@ async def update_admin_settings(
     _admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> AdminSettingsResponse:
-    row = await db.get(AppSetting, "debug_mode")
-    val = "true" if body.debug_mode else "false"
-    if row is None:
-        row = AppSetting(key="debug_mode", value=val, updated_at=utcnow())
-        db.add(row)
-    else:
-        row.value = val
-        row.updated_at = utcnow()
+    async def _set_bool(key: str, val_bool: bool) -> None:
+        row = await db.get(AppSetting, key)
+        val = "true" if val_bool else "false"
+        if row is None:
+            db.add(AppSetting(key=key, value=val, updated_at=utcnow()))
+        else:
+            row.value = val
+            row.updated_at = utcnow()
+
+    if body.debug_mode is not None:
+        await _set_bool("debug_mode", body.debug_mode)
+    if body.backups_enabled is not None:
+        await _set_bool("backups_enabled", body.backups_enabled)
+
     await db.commit()
-    return AdminSettingsResponse(debug_mode=body.debug_mode)
+    return AdminSettingsResponse(
+        debug_mode=await get_debug_mode_flag(db),
+        backups_enabled=await get_backups_enabled_flag(db),
+    )
 
 
 @router.get("/backups", response_model=list[BackupFileSummary])
@@ -278,3 +295,18 @@ async def restore_rolling_backup(
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return {"status": "restored", "restored_from": body.filename, "pre_restore_snapshot": safety}
+
+
+@router.delete("/backups/{filename}", status_code=204)
+async def delete_rolling_backup(
+    filename: str,
+    request: Request,
+    _admin: User = Depends(require_admin),
+) -> Response:
+    try:
+        deleted = delete_backup(request.app.state.settings, filename)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Backup not found")
+    return Response(status_code=204)

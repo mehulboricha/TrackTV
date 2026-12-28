@@ -94,10 +94,12 @@ class UpdateMeRequest(BaseModel):
 
 class AdminSettingsResponse(BaseModel):
     debug_mode: bool = False
+    backups_enabled: bool = True
 
 
 class AdminSettingsUpdateRequest(BaseModel):
-    debug_mode: bool
+    debug_mode: Optional[bool] = None
+    backups_enabled: Optional[bool] = None
 
 
 class BackupFileSummary(BaseModel):

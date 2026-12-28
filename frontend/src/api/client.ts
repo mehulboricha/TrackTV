@@ -954,11 +954,11 @@ export const api = {
     apiFetch<{ user: UserProfile; access_token: string }>(`/api/admin/users/${userId}/impersonate`, {
       method: "POST",
     }),
-  adminSettings: () => apiFetch<{ debug_mode: boolean }>("/api/admin/settings"),
-  adminUpdateSettings: (debug_mode: boolean) =>
-    apiFetch<{ debug_mode: boolean }>("/api/admin/settings", {
+  adminSettings: () => apiFetch<{ debug_mode: boolean; backups_enabled: boolean }>("/api/admin/settings"),
+  adminUpdateSettings: (patch: { debug_mode?: boolean; backups_enabled?: boolean }) =>
+    apiFetch<{ debug_mode: boolean; backups_enabled: boolean }>("/api/admin/settings", {
       method: "PATCH",
-      body: JSON.stringify({ debug_mode }),
+      body: JSON.stringify(patch),
     }),
   stopImpersonate: () =>
     apiFetch<{ user: UserProfile; access_token: string }>("/api/auth/stop-impersonate", {
@@ -1117,6 +1117,8 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ filename }),
     }),
+  deleteRollingBackup: (filename: string) =>
+    apiFetch<void>(`/api/admin/backups/${encodeURIComponent(filename)}`, { method: "DELETE" }),
   connectivity: () => apiFetch<{ wan_online: boolean; local_mode: boolean }>("/api/connectivity"),
   checkConnectivity: () => apiFetch<{ wan_online: boolean; local_mode: boolean }>("/api/connectivity/check", { method: "POST" }),
 };

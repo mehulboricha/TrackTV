@@ -187,6 +187,17 @@ def list_backups(settings: Settings) -> list[dict[str, Any]]:
     return out
 
 
+def delete_backup(settings: Settings, filename: str) -> bool:
+    """Delete a specific rolling backup file safely."""
+    if "/" in filename or "\\" in filename or ".." in filename or not filename.endswith(".db.gz"):
+        raise ValueError("Invalid backup filename")
+    target = settings.backups_dir / filename
+    if not target.is_file():
+        return False
+    target.unlink()
+    return True
+
+
 async def restore_backup_async(settings: Settings, filename: str, target_engine: AsyncEngine) -> str:
     """Verify backup integrity, take a pre-restore safety snapshot, and restore tracktv.db."""
     if "/" in filename or "\\" in filename or ".." in filename or not filename.endswith(".db.gz"):
