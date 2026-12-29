@@ -173,7 +173,7 @@ def parse_scrobble_payload(server_type: ServerType, payload: dict[str, Any]) -> 
         e_num = _parse_int(payload.get("episode_number"))
         if s_num is not None and e_num is not None:
             mtype_g = "tv"
-        action_g: Literal["watch", "inventory_add", "ignore"] = (
+        action_g: str = (
             "watch" if (ev in ("stop", "scrobble", "watched") or prog >= 90.0) else "ignore"
         )
         return ParsedScrobble(
