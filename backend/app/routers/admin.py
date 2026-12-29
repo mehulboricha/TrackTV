@@ -117,6 +117,8 @@ async def create_user(
 async def update_user(
     user_id: int,
     body: AdminUpdateUserRequest,
+    request: Request,
+    response: Response,
     admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> AdminUserSummary:
@@ -172,6 +174,16 @@ async def update_user(
 
     await db.commit()
     await db.refresh(user)
+    if revoke_tokens and user.id == admin.id:
+        settings = request.app.state.settings
+        token = create_session_token(
+            user_id=user.id,
+            role=user.role,
+            secret_key=request.app.state.secret_key,
+            ttl_days=settings.session_ttl_days,
+            token_version=user.token_version,
+        )
+        set_session_cookie(response, request, token, settings.session_ttl_days * 86400)
     return await _build_admin_summary(db, user)
 
 

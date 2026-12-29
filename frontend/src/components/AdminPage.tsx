@@ -189,6 +189,16 @@ export function AdminPage({ currentUser, onUserUpdated, onImpersonated }: AdminP
         password: editPassword || undefined,
       });
       setUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
+      if (updated.id === currentUser.id) {
+        onUserUpdated({
+          ...currentUser,
+          username: updated.username,
+          display_name: updated.display_name,
+          role: updated.role,
+          preferred_country: updated.preferred_country,
+          avatar_color: updated.avatar_color,
+        });
+      }
       setEditing(null);
       notify(`Updated @${updated.username}`);
     } catch (err) {
