@@ -41,6 +41,7 @@ export function App() {
   const [refreshNonce, setRefreshNonce] = useState(0);
   const pullStartYRef = useRef<number | null>(null);
   const pullStartXRef = useRef<number | null>(null);
+  const pullDistanceRef = useRef<number>(0);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -79,15 +80,17 @@ export function App() {
   // Swipe-down pull-to-refresh for mobile / installed PWA
   useEffect(() => {
     const onTouchStart = (e: TouchEvent) => {
-      if (e.touches.length !== 1 || window.scrollY > 0 || pullRefreshing) {
+      if (e.touches.length !== 1 || (window.scrollY || document.documentElement.scrollTop || 0) > 2 || pullRefreshing) {
         pullStartYRef.current = null;
         pullStartXRef.current = null;
+        pullDistanceRef.current = 0;
         return;
       }
       const target = e.target as HTMLElement | null;
-      if (target?.closest('input, textarea, select, [role="dialog"], .fixed.inset-0')) {
+      if (target?.closest('input, textarea, select, [role="dialog"], .fixed.inset-0, .modal-backdrop')) {
         pullStartYRef.current = null;
         pullStartXRef.current = null;
+        pullDistanceRef.current = 0;
         return;
       }
       let cur = target;
@@ -95,19 +98,22 @@ export function App() {
         if (cur.scrollTop > 0) {
           pullStartYRef.current = null;
           pullStartXRef.current = null;
+          pullDistanceRef.current = 0;
           return;
         }
         cur = cur.parentElement;
       }
       pullStartYRef.current = e.touches[0].clientY;
       pullStartXRef.current = e.touches[0].clientX;
+      pullDistanceRef.current = 0;
     };
 
     const onTouchMove = (e: TouchEvent) => {
       if (pullStartYRef.current === null || pullStartXRef.current === null || e.touches.length !== 1) return;
-      if (window.scrollY > 0) {
+      if ((window.scrollY || document.documentElement.scrollTop || 0) > 2) {
         pullStartYRef.current = null;
         pullStartXRef.current = null;
+        pullDistanceRef.current = 0;
         setPullDistance(0);
         return;
       }
@@ -116,36 +122,40 @@ export function App() {
       if (Math.abs(deltaX) > Math.abs(deltaY)) {
         pullStartYRef.current = null;
         pullStartXRef.current = null;
+        pullDistanceRef.current = 0;
         setPullDistance(0);
         return;
       }
       if (deltaY > 8) {
-        setPullDistance(Math.min(110, deltaY * 0.45));
+        const nextDist = Math.min(110, deltaY * 0.5);
+        pullDistanceRef.current = nextDist;
+        setPullDistance(nextDist);
       } else {
+        pullDistanceRef.current = 0;
         setPullDistance(0);
       }
     };
 
     const onTouchEnd = () => {
       if (pullStartYRef.current === null) return;
+      const finalDist = pullDistanceRef.current;
       pullStartYRef.current = null;
       pullStartXRef.current = null;
-      setPullDistance((current) => {
-        if (current >= 68 && !pullRefreshing) {
-          setPullRefreshing(true);
-          triggerHaptic(12);
-          void clearAllClientCache()
-            .then(() => {
-              setRefreshNonce((n) => n + 1);
-              api.connectivity().then((c) => setWanOffline(c.local_mode)).catch(() => {});
-              api.upNext().then((q) => updateAppBadge(q.items.filter((i) => !i.is_upcoming).length)).catch(() => {});
-            })
-            .finally(() => {
-              window.setTimeout(() => setPullRefreshing(false), 350);
-            });
-        }
-        return 0;
-      });
+      pullDistanceRef.current = 0;
+      setPullDistance(0);
+      if (finalDist >= 52 && !pullRefreshing) {
+        setPullRefreshing(true);
+        triggerHaptic(12);
+        void clearAllClientCache()
+          .then(() => {
+            setRefreshNonce((n) => n + 1);
+            api.connectivity().then((c) => setWanOffline(c.local_mode)).catch(() => {});
+            api.upNext().then((q) => updateAppBadge(q.items.filter((i) => !i.is_upcoming).length)).catch(() => {});
+          })
+          .finally(() => {
+            window.setTimeout(() => setPullRefreshing(false), 350);
+          });
+      }
     };
 
     window.addEventListener("touchstart", onTouchStart, { passive: true });

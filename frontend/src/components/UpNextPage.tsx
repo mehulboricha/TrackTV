@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { Check, ChevronDown, Clock, Dices, Eye, EyeOff, Play, RotateCcw, Sparkles, Tv, X } from "lucide-react";
 import { api, imageProxyUrl, UpNextItem, UserProfile, WaitingForSeasonItem } from "../api/client";
 import { getMemCached, triggerHaptic, updateAppBadge } from "../api/cache";
+import { useScrollLock, useSwipeToDismiss } from "../hooks/useScrollLock";
 
 interface UpNextPageProps {
   user: UserProfile;
@@ -27,6 +28,9 @@ export function UpNextPage({ user, onUserUpdated }: UpNextPageProps) {
   const [pickedId, setPickedId] = useState<number | null>(null);
   const [focusedIndex, setFocusedIndex] = useState<number>(-1);
   const [spotlightOpen, setSpotlightOpen] = useState(false);
+
+  useScrollLock(spotlightOpen);
+  const spotlightSwipeDismiss = useSwipeToDismiss(() => setSpotlightOpen(false));
 
   const pickedItem = items.find((item) => item.tmdb_id === pickedId) ?? null;
 
@@ -478,15 +482,20 @@ export function UpNextPage({ user, onUserUpdated }: UpNextPageProps) {
       {/* Surprise Me Tonight Cinema Spotlight Modal */}
       {spotlightOpen && pickedItem && (
         <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/80 p-0 sm:p-4 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          className="modal-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/80 p-0 sm:p-4 backdrop-blur-sm"
           onClick={() => setSpotlightOpen(false)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="relative max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-t-3xl sm:rounded-3xl border border-amber-400/50 bg-[#11141D] pb-[env(safe-area-inset-bottom)] shadow-[0_25px_70px_-10px_rgba(245,158,11,0.45)]"
+            className="modal-scroll relative max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-t-3xl sm:rounded-3xl border border-amber-400/50 bg-[#11141D] pb-[env(safe-area-inset-bottom)] shadow-[0_25px_70px_-10px_rgba(245,158,11,0.45)]"
           >
             {/* Hero Episode Still / Show Backdrop */}
-            <div className="relative h-52 sm:h-60 w-full overflow-hidden bg-zinc-900">
+            <div
+              {...spotlightSwipeDismiss}
+              className="relative h-52 sm:h-60 w-full overflow-hidden bg-zinc-900"
+            >
               {(imageProxyUrl(pickedItem.next_episode_still, "w780") ||
                 imageProxyUrl(pickedItem.backdrop_path, "w780")) && (
                 <img

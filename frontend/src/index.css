@@ -12,7 +12,7 @@
     background-color: #090a0f;
     color: #f4f4f5;
     touch-action: pan-x pan-y;
-    overscroll-behavior: none;
+    overscroll-behavior-y: none;
     -webkit-tap-highlight-color: transparent;
     -webkit-text-size-adjust: 100%;
     user-select: none;
@@ -22,7 +22,18 @@
   body {
     overflow-x: clip;
     touch-action: pan-x pan-y;
-    overscroll-behavior: none;
+    overscroll-behavior-y: none;
+  }
+
+  .modal-backdrop {
+    touch-action: none;
+    overscroll-behavior: contain;
+  }
+
+  .modal-scroll {
+    overscroll-behavior-y: contain;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-y;
   }
 
   input,

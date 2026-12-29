@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { useScrollLock, useSwipeToDismiss } from "../hooks/useScrollLock";
 import {
   ArrowLeft,
   Bookmark,
@@ -110,6 +111,9 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
   const [xrefOpen, setXrefOpen] = useState(false);
   const [creditsFilter, setCreditsFilter] = useState<"all" | "cast" | "crew">("all");
   const [allCreditsOpen, setAllCreditsOpen] = useState(false);
+
+  useScrollLock(allCreditsOpen || Boolean(priorWatchPrompt) || Boolean(trailerKey));
+  const creditsSwipeDismiss = useSwipeToDismiss(() => setAllCreditsOpen(false));
   const [creditsSearch, setCreditsSearch] = useState("");
   const [arrStatus, setArrStatus] = useState<{ configured: boolean; provider: string | null }>({
     configured: false,
@@ -1183,14 +1187,17 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
                 <div
                   role="dialog"
                   aria-modal="true"
-                  className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/80 p-0 sm:p-4 backdrop-blur-sm"
+                  className="modal-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/80 p-0 sm:p-4 backdrop-blur-sm"
                   onClick={() => setAllCreditsOpen(false)}
                 >
                   <div
                     onClick={(e) => e.stopPropagation()}
                     className="flex max-h-[90vh] sm:max-h-[85vh] w-full max-w-4xl flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl border border-white/10 bg-[#11141D] pb-[env(safe-area-inset-bottom)] shadow-2xl"
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 p-5">
+                    <div
+                      {...creditsSwipeDismiss}
+                      className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 p-5"
+                    >
                       <div className="flex flex-wrap items-center gap-3">
                         <div>
                           <h3 className="text-lg font-bold text-white">
@@ -1241,7 +1248,7 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
                         </button>
                       </div>
                     </div>
-                    <div className="min-h-0 flex-1 overflow-y-auto p-5">
+                    <div className="modal-scroll min-h-0 flex-1 overflow-y-auto p-5">
                       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
                         {modalCredits.map((c) => {
                           const avatar = imageProxyUrl(c.profile_path, "w185");
@@ -1571,7 +1578,9 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
       <PersonModal personId={activePersonId} onClose={() => setActivePersonId(null)} />
       {priorWatchPrompt && (
         <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          className="modal-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4 backdrop-blur-sm"
           onClick={() => !applyingPriorWatch && setPriorWatchPrompt(null)}
         >
           <div
@@ -1698,7 +1707,9 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
       )}
       {trailerKey && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4"
+          role="dialog"
+          aria-modal="true"
+          className="modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4"
           onClick={() => setTrailerKey(null)}
         >
           <div

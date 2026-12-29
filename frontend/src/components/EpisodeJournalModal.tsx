@@ -1,6 +1,7 @@
 import { FormEvent, useState } from "react";
 import { Sparkles, X } from "lucide-react";
 import { api, CastMember, EpisodeItem, EpisodeLog, REACTION_TAGS, ReactionTag } from "../api/client";
+import { useScrollLock, useSwipeToDismiss } from "../hooks/useScrollLock";
 import { StarRating } from "./StarRating";
 
 interface EpisodeJournalModalProps {
@@ -62,17 +63,25 @@ export function EpisodeJournalModal({
     }
   };
 
+  useScrollLock(true);
+  const swipeDismiss = useSwipeToDismiss(onClose);
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/80 p-0 sm:p-4 backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+      className="modal-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/80 p-0 sm:p-4 backdrop-blur-sm"
       onClick={onClose}
     >
       <form
         onSubmit={handleSubmit}
         onClick={(e) => e.stopPropagation()}
-        className="max-h-[90vh] w-full max-w-lg space-y-5 overflow-y-auto rounded-t-3xl sm:rounded-3xl border border-white/10 bg-[#11141D] p-5 sm:p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6 shadow-2xl"
+        className="modal-scroll max-h-[90vh] w-full max-w-lg space-y-5 overflow-y-auto rounded-t-3xl sm:rounded-3xl border border-white/10 bg-[#11141D] p-5 sm:p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6 shadow-2xl"
       >
-        <div className="flex items-start justify-between gap-3 border-b border-white/10 pb-3">
+        <div
+          {...swipeDismiss}
+          className="flex items-start justify-between gap-3 border-b border-white/10 pb-3"
+        >
           <div>
             <div className="font-mono-tech text-xs text-amber-400">
               S{String(episode.season_number).padStart(2, "0")}E

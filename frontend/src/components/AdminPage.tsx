@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useState } from "react";
+import { useScrollLock } from "../hooks/useScrollLock";
 import { Link, useNavigate } from "react-router-dom";
 import {
   AlertTriangle,
@@ -77,6 +78,8 @@ export function AdminPage({ currentUser, onUserUpdated, onImpersonated }: AdminP
 
   // Edit User modal
   const [editing, setEditing] = useState<AdminUserSummary | null>(null);
+
+  useScrollLock(Boolean(editing));
   const [editUsername, setEditUsername] = useState("");
   const [editDisplayName, setEditDisplayName] = useState("");
   const [editRole, setEditRole] = useState<"member" | "admin">("member");
@@ -840,13 +843,15 @@ export function AdminPage({ currentUser, onUserUpdated, onImpersonated }: AdminP
       {/* Edit User Modal */}
       {editing && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          className="modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
           onClick={() => setEditing(null)}
         >
           <form
             onSubmit={handleSaveEdit}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md space-y-4 rounded-3xl border border-white/10 bg-[#11141D] p-6 shadow-2xl"
+            className="modal-scroll max-h-[90vh] w-full max-w-md space-y-4 overflow-y-auto rounded-3xl border border-white/10 bg-[#11141D] p-6 shadow-2xl"
           >
             <div className="flex items-center justify-between border-b border-white/10 pb-3">
               <h2 className="text-base font-semibold text-white">Edit @{editing.username}</h2>

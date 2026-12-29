@@ -1,4 +1,5 @@
 import { Keyboard, X } from "lucide-react";
+import { useScrollLock } from "../hooks/useScrollLock";
 
 interface ShortcutModalProps {
   open: boolean;
@@ -14,10 +15,13 @@ const SHORTCUTS = [
 ];
 
 export function ShortcutModal({ open, onClose }: ShortcutModalProps) {
+  useScrollLock(open);
   if (!open) return null;
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+      className="modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
       onClick={onClose}
     >
       <div

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
+import { useScrollLock } from "../hooks/useScrollLock";
 import {
   Activity,
   BarChart3,
@@ -89,6 +90,8 @@ export function Navbar({
   const userMenuRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
   const location = useLocation();
+
+  useScrollLock(moreSheetOpen);
 
   useEffect(() => {
     setOpen(false);
@@ -675,14 +678,27 @@ export function Navbar({
       {/* Mobile More Drawer */}
       {moreSheetOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-end bg-black/70 backdrop-blur-sm lg:hidden"
+          role="dialog"
+          aria-modal="true"
+          className="modal-backdrop fixed inset-0 z-50 flex items-end bg-black/70 backdrop-blur-sm lg:hidden"
           onClick={() => setMoreSheetOpen(false)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
             className="w-full rounded-t-3xl border-t border-white/10 bg-[#11141D] p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-3"
           >
-            <div className="flex items-center justify-between border-b border-white/10 pb-2">
+            <div
+              onTouchStart={(e) => {
+                if (e.touches.length === 1) (e.currentTarget as HTMLDivElement).dataset.sy = String(e.touches[0].clientY);
+              }}
+              onTouchEnd={(e) => {
+                const sy = Number((e.currentTarget as HTMLDivElement).dataset.sy || "");
+                if (sy && e.changedTouches.length === 1 && e.changedTouches[0].clientY - sy >= 56) {
+                  setMoreSheetOpen(false);
+                }
+              }}
+              className="flex items-center justify-between border-b border-white/10 pb-2"
+            >
               <span className="text-sm font-bold text-white">More Tools</span>
               <button onClick={() => setMoreSheetOpen(false)} className="rounded-lg p-1 text-zinc-400">
                 <X className="h-4 w-4" />

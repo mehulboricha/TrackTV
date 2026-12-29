@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { BookmarkCheck, Sparkles, User, X } from "lucide-react";
 import { api, imageProxyUrl, PersonDetail } from "../api/client";
+import { useScrollLock, useSwipeToDismiss } from "../hooks/useScrollLock";
 
 interface PersonModalProps {
   personId: number | null;
@@ -37,20 +38,28 @@ export function PersonModal({ personId, onClose }: PersonModalProps) {
     };
   }, [personId]);
 
+  useScrollLock(Boolean(personId));
+  const swipeDismiss = useSwipeToDismiss(onClose);
+
   if (!personId) return null;
 
   const avatar = imageProxyUrl(person?.profile_path, "w300");
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/80 p-0 sm:p-4 backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+      className="modal-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/80 p-0 sm:p-4 backdrop-blur-sm"
       onClick={onClose}
     >
       <div
         className="flex max-h-[90vh] sm:max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl border border-white/10 bg-[#11141D] pb-[env(safe-area-inset-bottom)] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b border-white/10 px-6 py-4">
+        <div
+          {...swipeDismiss}
+          className="flex items-center justify-between border-b border-white/10 px-6 py-4"
+        >
           <div className="flex items-center gap-2 text-sm font-medium text-amber-300">
             <Sparkles className="h-4 w-4" />
             Cast & Crew Cross-Reference
@@ -64,7 +73,7 @@ export function PersonModal({ personId, onClose }: PersonModalProps) {
           </button>
         </div>
 
-        <div className="overflow-y-auto p-6">
+        <div className="modal-scroll overflow-y-auto p-6">
           {loading && (
             <div className="space-y-4">
               <div className="flex gap-4">

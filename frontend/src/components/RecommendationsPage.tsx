@@ -25,6 +25,7 @@ import {
   UserProfile,
 } from "../api/client";
 import { getMemCached } from "../api/cache";
+import { useScrollLock, useSwipeToDismiss } from "../hooks/useScrollLock";
 
 const EXCLUDE_GENRE_CHIPS = ["Horror", "Documentary", "Animation", "Romance", "Crime", "Reality"];
 const RUNTIME_OPTIONS = [
@@ -87,6 +88,9 @@ export function RecommendationsPage({ user }: { user: UserProfile }) {
   // Quick Compare
   const [compareItems, setCompareItems] = useState<RecommendationCard[]>([]);
   const [compareOpen, setCompareOpen] = useState(false);
+
+  useScrollLock(compareOpen);
+  const compareSwipeDismiss = useSwipeToDismiss(() => setCompareOpen(false));
   const [toast, setToast] = useState<string | null>(null);
 
   useEffect(() => {
@@ -679,14 +683,19 @@ export function RecommendationsPage({ user }: { user: UserProfile }) {
       {/* Quick-Compare Side-by-Side Modal */}
       {compareOpen && compareItems.length >= 2 && (
         <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/80 p-0 sm:p-4 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          className="modal-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/80 p-0 sm:p-4 backdrop-blur-sm"
           onClick={() => setCompareOpen(false)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="max-h-[90vh] w-full max-w-4xl overflow-y-auto rounded-t-3xl sm:rounded-3xl border border-white/10 bg-[#11141D] p-5 sm:p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6 shadow-2xl"
+            className="modal-scroll max-h-[90vh] w-full max-w-4xl overflow-y-auto rounded-t-3xl sm:rounded-3xl border border-white/10 bg-[#11141D] p-5 sm:p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6 shadow-2xl"
           >
-            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+            <div
+              {...compareSwipeDismiss}
+              className="flex items-center justify-between border-b border-white/10 pb-3"
+            >
               <h2 className="flex items-center gap-2 text-base font-bold text-white">
                 <Columns3 className="h-4 w-4 text-sky-400" /> Quick-Compare Picks
               </h2>
