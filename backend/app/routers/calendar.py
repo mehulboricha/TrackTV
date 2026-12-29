@@ -13,6 +13,7 @@ from app.schemas.calendar import (
     NotificationChannelResponse,
 )
 from app.services.auth import get_current_user
+from app.services.user_cache import get_user_cache, set_user_cache
 
 router = APIRouter(prefix="/api", tags=["calendar"])
 
@@ -20,15 +21,30 @@ router = APIRouter(prefix="/api", tags=["calendar"])
 @router.get("/calendar", response_model=CalendarResponse)
 async def get_release_calendar(
     request: Request,
+    response: Response,
     start: Optional[str] = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
     end: Optional[str] = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     cache_db: AsyncSession = Depends(get_cache_db),
-) -> CalendarResponse:
-    return await request.app.state.calendar_service.get_calendar(
+):
+    cache_key = f"{start or ''}:{end or ''}"
+    cached = get_user_cache("calendar", current_user.id, cache_key, ttl_seconds=300.0)
+    if cached is not None:
+        res, etag = cached
+        if request.headers.get("if-none-match") == etag:
+            return Response(status_code=304, headers={"ETag": etag, "Cache-Control": "private, no-cache"})
+        response.headers["ETag"] = etag
+        response.headers["Cache-Control"] = "private, no-cache"
+        return res
+
+    res = await request.app.state.calendar_service.get_calendar(
         db, cache_db, current_user.id, start_date=start, end_date=end
     )
+    etag = set_user_cache("calendar", current_user.id, res, cache_key, ttl_seconds=300.0)
+    response.headers["ETag"] = etag
+    response.headers["Cache-Control"] = "private, no-cache"
+    return res
 
 
 @router.get("/calendar/token", response_model=CalendarTokenResponse)

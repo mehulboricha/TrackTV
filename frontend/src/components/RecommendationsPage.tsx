@@ -24,6 +24,7 @@ import {
   RecommendationsResponse,
   UserProfile,
 } from "../api/client";
+import { getMemCached } from "../api/cache";
 
 const EXCLUDE_GENRE_CHIPS = ["Horror", "Documentary", "Animation", "Romance", "Crime", "Reality"];
 const RUNTIME_OPTIONS = [
@@ -43,8 +44,11 @@ function parsePicksMode(raw: string | null): PicksMode {
 export function RecommendationsPage({ user }: { user: UserProfile }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const mode = parsePicksMode(searchParams.get("tab"));
-  const [data, setData] = useState<RecommendationsResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+  const initialCacheUrl = mode === "tonight" ? "/api/recommendations?mode=tonight" : mode === "for_you" ? "/api/recommendations?mode=for_you" : "";
+  const [data, setData] = useState<RecommendationsResponse | null>(() =>
+    initialCacheUrl ? getMemCached<RecommendationsResponse>(initialCacheUrl) : null
+  );
+  const [loading, setLoading] = useState(() => (initialCacheUrl ? getMemCached(initialCacheUrl) === null : true));
 
   const setMode = (next: PicksMode) => {
     const nextParams = new URLSearchParams(searchParams);

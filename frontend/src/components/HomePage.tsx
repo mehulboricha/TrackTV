@@ -130,6 +130,27 @@ export function HomePage({ user }: HomePageProps) {
     };
   }, [upNextHintKey]);
 
+  useEffect(() => {
+    if (upNextItems.length === 0) return;
+    const topItems = upNextItems.slice(0, 2);
+    const runPrefetch = () => {
+      for (const ep of topItems) {
+        void api.detail("tv", ep.tmdb_id, user.preferred_country).catch(() => {});
+        void api.season(ep.tmdb_id, ep.next_season).catch(() => {});
+      }
+    };
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof w.requestIdleCallback === "function") {
+      const id = w.requestIdleCallback(runPrefetch, { timeout: 1500 });
+      return () => w.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(runPrefetch, 600);
+    return () => window.clearTimeout(timer);
+  }, [upNextItems, user.preferred_country]);
+
   const quickMarkNext = async (ep: UpNextItem) => {
     const snapshot = upNextItems;
     setUpNextItems((current) =>

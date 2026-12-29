@@ -5,6 +5,7 @@ from app.db.models import User
 from app.db.session import get_cache_db, get_db
 from app.schemas.hidden import HideTitleRequest, HiddenTitleResponse
 from app.services.auth import get_current_user
+from app.services.user_cache import invalidate_user_cache
 
 router = APIRouter(prefix="/api/hidden", tags=["hidden"])
 
@@ -28,7 +29,7 @@ async def hide_title(
     db: AsyncSession = Depends(get_db),
 ) -> HiddenTitleResponse:
     service = request.app.state.hidden_title_service
-    return await service.hide(
+    res = await service.hide(
         db,
         current_user.id,
         body.tmdb_id,
@@ -36,6 +37,8 @@ async def hide_title(
         body.title,
         body.poster_path,
     )
+    invalidate_user_cache(current_user.id)
+    return res
 
 
 @router.delete("/{media_type}/{tmdb_id}", status_code=204)
@@ -49,4 +52,5 @@ async def unhide_title(
     service = request.app.state.hidden_title_service
     if not await service.unhide(db, current_user.id, media_type, tmdb_id):
         raise HTTPException(status_code=404, detail="Hidden title not found")
+    invalidate_user_cache(current_user.id)
     return Response(status_code=204)

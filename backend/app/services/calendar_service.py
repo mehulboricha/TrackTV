@@ -1,9 +1,19 @@
+import asyncio
 from datetime import date, datetime, timedelta
 import json
 import logging
 import secrets
-from typing import Optional
+from typing import Any, Optional
 from zoneinfo import ZoneInfo
+
+try:
+    import orjson
+
+    def _fast_loads(raw: str | bytes) -> Any:
+        return orjson.loads(raw)
+except ImportError:  # pragma: no cover
+    def _fast_loads(raw: str | bytes) -> Any:
+        return json.loads(raw)
 
 import httpx
 from sqlalchemy import select
@@ -75,100 +85,113 @@ class CalendarService:
             )
         ).scalars().all()
 
-        events: list[CalendarEvent] = []
-        seen_keys: set[tuple] = set()
+        lib_tids = {l.tmdb_id for l in libs}
+        mc_rows = (
+            await cache_db.execute(select(MediaCache).where(MediaCache.tmdb_id.in_(lib_tids)))
+        ).scalars().all() if lib_tids else []
+        tv_tids = {l.tmdb_id for l in libs if l.media_type == "tv"}
+        season_rows = (
+            await cache_db.execute(select(SeasonCache).where(SeasonCache.tmdb_id.in_(tv_tids)))
+        ).scalars().all() if tv_tids else []
 
-        for lib in libs:
-            mc = await cache_db.get(MediaCache, (lib.tmdb_id, lib.media_type))
-            if mc is None:
-                continue
-            payload = json.loads(mc.payload_json)
-            poster = lib.poster_path or payload.get("poster_path")
+        def _build_events_sync() -> list[CalendarEvent]:
+            mc_map = {(m.tmdb_id, m.media_type): _fast_loads(m.payload_json) for m in mc_rows}
+            sc_by_tv: dict[int, list[SeasonCache]] = {}
+            for sc in season_rows:
+                sc_by_tv.setdefault(int(sc.tmdb_id), []).append(sc)
 
-            if lib.media_type == "movie":
-                rel = payload.get("release_date")
-                if rel and len(rel) >= 10:
-                    try:
-                        d = date.fromisoformat(rel[:10])
+            events: list[CalendarEvent] = []
+            seen_keys: set[tuple] = set()
+
+            for lib in libs:
+                payload = mc_map.get((lib.tmdb_id, lib.media_type))
+                if payload is None:
+                    continue
+                poster = lib.poster_path or payload.get("poster_path")
+
+                if lib.media_type == "movie":
+                    rel = payload.get("release_date")
+                    if rel and len(rel) >= 10:
+                        try:
+                            d = date.fromisoformat(rel[:10])
+                            if start_d <= d <= end_d:
+                                events.append(
+                                    CalendarEvent(
+                                        date=rel[:10],
+                                        event_type="movie",
+                                        tmdb_id=lib.tmdb_id,
+                                        title=lib.title,
+                                        poster_path=poster,
+                                        overview=payload.get("overview") or "",
+                                        library_status=lib.status,
+                                        days_until=(d - today).days,
+                                    )
+                                )
+                        except ValueError:
+                            pass
+                    continue
+
+                for sc in sc_by_tv.get(lib.tmdb_id, []):
+                    s_data = _fast_loads(sc.payload_json)
+                    for ep in s_data.get("episodes") or []:
+                        air = ep.get("air_date")
+                        if not air or len(air) < 10:
+                            continue
+                        try:
+                            d = date.fromisoformat(air[:10])
+                        except ValueError:
+                            continue
                         if start_d <= d <= end_d:
+                            key = (lib.tmdb_id, int(ep.get("season_number", sc.season_number)), int(ep["episode_number"]))
+                            if key in seen_keys:
+                                continue
+                            seen_keys.add(key)
                             events.append(
                                 CalendarEvent(
-                                    date=rel[:10],
-                                    event_type="movie",
+                                    date=air[:10],
+                                    event_type="episode",
                                     tmdb_id=lib.tmdb_id,
                                     title=lib.title,
                                     poster_path=poster,
-                                    overview=payload.get("overview") or "",
+                                    season_number=key[1],
+                                    episode_number=key[2],
+                                    episode_name=ep.get("name") or f"Episode {key[2]}",
+                                    overview=ep.get("overview") or "",
+                                    library_status=lib.status,
+                                    days_until=(d - today).days,
+                                )
+                            )
+
+                next_ep = payload.get("next_episode_to_air")
+                if isinstance(next_ep, dict) and next_ep.get("air_date"):
+                    air = str(next_ep["air_date"])[:10]
+                    try:
+                        d = date.fromisoformat(air)
+                        key = (lib.tmdb_id, int(next_ep.get("season_number", 1)), int(next_ep.get("episode_number", 1)))
+                        if start_d <= d <= end_d and key not in seen_keys:
+                            seen_keys.add(key)
+                            events.append(
+                                CalendarEvent(
+                                    date=air,
+                                    event_type="episode",
+                                    tmdb_id=lib.tmdb_id,
+                                    title=lib.title,
+                                    poster_path=poster,
+                                    season_number=key[1],
+                                    episode_number=key[2],
+                                    episode_name=next_ep.get("name") or f"Episode {key[2]}",
+                                    overview=next_ep.get("overview") or "",
                                     library_status=lib.status,
                                     days_until=(d - today).days,
                                 )
                             )
                     except ValueError:
                         pass
-                continue
 
-            # TV: collect from cached seasons + next_episode_to_air
-            season_rows = (
-                await cache_db.execute(select(SeasonCache).where(SeasonCache.tmdb_id == lib.tmdb_id))
-            ).scalars().all()
-            for sc in season_rows:
-                s_data = json.loads(sc.payload_json)
-                for ep in s_data.get("episodes") or []:
-                    air = ep.get("air_date")
-                    if not air or len(air) < 10:
-                        continue
-                    try:
-                        d = date.fromisoformat(air[:10])
-                    except ValueError:
-                        continue
-                    if start_d <= d <= end_d:
-                        key = (lib.tmdb_id, int(ep.get("season_number", sc.season_number)), int(ep["episode_number"]))
-                        if key in seen_keys:
-                            continue
-                        seen_keys.add(key)
-                        events.append(
-                            CalendarEvent(
-                                date=air[:10],
-                                event_type="episode",
-                                tmdb_id=lib.tmdb_id,
-                                title=lib.title,
-                                poster_path=poster,
-                                season_number=key[1],
-                                episode_number=key[2],
-                                episode_name=ep.get("name") or f"Episode {key[2]}",
-                                overview=ep.get("overview") or "",
-                                library_status=lib.status,
-                                days_until=(d - today).days,
-                            )
-                        )
+            events.sort(key=lambda e: (e.date, e.title, e.season_number or 0, e.episode_number or 0))
+            return events
 
-            next_ep = payload.get("next_episode_to_air")
-            if isinstance(next_ep, dict) and next_ep.get("air_date"):
-                air = str(next_ep["air_date"])[:10]
-                try:
-                    d = date.fromisoformat(air)
-                    key = (lib.tmdb_id, int(next_ep.get("season_number", 1)), int(next_ep.get("episode_number", 1)))
-                    if start_d <= d <= end_d and key not in seen_keys:
-                        seen_keys.add(key)
-                        events.append(
-                            CalendarEvent(
-                                date=air,
-                                event_type="episode",
-                                tmdb_id=lib.tmdb_id,
-                                title=lib.title,
-                                poster_path=poster,
-                                season_number=key[1],
-                                episode_number=key[2],
-                                episode_name=next_ep.get("name") or f"Episode {key[2]}",
-                                overview=next_ep.get("overview") or "",
-                                library_status=lib.status,
-                                days_until=(d - today).days,
-                            )
-                        )
-                except ValueError:
-                    pass
-
-        events.sort(key=lambda e: (e.date, e.title, e.season_number or 0, e.episode_number or 0))
+        events = await asyncio.to_thread(_build_events_sync)
         countdown = [e for e in events if e.days_until >= 0][:8]
 
         return CalendarResponse(

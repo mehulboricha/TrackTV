@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.config import Settings
+from app.services.user_cache import clear_all_user_cache
 from app.db.models import (
     CustomList,
     CustomListItem,
@@ -237,4 +238,5 @@ async def restore_backup_async(settings: Settings, filename: str, target_engine:
         tmp_db.replace(settings.db_path)
 
     await asyncio.to_thread(_swap)
+    clear_all_user_cache()
     return safety["filename"]

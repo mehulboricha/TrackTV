@@ -246,13 +246,27 @@ def create_app(custom_settings: Settings | None = None, tmdb_transport=None) -> 
             maybe_sync_imdb_on_startup(settings, CacheSessionLocal)
         )
 
+        async def _warmup_rec_pool() -> None:
+            try:
+                await asyncio.sleep(2.0)
+                async with CacheSessionLocal() as cdb:
+                    await recommendation_service._get_compact_candidates(cdb)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                pass
+
+        startup_warmup_task = asyncio.create_task(_warmup_rec_pool())
+
         yield
 
+        startup_warmup_task.cancel()
         startup_imdb_task.cancel()
-        try:
-            await startup_imdb_task
-        except asyncio.CancelledError:
-            pass
+        for t in (startup_warmup_task, startup_imdb_task):
+            try:
+                await t
+            except asyncio.CancelledError:
+                pass
         scheduler.shutdown(wait=False)
         await tmdb_client.close()
         await checkpoint_wal(engine)
@@ -264,7 +278,7 @@ def create_app(custom_settings: Settings | None = None, tmdb_transport=None) -> 
         lifespan=lifespan,
     )
 
-    app.add_middleware(GZipMiddleware, minimum_size=800)
+    app.add_middleware(GZipMiddleware, minimum_size=800, compresslevel=4)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
@@ -310,8 +324,8 @@ def create_app(custom_settings: Settings | None = None, tmdb_transport=None) -> 
                 import mimetypes
 
                 ctype, _ = mimetypes.guess_type(str(target))
-                return Response(
-                    content=gz_target.read_bytes(),
+                return FileResponse(
+                    gz_target,
                     media_type=ctype or "application/octet-stream",
                     headers={**headers, "Content-Encoding": "gzip", "Vary": "Accept-Encoding"},
                 )

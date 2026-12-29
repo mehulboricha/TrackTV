@@ -1,10 +1,20 @@
 import asyncio
+from collections import OrderedDict
 from datetime import timedelta
 import json
 import logging
 import random
 from typing import Any, Optional
 import weakref
+
+try:
+    import orjson
+
+    def _fast_loads(raw: str | bytes) -> Any:
+        return orjson.loads(raw)
+except ImportError:  # pragma: no cover
+    def _fast_loads(raw: str | bytes) -> Any:
+        return json.loads(raw)
 
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -48,6 +58,7 @@ from app.schemas.media import (
 )
 from app.services.image_cache import ImageCacheService
 from app.services.tmdb_client import TMDBClient, TMDBNotConfiguredError
+from app.services.user_cache import get_user_cache, set_user_cache
 
 logger = logging.getLogger(__name__)
 
@@ -242,6 +253,21 @@ class MediaService:
             weakref.WeakValueDictionary()
         )
         self._person_locks: weakref.WeakValueDictionary[int, asyncio.Lock] = weakref.WeakValueDictionary()
+        self._parsed_json_cache: OrderedDict[tuple[str, str], dict[str, Any]] = OrderedDict()
+        self._title_credits_cache: OrderedDict[tuple[str, int, str], list[tuple[int, Optional[str]]]] = OrderedDict()
+
+    def _parse_cached_payload(self, cache_key: str, version_tag: str, raw_json: str) -> dict[str, Any]:
+        """Return parsed JSON dict from bounded in-memory LRU, keyed by record + version_tag."""
+        k = (cache_key, version_tag)
+        hit = self._parsed_json_cache.get(k)
+        if hit is not None:
+            self._parsed_json_cache.move_to_end(k)
+            return hit
+        parsed: dict[str, Any] = _fast_loads(raw_json)
+        self._parsed_json_cache[k] = parsed
+        if len(self._parsed_json_cache) > 128:
+            self._parsed_json_cache.popitem(last=False)
+        return parsed
 
     def _get_lock(self, store: weakref.WeakValueDictionary, key: Any) -> asyncio.Lock:
         lock = store.get(key)
@@ -451,69 +477,90 @@ class MediaService:
         if not target_ids or user_id <= 0:
             return {}
 
-        lib_rows = (
-            await db.execute(
-                select(
-                    UserLibrary.tmdb_id,
-                    UserLibrary.media_type,
-                    UserLibrary.title,
-                    UserLibrary.status,
-                    UserLibrary.poster_path,
-                ).where(UserLibrary.user_id == user_id)
-            )
-        ).all()
-        if not lib_rows:
-            return {}
+        cached_xref = get_user_cache("cast_xref", user_id, ttl_seconds=300.0)
+        if cached_xref is not None:
+            inv_index: dict[int, list[tuple[int, MediaType, str, str, Optional[str], Optional[str]]]] = cached_xref[0]
+        else:
+            lib_rows = (
+                await db.execute(
+                    select(
+                        UserLibrary.tmdb_id,
+                        UserLibrary.media_type,
+                        UserLibrary.title,
+                        UserLibrary.status,
+                        UserLibrary.poster_path,
+                    ).where(UserLibrary.user_id == user_id)
+                )
+            ).all()
+            if not lib_rows:
+                return {}
 
-        lib_tids = {r[0] for r in lib_rows}
-        mc_rows = (
-            await cache_db.execute(select(MediaCache).where(MediaCache.tmdb_id.in_(lib_tids)))
-        ).scalars().all()
-        mc_map = {(m.tmdb_id, m.media_type): m.payload_json for m in mc_rows}
+            lib_tids = {r[0] for r in lib_rows}
+            mc_rows = (
+                await cache_db.execute(select(MediaCache).where(MediaCache.tmdb_id.in_(lib_tids)))
+            ).scalars().all()
+            mc_map = {(m.tmdb_id, m.media_type): m for m in mc_rows}
+
+            inv_index = {}
+            for lib_tmdb_id, lib_media_type, lib_title, lib_status, lib_poster in lib_rows:
+                mc_row = mc_map.get((lib_tmdb_id, lib_media_type))
+                if not mc_row:
+                    continue
+                ver = mc_row.cached_at.isoformat() if mc_row.cached_at else str(len(mc_row.payload_json))
+                ckey = (lib_media_type, int(lib_tmdb_id), ver)
+                title_credits = self._title_credits_cache.get(ckey)
+                if title_credits is None:
+                    try:
+                        cached = self._parse_cached_payload(
+                            f"media:{lib_media_type}:{lib_tmdb_id}",
+                            ver,
+                            mc_row.payload_json,
+                        )
+                    except (json.JSONDecodeError, ValueError):
+                        continue
+                    credits_block = cached.get("credits") or {}
+                    seen_in_title: set[int] = set()
+                    title_credits = []
+                    for person in credits_block.get("cast") or []:
+                        pid = person.get("id")
+                        if pid and pid not in seen_in_title:
+                            seen_in_title.add(pid)
+                            title_credits.append((int(pid), person.get("character")))
+                    for person in credits_block.get("crew") or []:
+                        pid = person.get("id")
+                        if pid and pid not in seen_in_title:
+                            seen_in_title.add(pid)
+                            title_credits.append((int(pid), person.get("job")))
+                    self._title_credits_cache[ckey] = title_credits
+                    if len(self._title_credits_cache) > 512:
+                        self._title_credits_cache.popitem(last=False)
+                else:
+                    self._title_credits_cache.move_to_end(ckey)
+
+                for pid, role_label in title_credits:
+                    inv_index.setdefault(pid, []).append(
+                        (int(lib_tmdb_id), lib_media_type, lib_title, lib_status, lib_poster, role_label)
+                    )
+            set_user_cache("cast_xref", user_id, inv_index, ttl_seconds=300.0)
 
         overlaps: dict[int, list[SharedLibraryTitle]] = {}
-
-        for lib_tmdb_id, lib_media_type, lib_title, lib_status, lib_poster in lib_rows:
-            if lib_tmdb_id == current_tmdb_id and lib_media_type == current_media_type:
+        for pid in target_ids:
+            hits = inv_index.get(pid)
+            if not hits:
                 continue
-            payload_json = mc_map.get((lib_tmdb_id, lib_media_type))
-            if not payload_json:
-                continue
-            try:
-                cached = json.loads(payload_json)
-            except json.JSONDecodeError:
-                continue
-            credits_block = cached.get("credits") or {}
-            seen_in_title: set[int] = set()
-
-            for person in credits_block.get("cast") or []:
-                pid = person.get("id")
-                if pid in target_ids and pid not in seen_in_title:
-                    seen_in_title.add(pid)
-                    overlaps.setdefault(pid, []).append(
-                        SharedLibraryTitle(
-                            tmdb_id=lib_tmdb_id,
-                            media_type=lib_media_type,
-                            title=lib_title,
-                            status=lib_status,
-                            poster_path=lib_poster,
-                            character=person.get("character"),
-                        )
+            for lib_tmdb_id, lib_media_type, lib_title, lib_status, lib_poster, role_label in hits:
+                if lib_tmdb_id == current_tmdb_id and lib_media_type == current_media_type:
+                    continue
+                overlaps.setdefault(pid, []).append(
+                    SharedLibraryTitle(
+                        tmdb_id=lib_tmdb_id,
+                        media_type=lib_media_type,
+                        title=lib_title,
+                        status=lib_status,
+                        poster_path=lib_poster,
+                        character=role_label,
                     )
-            for person in credits_block.get("crew") or []:
-                pid = person.get("id")
-                if pid in target_ids and pid not in seen_in_title:
-                    seen_in_title.add(pid)
-                    overlaps.setdefault(pid, []).append(
-                        SharedLibraryTitle(
-                            tmdb_id=lib_tmdb_id,
-                            media_type=lib_media_type,
-                            title=lib_title,
-                            status=lib_status,
-                            poster_path=lib_poster,
-                            character=person.get("job"),
-                        )
-                    )
+                )
 
         return overlaps
 
@@ -563,7 +610,10 @@ class MediaService:
                 cache_status = "stale_revalidating"
                 self._schedule_background(self._revalidate_media_background(tmdb_id, media_type))
 
-        payload: dict[str, Any] = json.loads(row.payload_json)
+        version_tag = row.cached_at.isoformat() if row.cached_at else str(len(row.payload_json))
+        payload: dict[str, Any] = self._parse_cached_payload(
+            f"media:{media_type}:{tmdb_id}", version_tag, row.payload_json
+        )
         lib_map = await self._library_status_map(db, user_id)
 
         # Credits + Cast Cross-Reference (return full cast & crew; prioritize key crew jobs first)
@@ -866,7 +916,10 @@ class MediaService:
                 cache_status = "stale_revalidating"
                 self._schedule_background(self._revalidate_season_background(tmdb_id, season_number))
 
-        payload = json.loads(row.payload_json)
+        version_tag = row.cached_at.isoformat() if row.cached_at else str(len(row.payload_json))
+        payload = self._parse_cached_payload(
+            f"season:{tmdb_id}:{season_number}", version_tag, row.payload_json
+        )
         episodes = [
             EpisodeItem(
                 id=int(ep["id"]),
@@ -939,7 +992,8 @@ class MediaService:
                 self.tmdb_client.metrics.db_stale_hits += 1
                 cache_status = "stale_revalidating"
 
-        payload = json.loads(row.payload_json)
+        version_tag = row.cached_at.isoformat() if row.cached_at else str(len(row.payload_json))
+        payload = self._parse_cached_payload(f"person:{person_id}", version_tag, row.payload_json)
         lib_map = await self._library_status_map(db, user_id)
 
         combined = payload.get("combined_credits") or {}

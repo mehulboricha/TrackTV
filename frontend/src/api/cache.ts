@@ -12,6 +12,7 @@ const SWR_SCHEMA_VER = "3";
 interface CacheRecord<T = unknown> {
   key: string;
   data: T;
+  etag?: string;
   updatedAt: number;
 }
 
@@ -86,19 +87,19 @@ export function getMemCached<T>(key: string): T | null {
   return getMemCacheEntry<T>(key)?.data ?? null;
 }
 
-export async function getIdbCached<T>(key: string): Promise<T | null> {
-  const mem = getMemCached<T>(key);
+export async function getIdbCacheEntry<T>(key: string): Promise<CacheRecord<T> | null> {
+  const mem = getMemCacheEntry<T>(key);
   if (mem !== null) return mem;
   try {
     const db = await openDB();
-    return await new Promise<T | null>((resolve) => {
+    return await new Promise<CacheRecord<T> | null>((resolve) => {
       const tx = db.transaction(STORE_CACHE, "readonly");
       const req = tx.objectStore(STORE_CACHE).get(key);
       req.onsuccess = () => {
         const rec = req.result as CacheRecord<T> | undefined;
         if (rec) {
-          setMemCached(key, rec.data);
-          resolve(rec.data);
+          setMemCached(key, rec.data, rec.etag, rec.updatedAt);
+          resolve(rec);
         } else {
           resolve(null);
         }
@@ -110,23 +111,51 @@ export async function getIdbCached<T>(key: string): Promise<T | null> {
   }
 }
 
-export function setMemCached<T>(key: string, data: T): void {
+export async function getIdbCached<T>(key: string): Promise<T | null> {
+  return (await getIdbCacheEntry<T>(key))?.data ?? null;
+}
+
+export function setMemCached<T>(key: string, data: T, etag?: string, updatedAt = Date.now()): void {
   if (memCache.has(key)) memCache.delete(key);
-  memCache.set(key, { key, data, updatedAt: Date.now() });
+  memCache.set(key, { key, data, etag, updatedAt });
   if (memCache.size > MAX_MEM_ENTRIES) {
     const oldest = memCache.keys().next().value;
     if (oldest !== undefined) memCache.delete(oldest);
   }
 }
 
-export async function setCached<T>(key: string, data: T): Promise<void> {
-  setMemCached(key, data);
+export async function setCached<T>(key: string, data: T, etag?: string): Promise<void> {
+  const now = Date.now();
+  setMemCached(key, data, etag, now);
   try {
     const db = await openDB();
     const tx = db.transaction(STORE_CACHE, "readwrite");
-    tx.objectStore(STORE_CACHE).put({ key, data, updatedAt: Date.now() } satisfies CacheRecord<T>);
+    tx.objectStore(STORE_CACHE).put({ key, data, etag, updatedAt: now } satisfies CacheRecord<T>);
   } catch {
     // Ignore IDB quota/privacy errors
+  }
+}
+
+export async function touchCachedTimestamp(key: string): Promise<void> {
+  const now = Date.now();
+  const mem = memCache.get(key);
+  if (mem) {
+    mem.updatedAt = now;
+  }
+  try {
+    const db = await openDB();
+    const tx = db.transaction(STORE_CACHE, "readwrite");
+    const store = tx.objectStore(STORE_CACHE);
+    const req = store.get(key);
+    req.onsuccess = () => {
+      const rec = req.result as CacheRecord | undefined;
+      if (rec) {
+        rec.updatedAt = now;
+        store.put(rec);
+      }
+    };
+  } catch {
+    // Ignore
   }
 }
 

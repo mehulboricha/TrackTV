@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_cache_db
@@ -16,7 +17,7 @@ async def proxy_image(
 ) -> Response:
     image_cache = request.app.state.image_cache
     try:
-        webp_bytes, file_key, dominant_hex, muted_hex = await image_cache.get_or_fetch_webp(
+        disk_path, webp_bytes, file_key, dominant_hex, muted_hex = await image_cache.get_or_fetch_webp_path(
             cache_db, size=size, filename=file_path
         )
     except ValueError as exc:
@@ -40,4 +41,6 @@ async def proxy_image(
     if inm and file_key in inm:
         return Response(status_code=304, headers=headers)
 
+    if disk_path is not None:
+        return FileResponse(disk_path, media_type="image/webp", headers=headers)
     return Response(content=webp_bytes, media_type="image/webp", headers=headers)

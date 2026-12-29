@@ -1,4 +1,4 @@
-const CACHE_NAME = "tracktv-pwa-v6";
+const CACHE_NAME = "tracktv-pwa-v7";
 const MAX_CACHE_ENTRIES = 400;
 const SHELL_URLS = ["/", "/manifest.webmanifest", "/logo.png", "/apple-touch-icon.png", "/icons/favicon-32.png", "/icons/icon-192.png"];
 
@@ -25,11 +25,9 @@ self.addEventListener("activate", (event) => {
 
 async function trimCache(cache) {
   const keys = await cache.keys();
-  if (keys.length > MAX_CACHE_ENTRIES) {
+  if (keys.length > MAX_CACHE_ENTRIES + 20) {
     const excess = keys.length - MAX_CACHE_ENTRIES;
-    for (let i = 0; i < excess; i++) {
-      await cache.delete(keys[i]);
-    }
+    await Promise.all(keys.slice(0, excess).map((k) => cache.delete(k)));
   }
 }
 
@@ -69,9 +67,21 @@ self.addEventListener("fetch", (event) => {
 
   if (req.mode === "navigate") {
     event.respondWith(
-      fetch(req).catch(async () => {
-        const cache = await caches.open(CACHE_NAME);
-        return (await cache.match("/")) || Response.error();
+      caches.open(CACHE_NAME).then(async (cache) => {
+        const cachedShell = await cache.match("/");
+        const networkPromise = fetch(req)
+          .then((resp) => {
+            if (resp && resp.ok && url.pathname === "/") {
+              cache.put("/", resp.clone()).catch(() => {});
+            }
+            return resp;
+          })
+          .catch(() => null);
+        if (cachedShell) {
+          event.waitUntil(networkPromise);
+          return cachedShell;
+        }
+        return (await networkPromise) || Response.error();
       })
     );
   }

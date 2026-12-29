@@ -29,6 +29,7 @@ from app.db.models import (
 from app.schemas.media import MediaType
 from app.schemas.importers import ImportJobResponse
 from app.services.media_service import MediaService
+from app.services.user_cache import invalidate_user_cache
 from app.services.tmdb_client import TokenBucketRateLimiter
 
 logger = logging.getLogger(__name__)
@@ -861,11 +862,13 @@ class ImporterService:
                 job.error_log_json = json.dumps(errors[:50])
                 job.updated_at = utcnow()
                 await db.commit()
+                invalidate_user_cache(job.user_id)
 
             job.status = "completed"
             job.completed_at = utcnow()
             job.updated_at = utcnow()
             await db.commit()
+            invalidate_user_cache(job.user_id)
 
     async def list_jobs(self, db: AsyncSession, user_id: int) -> list[ImportJobResponse]:
         rows = (

@@ -1,4 +1,5 @@
 import asyncio
+from collections import OrderedDict
 from datetime import timedelta
 from io import BytesIO
 import logging
@@ -109,8 +110,15 @@ class ImageCacheService:
         self.cache_dir = settings.image_cache_dir
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self._prune_lock = asyncio.Lock()
-        self._convert_semaphore = asyncio.Semaphore(2)
+        self._convert_semaphore = asyncio.Semaphore(3)
         self._image_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
+        self._meta_lru: OrderedDict[str, tuple[Optional[str], Optional[str], float]] = OrderedDict()
+
+    def _put_meta_lru(self, file_key: str, dom_hex: Optional[str], mut_hex: Optional[str], touched_ts: float) -> None:
+        self._meta_lru[file_key] = (dom_hex, mut_hex, touched_ts)
+        self._meta_lru.move_to_end(file_key)
+        if len(self._meta_lru) > 2048:
+            self._meta_lru.popitem(last=False)
 
     def _get_image_lock(self, file_key: str) -> asyncio.Lock:
         lock = self._image_locks.get(file_key)
@@ -141,6 +149,43 @@ class ImageCacheService:
         if last is None or (now - last) >= timedelta(hours=24):
             meta.last_accessed_at = now
             await cache_db.commit()
+
+    async def get_or_fetch_webp_path(
+        self, cache_db: AsyncSession, size: str, filename: str
+    ) -> tuple[Optional[Path], Optional[bytes], str, Optional[str], Optional[str]]:
+        """Return `(disk_path, None, ...)` on disk cache hit for zero-copy FileResponse, or `(None, bytes, ...)` on cold fetch."""
+        size, clean_name = self.validate_request(size, filename)
+        file_key = self._file_key(size, clean_name)
+        disk_path = self._disk_path(file_key)
+        now = utcnow()
+        ttl_delta = timedelta(days=self.settings.image_cache_ttl_days)
+
+        if disk_path.exists():
+            stat = disk_path.stat()
+            now_ts = now.timestamp()
+            age_seconds = now_ts - stat.st_mtime
+            if age_seconds < ttl_delta.total_seconds():
+                lru_hit = self._meta_lru.get(file_key)
+                if lru_hit is not None and (now_ts - lru_hit[2]) < 86400.0:
+                    self._meta_lru.move_to_end(file_key)
+                    return (disk_path, None, file_key, lru_hit[0], lru_hit[1])
+                meta = await cache_db.get(ImageMeta, file_key)
+                if meta is not None:
+                    await self._touch_access_throttled(cache_db, meta, now)
+                    self._put_meta_lru(file_key, meta.dominant_hex, meta.muted_hex, now_ts)
+                    return (disk_path, None, file_key, meta.dominant_hex, meta.muted_hex)
+                data = await asyncio.to_thread(disk_path.read_bytes)
+                dom_hex, mut_hex = await asyncio.to_thread(
+                    lambda b: _extract_cinema_accents(Image.open(BytesIO(b))), data
+                )
+                self._put_meta_lru(file_key, dom_hex, mut_hex, now_ts)
+                return (disk_path, None, file_key, dom_hex, mut_hex)
+
+        data, file_key, dom_hex, mut_hex = await self.get_or_fetch_webp(cache_db, size, filename)
+        self._put_meta_lru(file_key, dom_hex, mut_hex, now.timestamp())
+        if disk_path.exists():
+            return (disk_path, None, file_key, dom_hex, mut_hex)
+        return (None, data, file_key, dom_hex, mut_hex)
 
     async def get_or_fetch_webp(
         self, cache_db: AsyncSession, size: str, filename: str

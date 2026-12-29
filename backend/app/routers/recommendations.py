@@ -1,6 +1,6 @@
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import User
@@ -8,6 +8,7 @@ from app.db.session import get_cache_db, get_db
 from app.schemas.recommendations import RecommendationsResponse
 from app.services.auth import get_current_user
 from app.services.media_service import parse_exclude_keys
+from app.services.user_cache import compute_model_etag, get_user_cache, set_user_cache
 
 router = APIRouter(prefix="/api/recommendations", tags=["recommendations"])
 
@@ -15,6 +16,7 @@ router = APIRouter(prefix="/api/recommendations", tags=["recommendations"])
 @router.get("", response_model=RecommendationsResponse)
 async def get_recommendations(
     request: Request,
+    response: Response,
     mode: str = Query(default="for_you", pattern="^(for_you|tonight)$"),
     media_type: str = Query(default="all", pattern="^(all|movie|tv)$"),
     max_runtime: Optional[int] = Query(default=None, ge=10, le=400),
@@ -31,11 +33,24 @@ async def get_recommendations(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     cache_db: AsyncSession = Depends(get_cache_db),
-) -> RecommendationsResponse:
+):
+    cache_key = (
+        f"{mode}:{media_type}:{max_runtime}:{mood}:{language}:{min_rating}:"
+        f"{exclude_genres}:{from_watchlist}:{exclude_ids}:{seed}:{steer}:{more_like}:{limit}"
+    )
+    cached = get_user_cache("recs", current_user.id, cache_key, ttl_seconds=180.0)
+    if cached is not None:
+        res, etag = cached
+        if request.headers.get("if-none-match") == etag:
+            return Response(status_code=304, headers={"ETag": etag, "Cache-Control": "private, no-cache"})
+        response.headers["ETag"] = etag
+        response.headers["Cache-Control"] = "private, no-cache"
+        return res
+
     rec_service = request.app.state.recommendation_service
     excl = [g.strip() for g in exclude_genres.split(",")] if exclude_genres else None
     more_like_key = next(iter(parse_exclude_keys(more_like)), None) if more_like else None
-    return await rec_service.get_recommendations(
+    res = await rec_service.get_recommendations(
         db=db,
         cache_db=cache_db,
         user_id=current_user.id,
@@ -53,11 +68,16 @@ async def get_recommendations(
         more_like=more_like_key,
         limit=limit,
     )
+    etag = set_user_cache("recs", current_user.id, res, cache_key, ttl_seconds=180.0)
+    response.headers["ETag"] = etag
+    response.headers["Cache-Control"] = "private, no-cache"
+    return res
 
 
 @router.get("/blend", response_model=RecommendationsResponse)
 async def get_watch_together_blend(
     request: Request,
+    response: Response,
     partner_user_id: int = Query(ge=1),
     media_type: str = Query(default="all", pattern="^(all|movie|tv)$"),
     max_runtime: Optional[int] = Query(default=None, ge=10, le=400),
@@ -68,10 +88,10 @@ async def get_watch_together_blend(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     cache_db: AsyncSession = Depends(get_cache_db),
-) -> RecommendationsResponse:
+):
     rec_service = request.app.state.recommendation_service
     try:
-        return await rec_service.get_watch_together_blend(
+        res = await rec_service.get_watch_together_blend(
             db=db,
             cache_db=cache_db,
             user_id=current_user.id,
@@ -85,3 +105,9 @@ async def get_watch_together_blend(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    etag = compute_model_etag(res)
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers={"ETag": etag, "Cache-Control": "private, no-cache"})
+    response.headers["ETag"] = etag
+    response.headers["Cache-Control"] = "private, no-cache"
+    return res

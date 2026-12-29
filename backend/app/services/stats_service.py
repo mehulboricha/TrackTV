@@ -1,7 +1,17 @@
+import asyncio
 from datetime import date, datetime, timedelta
 import json
-from typing import Optional
+from typing import Any, Optional
 from zoneinfo import ZoneInfo
+
+try:
+    import orjson
+
+    def _fast_loads(raw: str | bytes) -> Any:
+        return orjson.loads(raw)
+except ImportError:  # pragma: no cover
+    def _fast_loads(raw: str | bytes) -> Any:
+        return json.loads(raw)
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -63,7 +73,24 @@ async def compute_stats_overview(
     mc_rows = (
         await cache_db.execute(select(MediaCache).where(MediaCache.tmdb_id.in_(all_tids)))
     ).scalars().all() if all_tids else []
-    mc_map = {(m.tmdb_id, m.media_type): json.loads(m.payload_json) for m in mc_rows}
+
+    def _aggregate_sync() -> StatsOverviewResponse:
+        mc_map = {(m.tmdb_id, m.media_type): _fast_loads(m.payload_json) for m in mc_rows}
+        return _compute_stats_sync(libs, logs, cycles, mc_map, year, tz)
+
+    result = await asyncio.to_thread(_aggregate_sync)
+    set_user_cache("stats", user_id, result, cache_key, ttl_seconds=300.0)
+    return result
+
+
+def _compute_stats_sync(
+    libs: list[UserLibrary],
+    logs: list[EpisodeLog],
+    cycles: list[RewatchCycle],
+    mc_map: dict[tuple[int, str], dict[str, Any]],
+    year: Optional[int],
+    tz: ZoneInfo,
+) -> StatsOverviewResponse:
 
     # Filter logs & completed movie cycles by year if specified (undated logs included in All Time)
     filtered_logs: list[EpisodeLog] = []
@@ -243,5 +270,4 @@ async def compute_stats_overview(
         reactions=_to_items(reaction_counts),
         ratings=_to_items(rating_counts, sort_by_key=True),
     )
-    set_user_cache("stats", user_id, result, cache_key, ttl_seconds=300.0)
     return result

@@ -25,7 +25,7 @@
   - `fastapi==0.168.4`, `uvicorn[standard]==0.58.0`, `python-multipart==0.0.37`
   - `sqlalchemy[asyncio]==2.1.10`, `aiosqlite==0.22.1`, `alembic==1.20.1`
   - `pydantic==2.14.4`, `pydantic-settings==2.16.4`
-  - `httpx==0.29.0`, `pillow==13.0.0`, `apscheduler==3.11.4`, `cryptography==50.0.0`
+  - `httpx==0.29.0`, `pillow==13.0.0`, `apscheduler==3.11.4`, `cryptography==50.0.0`, `orjson==3.10.15`
   - Tests: `pytest==9.2.0`, `pytest-asyncio==1.5.0`
 - **Frontend (`frontend/package.json`, Node 22 / Vite 6):**
   - `react@^19.1.0`, `react-dom@^19.1.0`, `react-router-dom@^7.5.3`, `lucide-react@^0.577.0`
@@ -82,7 +82,7 @@ tracktv/
 │   │   │   ├── calendar_service.py# Local-TZ calendar, .ics feed, ntfy/Telegram/Discord/HA webhooks
 │   │   │   ├── cert_service.py    # ECDSA P-256 Root CA + 395-day Apple-compliant leaf certs + .mobileconfig
 │   │   │   ├── hidden_title_service.py
-│   │   │   ├── image_cache.py     # WebP resize (Semaphore(2)), dominant/muted hex, last_accessed_at LRU, 75% disk cap
+│   │   │   ├── image_cache.py     # WebP resize (Semaphore(3)), dominant/muted hex, last_accessed_at LRU, 75% disk cap
 │   │   │   ├── imdb_sync_service.py # Conditional 24h startup + nightly 03:15 gzip TSV loader + /tv/changes
 │   │   │   ├── importer_service.py# Resumable 5 req/s queue (TV Time, IMDb, Letterboxd, Trakt, Simkl, MAL, JSON)
 │   │   │   ├── integrations_service.py # Jellyfin/Plex/Emby pull sync, Sonarr/Radarr/Overseerr, optional AI curator
@@ -114,7 +114,7 @@ tracktv/
 ### Module Communication
 - `server.py` creates one `asyncio` event loop running HTTP (`4567`) and, when certs exist (or hot-reloaded by `/api/certs/generate`), HTTPS (`4568`) sharing a single `FastAPI` instance (`main.py`).
 - `main.py` serves `/api/*`, serves pre-compressed `.gz` Vite assets when `Accept-Encoding: gzip` is present, and falls back to `static/index.html` for client-side routes.
-- Frontend `client.ts` deduplicates concurrent GETs (`dedupeInflight`), serves true SWR from `Memory LRU + IndexedDB` (`cache.ts`) with strict `mutatingFetch`/`queueableMutate` invalidation, prefetches `MediaCard` details on hover, and flushes offline check-ins/ratings (`offline_queue`) on reconnect and authenticated boot.
+- Frontend `client.ts` deduplicates concurrent GETs (`dedupeInflight`), serves true SWR from `Memory LRU + IndexedDB` (`cache.ts`) with `ETag` / `If-None-Match` (`304`) revalidation and strict `mutatingFetch`/`queueableMutate` invalidation, prefetches `MediaCard` details on hover + top `Up Next` items on idle, and flushes offline check-ins/ratings (`offline_queue`) on reconnect and authenticated boot.
 
 ---
 

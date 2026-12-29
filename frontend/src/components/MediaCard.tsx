@@ -1,10 +1,10 @@
-import { useRef } from "react";
+import { memo, useRef } from "react";
 import { Link } from "react-router-dom";
 import { BookmarkCheck, Film, Star, Tv } from "lucide-react";
 import { api, imageProxyUrl, MediaSummary } from "../api/client";
 import { HideButton } from "./HideButton";
 
-export function MediaCard({ item, onHidden }: { item: MediaSummary; onHidden?: () => void }) {
+export const MediaCard = memo(function MediaCard({ item, onHidden }: { item: MediaSummary; onHidden?: () => void }) {
   const poster = imageProxyUrl(item.poster_path, "w342");
   const prefetchTimer = useRef<number | null>(null);
 
@@ -99,7 +99,7 @@ export function MediaCard({ item, onHidden }: { item: MediaSummary; onHidden?: (
       )}
     </div>
   );
-}
+});
 
 export function MediaCardSkeleton() {
   return (

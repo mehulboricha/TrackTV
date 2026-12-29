@@ -2,12 +2,14 @@ import {
   clearAllClientCache,
   dedupeInflight,
   enqueueOfflineMutation,
-  getIdbCached,
+  getIdbCacheEntry,
   getMemCacheEntry,
   invalidateCachePrefix,
   listOfflineMutations,
   removeOfflineMutation,
   setCached,
+  setMemCached,
+  touchCachedTimestamp,
 } from "./cache";
 
 export type MediaType = "movie" | "tv";
@@ -714,28 +716,67 @@ async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
   return run();
 }
 
+async function apiFetchWithMeta<T>(
+  url: string,
+  etag?: string
+): Promise<{ status: 200; data: T; etag?: string } | { status: 304 }> {
+  return dedupeInflight(`${url}::${etag || ""}`, async () => {
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (etag) headers["If-None-Match"] = etag;
+    const resp = await fetch(url, { credentials: "include", headers });
+    if (resp.status === 304) {
+      return { status: 304 };
+    }
+    if (!resp.ok) {
+      let detail = `HTTP ${resp.status}`;
+      try {
+        const err = await resp.json();
+        if (err?.detail) detail = String(err.detail);
+      } catch {
+        // ignore non-json error body
+      }
+      throw new Error(detail);
+    }
+    const data = (await resp.json()) as T;
+    return { status: 200, data, etag: resp.headers.get("ETag") ?? undefined };
+  });
+}
+
 async function cachedGet<T>(url: string, freshTtlMs = 20_000): Promise<T> {
+  const revalidate = (etag?: string) => {
+    void apiFetchWithMeta<T>(url, etag)
+      .then((res) => {
+        if (res.status === 304) {
+          void touchCachedTimestamp(url);
+        } else {
+          void setCached(url, res.data, res.etag);
+        }
+      })
+      .catch(() => {});
+  };
+
   const mem = getMemCacheEntry<T>(url);
   if (mem !== null) {
     if (Date.now() - mem.updatedAt >= freshTtlMs) {
-      void apiFetch<T>(url)
-        .then((fresh) => setCached(url, fresh))
-        .catch(() => {});
+      revalidate(mem.etag);
     }
     return mem.data;
   }
 
-  const idb = await getIdbCached<T>(url);
+  const idb = await getIdbCacheEntry<T>(url);
   if (idb !== null) {
-    void apiFetch<T>(url)
-      .then((fresh) => setCached(url, fresh))
-      .catch(() => {});
-    return idb;
+    if (Date.now() - idb.updatedAt >= freshTtlMs) {
+      revalidate(idb.etag);
+    }
+    return idb.data;
   }
 
-  const data = await apiFetch<T>(url);
-  void setCached(url, data);
-  return data;
+  const res = await apiFetchWithMeta<T>(url);
+  if (res.status === 304) {
+    throw new Error("Unexpected 304 on cold fetch");
+  }
+  void setCached(url, res.data, res.etag);
+  return res.data;
 }
 
 async function mutatingFetch<T>(url: string, init?: RequestInit, invalidatePrefix = "/api/"): Promise<T> {
@@ -789,18 +830,27 @@ export const api = {
     const qs = new URLSearchParams({ media_type: mediaType, time_window: "week" });
     if (options?.exclude_ids) qs.set("exclude_ids", options.exclude_ids);
     if (options?.seed) qs.set("seed", String(options.seed));
-    return cachedGet<TrendingResponse>(`/api/discover/trending?${qs.toString()}`, 60_000);
+    return cachedGet<TrendingResponse>(`/api/discover/trending?${qs.toString()}`, 300_000);
   },
-  search: (q: string, localOnly = false) =>
-    apiFetch<SearchResponse>(
-      `/api/search?q=${encodeURIComponent(q)}&local_only=${localOnly ? "true" : "false"}`
-    ),
+  search: (q: string, localOnly = false) => {
+    const url = `/api/search?q=${encodeURIComponent(q)}&local_only=${localOnly ? "true" : "false"}`;
+    const trimmed = q.trim();
+    if (!trimmed) return apiFetch<SearchResponse>(url);
+    const mem = getMemCacheEntry<SearchResponse>(url);
+    if (mem !== null && Date.now() - mem.updatedAt < 60_000) {
+      return Promise.resolve(mem.data);
+    }
+    return apiFetch<SearchResponse>(url).then((res) => {
+      setMemCached(url, res);
+      return res;
+    });
+  },
   detail: (mediaType: MediaType, tmdbId: number, country: string) =>
-    cachedGet<MediaDetail>(`/api/media/${mediaType}/${tmdbId}?country=${encodeURIComponent(country)}`, 30_000),
+    cachedGet<MediaDetail>(`/api/media/${mediaType}/${tmdbId}?country=${encodeURIComponent(country)}`, 300_000),
   season: (tmdbId: number, seasonNumber: number) =>
-    cachedGet<SeasonDetailResponse>(`/api/media/tv/${tmdbId}/season/${seasonNumber}`, 60_000),
-  person: (personId: number) => cachedGet<PersonDetail>(`/api/person/${personId}`, 300_000),
-  library: () => cachedGet<LibraryEntry[]>("/api/library", 20_000),
+    cachedGet<SeasonDetailResponse>(`/api/media/tv/${tmdbId}/season/${seasonNumber}`, 600_000),
+  person: (personId: number) => cachedGet<PersonDetail>(`/api/person/${personId}`, 900_000),
+  library: () => cachedGet<LibraryEntry[]>("/api/library", 120_000),
   upsertLibrary: (body: {
     tmdb_id: number;
     media_type: MediaType;
@@ -818,8 +868,8 @@ export const api = {
     mutatingFetch<void>(`/api/library/${mediaType}/${tmdbId}`, { method: "DELETE" }),
 
   // Phase 2 Tracking, Up Next, Rewatches & Custom Lists
-  upNext: () => cachedGet<UpNextQueueResponse>("/api/tracking/up-next", 15_000),
-  showProgress: (tmdbId: number) => apiFetch<ShowProgressResponse>(`/api/tracking/shows/${tmdbId}/progress`),
+  upNext: () => cachedGet<UpNextQueueResponse>("/api/tracking/up-next", 60_000),
+  showProgress: (tmdbId: number) => cachedGet<ShowProgressResponse>(`/api/tracking/shows/${tmdbId}/progress`, 60_000),
   watchEpisode: (body: {
     tmdb_id: number;
     season_number: number;
@@ -890,7 +940,7 @@ export const api = {
   unhideTitle: (mediaType: MediaType, tmdbId: number) =>
     mutatingFetch<void>(`/api/hidden/${mediaType}/${tmdbId}`, { method: "DELETE" }),
 
-  lists: () => cachedGet<CustomList[]>("/api/lists", 30_000),
+  lists: () => cachedGet<CustomList[]>("/api/lists", 180_000),
   createList: (body: { name: string; description?: string; is_shared?: boolean }) =>
     mutatingFetch<CustomList>("/api/lists", { method: "POST", body: JSON.stringify(body) }, "/api/lists"),
   getList: (listId: number) => apiFetch<CustomListDetail>(`/api/lists/${listId}`),
@@ -1022,7 +1072,7 @@ export const api = {
     if (start) qs.set("start", start);
     if (end) qs.set("end", end);
     const q = qs.toString();
-    return cachedGet<CalendarResponse>(`/api/calendar${q ? `?${q}` : ""}`, 60_000);
+    return cachedGet<CalendarResponse>(`/api/calendar${q ? `?${q}` : ""}`, 300_000);
   },
   calendarToken: (rotate = false) =>
     apiFetch<CalendarTokenResponse>(`/api/calendar/token?rotate=${rotate ? "true" : "false"}`),
@@ -1044,7 +1094,7 @@ export const api = {
     apiFetch<{ delivered: boolean }>(`/api/notifications/channels/${id}/test`, { method: "POST" }),
 
   statsOverview: (year?: number) =>
-    cachedGet<StatsOverviewResponse>(`/api/stats/overview${year ? `?year=${year}` : ""}`, 60_000),
+    cachedGet<StatsOverviewResponse>(`/api/stats/overview${year ? `?year=${year}` : ""}`, 300_000),
 
   // Phase 4: Local Hybrid Recommendations, Tonight's Pick & Watch-Together Blend
   recommendations: (params: {
@@ -1075,7 +1125,7 @@ export const api = {
     if (params.steer) qs.set("steer", params.steer);
     if (params.more_like) qs.set("more_like", params.more_like);
     const q = qs.toString();
-    return cachedGet<RecommendationsResponse>(`/api/recommendations${q ? `?${q}` : ""}`, 45_000);
+    return cachedGet<RecommendationsResponse>(`/api/recommendations${q ? `?${q}` : ""}`, 180_000);
   },
   recommendationBlend: (
     partnerUserId: number,
@@ -1092,7 +1142,7 @@ export const api = {
     if (maxRuntime) qs.set("max_runtime", String(maxRuntime));
     if (options?.exclude_ids) qs.set("exclude_ids", options.exclude_ids);
     if (options?.seed) qs.set("seed", String(options.seed));
-    return cachedGet<RecommendationsResponse>(`/api/recommendations/blend?${qs.toString()}`, 45_000);
+    return cachedGet<RecommendationsResponse>(`/api/recommendations/blend?${qs.toString()}`, 180_000);
   },
   aiDeepCutCurator: () =>
     apiFetch<{ results: Array<{ tmdb_id: number; media_type: MediaType; title: string; poster_path: string | null; year: string | null; vote_average: number; reason: string }> }>(
@@ -1111,7 +1161,7 @@ export const api = {
     apiFetch<void>(`/api/integrations/tokens/${tokenId}`, { method: "DELETE" }),
   scrobbleEvents: () => apiFetch<ScrobbleEvent[]>("/api/integrations/events"),
   movieCollection: (tmdbId: number) =>
-    apiFetch<MovieCollectionResponse | null>(`/api/media/movie/${tmdbId}/collection`),
+    cachedGet<MovieCollectionResponse | null>(`/api/media/movie/${tmdbId}/collection`, 600_000),
   integrationsConfig: () => apiFetch<IntegrationsConfigView>("/api/integrations/config"),
   updateIntegrationsConfig: (body: Record<string, string | undefined>) =>
     mutatingFetch<IntegrationsConfigView>(
@@ -1126,7 +1176,7 @@ export const api = {
   arrStatus: () =>
     cachedGet<{ configured: boolean; provider: string | null; ai_configured: boolean }>(
       "/api/integrations/arr-status",
-      300_000
+      600_000
     ),
   requestMediaViaArr: (mediaType: MediaType, tmdbId: number, title: string) =>
     apiFetch<{ requested: boolean; provider: string }>("/api/integrations/request", {

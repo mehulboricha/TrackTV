@@ -21,7 +21,7 @@ from app.schemas.tracking import (
     UpNextQueueResponse,
 )
 from app.services.auth import get_current_user
-from app.services.user_cache import get_user_cache
+from app.services.user_cache import get_user_cache, serialize_with_etag
 
 router = APIRouter(prefix="/api", tags=["tracking"])
 
@@ -173,12 +173,18 @@ async def complete_rewatch(
 @router.get("/lists", response_model=list[CustomListResponse])
 async def list_custom_lists(
     request: Request,
+    response: Response,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     cache_db: AsyncSession = Depends(get_cache_db),
-) -> list[CustomListResponse]:
+):
     service = request.app.state.tracking_service
-    return await service.list_custom_lists(db, cache_db, current_user.id)
+    res = await service.list_custom_lists(db, cache_db, current_user.id)
+    raw_bytes, etag = serialize_with_etag(res)
+    headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers=headers)
+    return Response(content=raw_bytes, media_type="application/json", headers=headers)
 
 
 @router.post("/lists", response_model=CustomListResponse, status_code=status.HTTP_201_CREATED)

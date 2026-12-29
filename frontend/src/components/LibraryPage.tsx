@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Bookmark, Dices, Film, RotateCcw, Trash2, Tv } from "lucide-react";
 import { api, HiddenTitle, imageProxyUrl, LibraryEntry } from "../api/client";
+import { getMemCached } from "../api/cache";
 import { WatchlistWheelModal } from "./WatchlistWheelModal";
 
 const FILTERS = ["All", "Watching", "Plan to Watch", "On Hold", "Completed", "Dropped", "Less Like This"];
@@ -13,9 +14,9 @@ function parseLibraryFilter(raw: string | null): string {
 export function LibraryPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const filter = parseLibraryFilter(searchParams.get("status"));
-  const [entries, setEntries] = useState<LibraryEntry[]>([]);
+  const [entries, setEntries] = useState<LibraryEntry[]>(() => getMemCached<LibraryEntry[]>("/api/library") ?? []);
   const [lessLikeThis, setLessLikeThis] = useState<HiddenTitle[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => getMemCached<LibraryEntry[]>("/api/library") === null);
   const [wheelOpen, setWheelOpen] = useState(false);
 
   const setFilter = (next: string) => {
@@ -29,7 +30,7 @@ export function LibraryPage() {
   };
 
   const load = () => {
-    setLoading(true);
+    if (entries.length === 0) setLoading(true);
     Promise.all([
       api.library().catch(() => [] as LibraryEntry[]),
       api.hiddenTitles().catch(() => [] as HiddenTitle[]),

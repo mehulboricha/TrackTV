@@ -1,7 +1,17 @@
+import asyncio
 from datetime import date, datetime
 import json
 import logging
 from typing import Optional
+
+try:
+    import orjson
+
+    def _fast_loads(raw: str | bytes) -> dict:
+        return orjson.loads(raw)
+except ImportError:  # pragma: no cover
+    def _fast_loads(raw: str | bytes) -> dict:
+        return json.loads(raw)
 
 from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -665,10 +675,10 @@ class TrackingService:
             set_user_cache("up_next", user.id, empty_res, cache_key, ttl_seconds=120.0)
             return empty_res
 
-        # Batch-load EpisodeLogs, MediaCache, and SeasonCache for all Watching shows (eliminates N+1)
+        # Batch-load EpisodeLogs, MediaCache, and SeasonCache concurrently across the two separate DBs
         lib_tids = [lib.tmdb_id for lib in libs]
-        all_log_rows = (
-            await db.execute(
+        all_log_res, mc_res = await asyncio.gather(
+            db.execute(
                 select(
                     EpisodeLog.tmdb_id,
                     EpisodeLog.rewatch_number,
@@ -678,37 +688,46 @@ class TrackingService:
                     EpisodeLog.user_id == user.id,
                     EpisodeLog.tmdb_id.in_(lib_tids),
                 )
-            )
-        ).all()
-        logs_by_show_rw: dict[tuple[int, int], set[tuple[int, int]]] = {}
-        for tid, rw, s_num, ep_num in all_log_rows:
-            logs_by_show_rw.setdefault((int(tid), int(rw)), set()).add((int(s_num), int(ep_num)))
-
-        mc_rows = (
-            await cache_db.execute(
+            ),
+            cache_db.execute(
                 select(MediaCache).where(MediaCache.tmdb_id.in_(lib_tids), MediaCache.media_type == "tv")
-            )
-        ).scalars().all()
-        mc_payload_map: dict[int, dict] = {}
-        for mc in mc_rows:
-            try:
-                mc_payload_map[int(mc.tmdb_id)] = json.loads(mc.payload_json)
-            except json.JSONDecodeError:
-                pass
-
+            ),
+        )
+        all_log_rows = all_log_res.all()
+        mc_rows = mc_res.scalars().all()
         sc_rows = (
             await cache_db.execute(select(SeasonCache).where(SeasonCache.tmdb_id.in_(lib_tids)))
         ).scalars().all()
-        sc_eps_map: dict[tuple[int, int], list[dict]] = {}
-        for sc in sc_rows:
-            try:
-                eps = json.loads(sc.payload_json).get("episodes") or []
-                if eps:
-                    sc_eps_map[(int(sc.tmdb_id), int(sc.season_number))] = sorted(
-                        eps, key=lambda e: int(e.get("episode_number") or 0)
-                    )
-            except json.JSONDecodeError:
-                pass
+
+        def _parse_up_next_inputs_sync() -> tuple[
+            dict[tuple[int, int], set[tuple[int, int]]],
+            dict[int, dict],
+            dict[tuple[int, int], list[dict]],
+        ]:
+            logs_map: dict[tuple[int, int], set[tuple[int, int]]] = {}
+            for tid, rw, s_num, ep_num in all_log_rows:
+                logs_map.setdefault((int(tid), int(rw)), set()).add((int(s_num), int(ep_num)))
+
+            mc_map: dict[int, dict] = {}
+            for mc in mc_rows:
+                try:
+                    mc_map[int(mc.tmdb_id)] = _fast_loads(mc.payload_json)
+                except (json.JSONDecodeError, ValueError):
+                    pass
+
+            sc_map: dict[tuple[int, int], list[dict]] = {}
+            for sc in sc_rows:
+                try:
+                    eps = _fast_loads(sc.payload_json).get("episodes") or []
+                    if eps:
+                        sc_map[(int(sc.tmdb_id), int(sc.season_number))] = sorted(
+                            eps, key=lambda e: int(e.get("episode_number") or 0)
+                        )
+                except (json.JSONDecodeError, ValueError):
+                    pass
+            return logs_map, mc_map, sc_map
+
+        logs_by_show_rw, mc_payload_map, sc_eps_map = await asyncio.to_thread(_parse_up_next_inputs_sync)
 
         for lib in libs:
             payload = mc_payload_map.get(lib.tmdb_id)

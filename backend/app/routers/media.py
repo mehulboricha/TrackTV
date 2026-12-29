@@ -17,7 +17,7 @@ from app.schemas.media import (
     TrendingResponse,
 )
 from app.services.auth import get_current_user, get_optional_user
-from app.services.user_cache import invalidate_user_cache
+from app.services.user_cache import get_user_cache, invalidate_user_cache, serialize_with_etag, set_user_cache
 from app.services.media_service import parse_exclude_keys
 from app.services.tmdb_client import TMDBCircuitOpenError, TMDBNotConfiguredError, TMDBUpstreamError
 
@@ -69,10 +69,10 @@ async def get_trending(
     current_user: Optional[User] = Depends(get_optional_user),
     db: AsyncSession = Depends(get_db),
     cache_db: AsyncSession = Depends(get_cache_db),
-) -> TrendingResponse:
+):
     service = request.app.state.media_service
     uid = current_user.id if current_user else 0
-    return await service.get_trending(
+    res = await service.get_trending(
         db,
         cache_db,
         media_type=media_type,
@@ -81,27 +81,38 @@ async def get_trending(
         exclude_ids=parse_exclude_keys(exclude_ids),
         seed=seed,
     )
+    raw_bytes, etag = serialize_with_etag(res)
+    headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers=headers)
+    return Response(content=raw_bytes, media_type="application/json", headers=headers)
 
 
 @router.get("/media/{media_type}/{tmdb_id}", response_model=MediaDetailResponse)
 async def get_media_detail(
     request: Request,
+    response: Response,
     media_type: MediaType,
     tmdb_id: int,
     country: str | None = Query(default=None, min_length=2, max_length=2),
     current_user: Optional[User] = Depends(get_optional_user),
     db: AsyncSession = Depends(get_db),
     cache_db: AsyncSession = Depends(get_cache_db),
-) -> MediaDetailResponse:
+):
     service = request.app.state.media_service
     uid = current_user.id if current_user else 0
     effective_country = country or (current_user.preferred_country if current_user else None)
     try:
-        return await service.get_media_detail(
+        res = await service.get_media_detail(
             db, cache_db, media_type=media_type, tmdb_id=tmdb_id, country=effective_country, user_id=uid
         )
     except (TMDBNotConfiguredError, TMDBCircuitOpenError, TMDBUpstreamError) as exc:
         raise _handle_tmdb_error(exc) from exc
+    raw_bytes, etag = serialize_with_etag(res)
+    headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers=headers)
+    return Response(content=raw_bytes, media_type="application/json", headers=headers)
 
 
 @router.get("/media/tv/{tmdb_id}/season/{season_number}", response_model=SeasonDetailResponse)
@@ -111,12 +122,17 @@ async def get_season_detail(
     season_number: int,
     db: AsyncSession = Depends(get_db),
     cache_db: AsyncSession = Depends(get_cache_db),
-) -> SeasonDetailResponse:
+):
     service = request.app.state.media_service
     try:
-        return await service.get_season_detail(db, cache_db, tmdb_id=tmdb_id, season_number=season_number)
+        res = await service.get_season_detail(db, cache_db, tmdb_id=tmdb_id, season_number=season_number)
     except (TMDBNotConfiguredError, TMDBCircuitOpenError, TMDBUpstreamError) as exc:
         raise _handle_tmdb_error(exc) from exc
+    raw_bytes, etag = serialize_with_etag(res)
+    headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers=headers)
+    return Response(content=raw_bytes, media_type="application/json", headers=headers)
 
 
 @router.get("/person/{person_id}", response_model=PersonDetailResponse)
@@ -126,20 +142,36 @@ async def get_person_detail(
     current_user: Optional[User] = Depends(get_optional_user),
     db: AsyncSession = Depends(get_db),
     cache_db: AsyncSession = Depends(get_cache_db),
-) -> PersonDetailResponse:
+):
     service = request.app.state.media_service
     uid = current_user.id if current_user else 0
     try:
-        return await service.get_person_detail(db, cache_db, person_id=person_id, user_id=uid)
+        res = await service.get_person_detail(db, cache_db, person_id=person_id, user_id=uid)
     except (TMDBNotConfiguredError, TMDBCircuitOpenError, TMDBUpstreamError) as exc:
         raise _handle_tmdb_error(exc) from exc
+    raw_bytes, etag = serialize_with_etag(res)
+    headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers=headers)
+    return Response(content=raw_bytes, media_type="application/json", headers=headers)
 
 
 @router.get("/library", response_model=list[LibraryEntryResponse])
 async def list_library(
+    request: Request,
+    response: Response,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
-) -> list[LibraryEntryResponse]:
+):
+    cached = get_user_cache("library", current_user.id, ttl_seconds=120.0)
+    if cached is not None:
+        items, etag = cached
+        if request.headers.get("if-none-match") == etag:
+            return Response(status_code=304, headers={"ETag": etag, "Cache-Control": "private, no-cache"})
+        response.headers["ETag"] = etag
+        response.headers["Cache-Control"] = "private, no-cache"
+        return items
+
     rows = (
         await db.execute(
             select(UserLibrary)
@@ -147,7 +179,11 @@ async def list_library(
             .order_by(UserLibrary.updated_at.desc())
         )
     ).scalars().all()
-    return [LibraryEntryResponse.model_validate(r, from_attributes=True) for r in rows]
+    items = [LibraryEntryResponse.model_validate(r, from_attributes=True) for r in rows]
+    etag = set_user_cache("library", current_user.id, items, ttl_seconds=120.0)
+    response.headers["ETag"] = etag
+    response.headers["Cache-Control"] = "private, no-cache"
+    return items
 
 
 @router.post("/library", response_model=LibraryEntryResponse)

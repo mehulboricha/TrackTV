@@ -1,4 +1,5 @@
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import logging
 import os
 import uvicorn
@@ -40,6 +41,7 @@ class HttpsManager:
                 ssl_keyfile=str(key),
                 lifespan="off",
                 proxy_headers=True,
+                timeout_keep_alive=30,
                 log_level=get_settings().log_level.lower(),
             )
             server = uvicorn.Server(cfg)
@@ -61,6 +63,10 @@ class HttpsManager:
 
 
 async def serve_dual_port() -> None:
+    loop = asyncio.get_running_loop()
+    worker_pool = ThreadPoolExecutor(max_workers=6, thread_name_prefix="tracktv-worker")
+    loop.set_default_executor(worker_pool)
+
     settings = get_settings()
     http_port = int(os.environ.get("PORT", "4567"))
     https_port = settings.https_port
@@ -74,6 +80,7 @@ async def serve_dual_port() -> None:
         port=http_port,
         lifespan="on",
         proxy_headers=True,
+        timeout_keep_alive=30,
         log_level=settings.log_level.lower(),
     )
     http_server = uvicorn.Server(http_cfg)
@@ -84,7 +91,13 @@ async def serve_dual_port() -> None:
         await http_server.serve()
     finally:
         await https_mgr.stop()
+        worker_pool.shutdown(wait=False)
 
 
 if __name__ == "__main__":
-    asyncio.run(serve_dual_port())
+    try:
+        import uvloop
+
+        uvloop.run(serve_dual_port())
+    except ImportError:
+        asyncio.run(serve_dual_port())

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Check, ChevronDown, Clock, Dices, Eye, EyeOff, Play, RotateCcw, Sparkles, Tv, X } from "lucide-react";
 import { api, imageProxyUrl, UpNextItem, UserProfile, WaitingForSeasonItem } from "../api/client";
-import { triggerHaptic, updateAppBadge } from "../api/cache";
+import { getMemCached, triggerHaptic, updateAppBadge } from "../api/cache";
 
 interface UpNextPageProps {
   user: UserProfile;
@@ -18,10 +18,10 @@ function formatRemaining(mins: number): string {
 
 export function UpNextPage({ user, onUserUpdated }: UpNextPageProps) {
   const navigate = useNavigate();
-  const [items, setItems] = useState<UpNextItem[]>([]);
-  const [waitingForSeason, setWaitingForSeason] = useState<WaitingForSeasonItem[]>([]);
+  const [items, setItems] = useState<UpNextItem[]>(() => getMemCached<{ items: UpNextItem[]; waiting_for_season?: WaitingForSeasonItem[] }>("/api/tracking/up-next")?.items ?? []);
+  const [waitingForSeason, setWaitingForSeason] = useState<WaitingForSeasonItem[]>(() => getMemCached<{ items: UpNextItem[]; waiting_for_season?: WaitingForSeasonItem[] }>("/api/tracking/up-next")?.waiting_for_season ?? []);
   const [waitingOpen, setWaitingOpen] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => getMemCached("/api/tracking/up-next") === null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [peeked, setPeeked] = useState<Record<number, boolean>>({});
   const [pickedId, setPickedId] = useState<number | null>(null);
@@ -31,7 +31,7 @@ export function UpNextPage({ user, onUserUpdated }: UpNextPageProps) {
   const pickedItem = items.find((item) => item.tmdb_id === pickedId) ?? null;
 
   const loadQueue = () => {
-    setLoading(true);
+    if (items.length === 0) setLoading(true);
     api
       .upNext()
       .then((res) => {

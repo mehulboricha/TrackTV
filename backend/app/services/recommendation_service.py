@@ -1,3 +1,4 @@
+import asyncio
 from collections import Counter, defaultdict
 import json
 import logging
@@ -5,7 +6,7 @@ import math
 import random
 from typing import Any, Optional
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
@@ -163,6 +164,69 @@ class RecommendationService:
     def __init__(self, settings: Settings, media_service: MediaService) -> None:
         self.settings = settings
         self.media_service = media_service
+        self._candidate_cache_sig: Optional[tuple[int, Optional[str]]] = None
+        self._compact_candidates: dict[tuple[int, str], dict[str, Any]] = {}
+        self._compact_features: dict[tuple[int, str], tuple[dict[str, float], dict[str, str]]] = {}
+
+    @staticmethod
+    def _compact_candidate_payload(payload: dict[str, Any]) -> dict[str, Any]:
+        credits = payload.get("credits") or {}
+        kw_block = payload.get("keywords") or {}
+        raw_kws = kw_block.get("keywords") or kw_block.get("results") or []
+        return {
+            "id": payload.get("id"),
+            "title": payload.get("title"),
+            "name": payload.get("name"),
+            "poster_path": payload.get("poster_path"),
+            "backdrop_path": payload.get("backdrop_path"),
+            "release_date": payload.get("release_date"),
+            "first_air_date": payload.get("first_air_date"),
+            "vote_average": payload.get("vote_average"),
+            "vote_count": payload.get("vote_count"),
+            "popularity": payload.get("popularity"),
+            "original_language": payload.get("original_language"),
+            "runtime": payload.get("runtime"),
+            "episode_run_time": payload.get("episode_run_time"),
+            "last_episode_to_air": payload.get("last_episode_to_air"),
+            "overview": payload.get("overview"),
+            "genres": payload.get("genres"),
+            "genre_ids": payload.get("genre_ids"),
+            "keywords": {"results": raw_kws[:20]},
+            "credits": {
+                "cast": (credits.get("cast") or [])[:8],
+                "crew": (credits.get("crew") or [])[:6],
+            },
+            "imdb_id": payload.get("imdb_id"),
+            "external_ids": {"imdb_id": (payload.get("external_ids") or {}).get("imdb_id")},
+        }
+
+    async def _get_compact_candidates(self, cache_db: AsyncSession) -> dict[tuple[int, str], dict[str, Any]]:
+        sig_row = (
+            await cache_db.execute(select(func.count(), func.max(MediaCache.cached_at)).select_from(MediaCache))
+        ).one()
+        sig = (int(sig_row[0] or 0), sig_row[1].isoformat() if sig_row[1] else None)
+        if self._candidate_cache_sig == sig and self._compact_candidates:
+            return self._compact_candidates
+
+        cached_rows = (await cache_db.execute(select(MediaCache).limit(400))).scalars().all()
+        compact: dict[tuple[int, str], dict[str, Any]] = {}
+        feats_map: dict[tuple[int, str], tuple[dict[str, float], dict[str, str]]] = {}
+        for row in cached_rows:
+            key = (row.tmdb_id, row.media_type)
+            try:
+                version_tag = row.cached_at.isoformat() if row.cached_at else str(len(row.payload_json))
+                parsed = self.media_service._parse_cached_payload(
+                    f"media:{row.media_type}:{row.tmdb_id}", version_tag, row.payload_json
+                )
+                c_payload = self._compact_candidate_payload(parsed)
+                compact[key] = c_payload
+                feats_map[key] = _extract_feature_weights(row.media_type, c_payload)  # type: ignore[arg-type]
+            except (json.JSONDecodeError, ValueError):
+                continue
+        self._compact_candidates = compact
+        self._compact_features = feats_map
+        self._candidate_cache_sig = sig
+        return compact
 
     async def _build_user_profile(
         self, db: AsyncSession, cache_db: AsyncSession, user_id: int
@@ -194,7 +258,14 @@ class RecommendationService:
                 select(MediaCache).where(MediaCache.tmdb_id.in_({k[0] for k in all_keys}))
             )
         ).scalars().all() if all_keys else []
-        mc_map = {(m.tmdb_id, m.media_type): json.loads(m.payload_json) for m in mc_rows}
+        mc_map = {
+            (m.tmdb_id, m.media_type): self.media_service._parse_cached_payload(
+                f"media:{m.media_type}:{m.tmdb_id}",
+                m.cached_at.isoformat() if m.cached_at else str(len(m.payload_json)),
+                m.payload_json,
+            )
+            for m in mc_rows
+        }
 
         pos_vec: dict[str, float] = defaultdict(float)
         pos_vec_by_type: dict[str, dict[str, float]] = {"movie": defaultdict(float), "tv": defaultdict(float)}
@@ -357,15 +428,11 @@ class RecommendationService:
             return False
 
         # 1) All locally cached media_cache rows not already in user's library
-        cached_rows = (await cache_db.execute(select(MediaCache).limit(400))).scalars().all()
-        for row in cached_rows:
-            key = (row.tmdb_id, row.media_type)
+        compact_pool = await self._get_compact_candidates(cache_db)
+        for key, compact_payload in compact_pool.items():
             if _is_excluded(key):
                 continue
-            try:
-                candidates[key] = json.loads(row.payload_json)
-            except json.JSONDecodeError:
-                continue
+            candidates[key] = compact_payload
 
         # 2) Embedded TMDB /recommendations inside cached library titles (0 extra API calls!)
         for (_tid, mtype), payload in mc_map.items():
@@ -548,46 +615,6 @@ class RecommendationService:
             expand_tmdb=not from_watchlist,
         )
 
-        # Compute TF-IDF document frequency across candidate + library pool
-        doc_feats: dict[tuple[int, str], tuple[dict[str, float], dict[str, str]]] = {}
-        df: Counter[str] = Counter()
-        for key, payload in candidates.items():
-            feats, lbls = _extract_feature_weights(key[1], payload)  # type: ignore[arg-type]
-            doc_feats[key] = (feats, lbls)
-            for tok in feats:
-                df[tok] += 1
-
-        total_docs = max(1, len(doc_feats))
-        idf = {tok: math.log((total_docs + 1.0) / (cnt + 1.0)) + 1.0 for tok, cnt in df.items()}
-
-        pos_tfidf = {tok: val * idf.get(tok, 1.0) for tok, val in profile["pos_vec"].items()}
-        pos_tfidf_by_type = {
-            mt: {tok: val * idf.get(tok, 1.0) for tok, val in vec.items()}
-            for mt, vec in (profile.get("pos_vec_by_type") or {}).items()
-        }
-        neg_tfidf = {tok: val * idf.get(tok, 1.0) for tok, val in profile["neg_vec"].items()}
-
-        # Track D: Adaptive session repulsion centroid from skipped batch (exclude_ids)
-        repulsion_vec: dict[str, float] = defaultdict(float)
-        repulsion_labels: dict[str, str] = {}
-        if exclude_ids and seed > 0:
-            for skey in exclude_ids:
-                if skey in doc_feats:
-                    s_feats, s_lbls = doc_feats[skey]
-                    repulsion_labels.update(s_lbls)
-                    for tok, val in s_feats.items():
-                        repulsion_vec[tok] += val * idf.get(tok, 1.0)
-
-        # Optional "More Like This" anchor boost
-        anchor_tfidf: dict[str, float] = {}
-        anchor_title: Optional[str] = None
-        if more_like:
-            a_payload = candidates.get(more_like) or profile["mc_map"].get(more_like)
-            if a_payload:
-                a_feats, _ = _extract_feature_weights(more_like[1], a_payload)  # type: ignore[arg-type]
-                anchor_tfidf = {tok: val * idf.get(tok, 1.0) for tok, val in a_feats.items()}
-                anchor_title = a_payload.get("title") or a_payload.get("name")
-
         # Fetch IMDb ratings in bulk for candidates with imdb_id
         imdb_ids = {
             (p.get("external_ids") or {}).get("imdb_id") or p.get("imdb_id")
@@ -600,101 +627,144 @@ class RecommendationService:
             ).scalars().all()
             imdb_map = {r.tconst: r.average_rating for r in rows}
 
-        excl_set = {g.strip().lower() for g in (exclude_genres or []) if g.strip()}
-        scored: list[tuple[float, RecommendationCard, set[str]]] = []
+        def _score_and_rank_sync() -> tuple[list[RecommendationCard], Optional[str]]:
+            doc_feats: dict[tuple[int, str], tuple[dict[str, float], dict[str, str]]] = {}
+            df: Counter[str] = Counter()
+            for key, payload in candidates.items():
+                cached_ft = self._compact_features.get(key)
+                feats, lbls = cached_ft if cached_ft is not None else _extract_feature_weights(key[1], payload)  # type: ignore[arg-type]
+                doc_feats[key] = (feats, lbls)
+                for tok in feats:
+                    df[tok] += 1
 
-        for (tid, mtype), payload in candidates.items():
-            ext = payload.get("external_ids") or {}
-            imdb_id = ext.get("imdb_id") or payload.get("imdb_id")
-            imdb_score = imdb_map.get(imdb_id) if imdb_id else None
+            total_docs = max(1, len(doc_feats))
+            idf = {tok: math.log((total_docs + 1.0) / (cnt + 1.0)) + 1.0 for tok, cnt in df.items()}
 
-            if not self._apply_tonight_filters(
-                mtype=mtype,  # type: ignore[arg-type]
-                payload=payload,
-                imdb_score=imdb_score,
-                media_type_filter=media_type_filter,
-                max_runtime=max_runtime,
-                mood=mood,
-                language=language,
-                min_rating=min_rating,
-                exclude_genres=excl_set,
-            ):
-                continue
+            pos_tfidf = {tok: val * idf.get(tok, 1.0) for tok, val in profile["pos_vec"].items()}
+            pos_tfidf_by_type = {
+                mt: {tok: val * idf.get(tok, 1.0) for tok, val in vec.items()}
+                for mt, vec in (profile.get("pos_vec_by_type") or {}).items()
+            }
+            neg_tfidf = {tok: val * idf.get(tok, 1.0) for tok, val in profile["neg_vec"].items()}
 
-            raw_feats, lbls = doc_feats[(tid, mtype)]
-            cand_tfidf = {tok: val * idf.get(tok, 1.0) for tok, val in raw_feats.items()}
+            repulsion_vec: dict[str, float] = defaultdict(float)
+            repulsion_labels: dict[str, str] = {}
+            if exclude_ids and seed > 0:
+                for skey in exclude_ids:
+                    if skey in doc_feats:
+                        s_feats, s_lbls = doc_feats[skey]
+                        repulsion_labels.update(s_lbls)
+                        for tok, val in s_feats.items():
+                            repulsion_vec[tok] += val * idf.get(tok, 1.0)
 
-            # Media-type aware cosine similarity: 1.0x same media type + 0.35x cross media type
-            same_vec = pos_tfidf_by_type.get(mtype) or {}
-            other_mt = "tv" if mtype == "movie" else "movie"
-            other_vec = pos_tfidf_by_type.get(other_mt) or {}
-            if same_vec:
-                pos_sim = _cosine_similarity(same_vec, cand_tfidf) + 0.35 * _cosine_similarity(other_vec, cand_tfidf)
-                pos_sim = min(1.0, pos_sim / 1.15)
-            else:
-                pos_sim = _cosine_similarity(pos_tfidf, cand_tfidf)
+            anchor_tfidf: dict[str, float] = {}
+            anchor_title: Optional[str] = None
+            if more_like:
+                a_payload = candidates.get(more_like) or profile["mc_map"].get(more_like)
+                if a_payload:
+                    a_feats, _ = _extract_feature_weights(more_like[1], a_payload)  # type: ignore[arg-type]
+                    anchor_tfidf = {tok: val * idf.get(tok, 1.0) for tok, val in a_feats.items()}
+                    anchor_title = a_payload.get("title") or a_payload.get("name")
 
-            neg_sim = _cosine_similarity(neg_tfidf, cand_tfidf)
-            vote_avg = round(float(payload.get("vote_average") or 0.0), 1)
-            quality_norm = ((imdb_score if imdb_score is not None else vote_avg) / 10.0)
+            excl_set = {g.strip().lower() for g in (exclude_genres or []) if g.strip()}
+            scored: list[tuple[float, RecommendationCard, set[str]]] = []
 
-            repel_sim = _cosine_similarity(repulsion_vec, cand_tfidf) if repulsion_vec else 0.0
-            repel_weight = 0.70 if steer == "switch_vibe" else 0.38
+            for (tid, mtype), payload in candidates.items():
+                ext = payload.get("external_ids") or {}
+                imdb_id = ext.get("imdb_id") or payload.get("imdb_id")
+                imdb_score = imdb_map.get(imdb_id) if imdb_id else None
 
-            steer_bonus = 0.0
-            rt = _extract_runtime(mtype, payload)  # type: ignore[arg-type]
-            if steer == "lighter":
-                if any(k in raw_feats for k in ("genre:Comedy", "genre:Animation", "genre:Family", "genre:Romance")):
-                    steer_bonus += 0.28
-                if any(k in raw_feats for k in ("genre:Horror", "genre:War", "genre:Crime")):
-                    steer_bonus -= 0.18
-            elif steer == "shorter" and rt is not None:
-                if (mtype == "movie" and rt <= 105) or (mtype == "tv" and rt <= 38):
-                    steer_bonus += 0.28
+                if not self._apply_tonight_filters(
+                    mtype=mtype,  # type: ignore[arg-type]
+                    payload=payload,
+                    imdb_score=imdb_score,
+                    media_type_filter=media_type_filter,
+                    max_runtime=max_runtime,
+                    mood=mood,
+                    language=language,
+                    min_rating=min_rating,
+                    exclude_genres=excl_set,
+                ):
+                    continue
+
+                raw_feats, lbls = doc_feats[(tid, mtype)]
+                cand_tfidf = {tok: val * idf.get(tok, 1.0) for tok, val in raw_feats.items()}
+
+                same_vec = pos_tfidf_by_type.get(mtype) or {}
+                other_mt = "tv" if mtype == "movie" else "movie"
+                other_vec = pos_tfidf_by_type.get(other_mt) or {}
+                if same_vec:
+                    pos_sim = _cosine_similarity(same_vec, cand_tfidf) + 0.35 * _cosine_similarity(other_vec, cand_tfidf)
+                    pos_sim = min(1.0, pos_sim / 1.15)
                 else:
-                    steer_bonus -= 0.12
-            elif steer == "wildcard":
-                steer_bonus += random.Random(f"wc:{seed}:{mtype}:{tid}").uniform(-0.15, 0.25)
+                    pos_sim = _cosine_similarity(pos_tfidf, cand_tfidf)
 
-            if anchor_tfidf:
-                steer_bonus += 0.55 * _cosine_similarity(anchor_tfidf, cand_tfidf)
+                neg_sim = _cosine_similarity(neg_tfidf, cand_tfidf)
+                vote_avg = round(float(payload.get("vote_average") or 0.0), 1)
+                quality_norm = ((imdb_score if imdb_score is not None else vote_avg) / 10.0)
 
-            score = pos_sim - (0.65 * neg_sim) - (repel_weight * repel_sim) + steer_bonus + (0.18 * quality_norm)
-            if pos_sim > 0:
-                match_pct = max(35, min(99, int(round(52 + pos_sim * 46 - neg_sim * 25 + quality_norm * 8))))
-            else:
-                match_pct = max(20, min(82, int(round(45 + quality_norm * 35 - neg_sim * 30))))
+                repel_sim = _cosine_similarity(repulsion_vec, cand_tfidf) if repulsion_vec else 0.0
+                repel_weight = 0.70 if steer == "switch_vibe" else 0.38
 
-            reasons = self._build_explain_reasons(
-                raw_feats, lbls, profile["seeds"], profile["pos_vec"], imdb_score
+                steer_bonus = 0.0
+                rt = _extract_runtime(mtype, payload)  # type: ignore[arg-type]
+                if steer == "lighter":
+                    if any(k in raw_feats for k in ("genre:Comedy", "genre:Animation", "genre:Family", "genre:Romance")):
+                        steer_bonus += 0.28
+                    if any(k in raw_feats for k in ("genre:Horror", "genre:War", "genre:Crime")):
+                        steer_bonus -= 0.18
+                elif steer == "shorter" and rt is not None:
+                    if (mtype == "movie" and rt <= 105) or (mtype == "tv" and rt <= 38):
+                        steer_bonus += 0.28
+                    else:
+                        steer_bonus -= 0.12
+                elif steer == "wildcard":
+                    steer_bonus += random.Random(f"wc:{seed}:{mtype}:{tid}").uniform(-0.15, 0.25)
+
+                if anchor_tfidf:
+                    steer_bonus += 0.55 * _cosine_similarity(anchor_tfidf, cand_tfidf)
+
+                score = pos_sim - (0.65 * neg_sim) - (repel_weight * repel_sim) + steer_bonus + (0.18 * quality_norm)
+                if pos_sim > 0:
+                    match_pct = max(35, min(99, int(round(52 + pos_sim * 46 - neg_sim * 25 + quality_norm * 8))))
+                else:
+                    match_pct = max(20, min(82, int(round(45 + quality_norm * 35 - neg_sim * 30))))
+
+                reasons = self._build_explain_reasons(
+                    raw_feats, lbls, profile["seeds"], profile["pos_vec"], imdb_score
+                )
+                rel = payload.get("release_date") or payload.get("first_air_date")
+                genres = [
+                    g["name"] if isinstance(g, dict) else str(g)
+                    for g in (payload.get("genres") or [])
+                ] or [TMDB_GENRES[gid] for gid in (payload.get("genre_ids") or []) if gid in TMDB_GENRES]
+
+                card = RecommendationCard(
+                    tmdb_id=tid,
+                    media_type=mtype,  # type: ignore[arg-type]
+                    title=payload.get("title") or payload.get("name") or f"TMDB #{tid}",
+                    poster_path=payload.get("poster_path"),
+                    backdrop_path=payload.get("backdrop_path"),
+                    year=rel[:4] if rel and len(rel) >= 4 else None,
+                    runtime_minutes=rt,
+                    original_language=payload.get("original_language"),
+                    genres=genres[:4],
+                    vote_average=vote_avg,
+                    imdb_rating=imdb_score,
+                    match_percent=match_pct,
+                    match_reasons=reasons,
+                    in_watchlist=(tid, mtype) in profile["watchlist_keys"],
+                )
+                feat_tokens = {tok for tok in raw_feats if tok.startswith(("genre:", "kw:"))}
+                scored.append((score, card, feat_tokens))
+
+            ranked_results = self._rank_and_slice_mmr(
+                scored, limit, exclude_ids=exclude_ids, seed=seed, wildcard=(steer == "wildcard")
             )
-            rel = payload.get("release_date") or payload.get("first_air_date")
-            genres = [
-                g["name"] if isinstance(g, dict) else str(g)
-                for g in (payload.get("genres") or [])
-            ] or [TMDB_GENRES[gid] for gid in (payload.get("genre_ids") or []) if gid in TMDB_GENRES]
+            p_reason = self._build_pivot_reason(repulsion_vec, repulsion_labels, ranked_results, steer, anchor_title)
+            return ranked_results, p_reason
 
-            card = RecommendationCard(
-                tmdb_id=tid,
-                media_type=mtype,  # type: ignore[arg-type]
-                title=payload.get("title") or payload.get("name") or f"TMDB #{tid}",
-                poster_path=payload.get("poster_path"),
-                backdrop_path=payload.get("backdrop_path"),
-                year=rel[:4] if rel and len(rel) >= 4 else None,
-                runtime_minutes=rt,
-                original_language=payload.get("original_language"),
-                genres=genres[:4],
-                vote_average=vote_avg,
-                imdb_rating=imdb_score,
-                match_percent=match_pct,
-                match_reasons=reasons,
-                in_watchlist=(tid, mtype) in profile["watchlist_keys"],
-            )
-            feat_tokens = {tok for tok in raw_feats if tok.startswith(("genre:", "kw:"))}
-            scored.append((score, card, feat_tokens))
-
-        results = self._rank_and_slice_mmr(scored, limit, exclude_ids=exclude_ids, seed=seed, wildcard=(steer == "wildcard"))
-        pivot_reason = self._build_pivot_reason(repulsion_vec, repulsion_labels, results, steer, anchor_title)
+        results, pivot_reason = await asyncio.to_thread(_score_and_rank_sync)
         return RecommendationsResponse(
             mode="tonight" if mode == "tonight" else "for_you",
             results=results,
@@ -841,77 +911,80 @@ class RecommendationService:
             expand_tmdb=True,
         )
 
-        scored: list[tuple[float, RecommendationCard, set[str]]] = []
-        for (tid, mtype), payload in candidates.items():
-            if media_type_filter in ("movie", "tv") and mtype != media_type_filter:
-                continue
-            rt = _extract_runtime(mtype, payload)  # type: ignore[arg-type]
-            if max_runtime is not None and rt is not None and rt > max_runtime:
-                continue
+        def _score_blend_sync() -> list[RecommendationCard]:
+            scored: list[tuple[float, RecommendationCard, set[str]]] = []
+            for (tid, mtype), payload in candidates.items():
+                if media_type_filter in ("movie", "tv") and mtype != media_type_filter:
+                    continue
+                rt = _extract_runtime(mtype, payload)  # type: ignore[arg-type]
+                if max_runtime is not None and rt is not None and rt > max_runtime:
+                    continue
 
-            feats, lbls = _extract_feature_weights(mtype, payload)  # type: ignore[arg-type]
-            sim_a = _cosine_similarity(norm_pos_a, feats)
-            sim_b = _cosine_similarity(norm_pos_b, feats)
-            sim_blend = _cosine_similarity(blended_pos, feats)
-            neg_pen = _cosine_similarity(blended_neg, feats)
+                cached_ft = self._compact_features.get((tid, mtype))
+                feats, lbls = cached_ft if cached_ft is not None else _extract_feature_weights(mtype, payload)  # type: ignore[arg-type]
+                sim_a = _cosine_similarity(norm_pos_a, feats)
+                sim_b = _cosine_similarity(norm_pos_b, feats)
+                sim_blend = _cosine_similarity(blended_pos, feats)
+                neg_pen = _cosine_similarity(blended_neg, feats)
 
-            in_a = (tid, mtype) in prof_a["watchlist_keys"]
-            in_b = (tid, mtype) in prof_b["watchlist_keys"]
-            watchlist_bonus = 0.35 if (in_a and in_b) else (0.12 if (in_a or in_b) else 0.0)
+                in_a = (tid, mtype) in prof_a["watchlist_keys"]
+                in_b = (tid, mtype) in prof_b["watchlist_keys"]
+                watchlist_bonus = 0.35 if (in_a and in_b) else (0.12 if (in_a or in_b) else 0.0)
 
-            vote_avg = round(float(payload.get("vote_average") or 0.0), 1)
-            # Harmonic-style balance favors titles BOTH profiles enjoy
-            balance = (2 * sim_a * sim_b / (sim_a + sim_b)) if (sim_a + sim_b) > 0 else 0.0
-            score = 0.5 * sim_blend + 0.5 * balance + watchlist_bonus - 0.65 * neg_pen + 0.1 * (vote_avg / 10.0)
+                vote_avg = round(float(payload.get("vote_average") or 0.0), 1)
+                balance = (2 * sim_a * sim_b / (sim_a + sim_b)) if (sim_a + sim_b) > 0 else 0.0
+                score = 0.5 * sim_blend + 0.5 * balance + watchlist_bonus - 0.65 * neg_pen + 0.1 * (vote_avg / 10.0)
 
-            pct_a = max(35, min(99, int(round(52 + sim_a * 45))))
-            pct_b = max(35, min(99, int(round(52 + sim_b * 45))))
-            pct_blend = int(round((pct_a + pct_b) / 2))
+                pct_a = max(35, min(99, int(round(52 + sim_a * 45))))
+                pct_b = max(35, min(99, int(round(52 + sim_b * 45))))
+                pct_blend = int(round((pct_a + pct_b) / 2))
 
-            reasons: list[str] = []
-            if in_a and in_b:
-                reasons.append("On BOTH watchlists!")
-            elif in_a or in_b:
-                reasons.append("On household watchlist")
-            reasons.extend(
-                self._build_explain_reasons(
-                    feats, lbls, prof_a["seeds"][:4] + prof_b["seeds"][:4], blended_pos, None
+                reasons: list[str] = []
+                if in_a and in_b:
+                    reasons.append("On BOTH watchlists!")
+                elif in_a or in_b:
+                    reasons.append("On household watchlist")
+                reasons.extend(
+                    self._build_explain_reasons(
+                        feats, lbls, prof_a["seeds"][:4] + prof_b["seeds"][:4], blended_pos, None
+                    )
                 )
-            )
 
-            rel = payload.get("release_date") or payload.get("first_air_date")
-            genres = [
-                g["name"] if isinstance(g, dict) else str(g)
-                for g in (payload.get("genres") or [])
-            ] or [TMDB_GENRES[gid] for gid in (payload.get("genre_ids") or []) if gid in TMDB_GENRES]
+                rel = payload.get("release_date") or payload.get("first_air_date")
+                genres = [
+                    g["name"] if isinstance(g, dict) else str(g)
+                    for g in (payload.get("genres") or [])
+                ] or [TMDB_GENRES[gid] for gid in (payload.get("genre_ids") or []) if gid in TMDB_GENRES]
 
-            scored.append(
-                (
-                    score,
-                    RecommendationCard(
-                        tmdb_id=tid,
-                        media_type=mtype,  # type: ignore[arg-type]
-                        title=payload.get("title") or payload.get("name") or f"TMDB #{tid}",
-                        poster_path=payload.get("poster_path"),
-                        backdrop_path=payload.get("backdrop_path"),
-                        year=rel[:4] if rel and len(rel) >= 4 else None,
-                        runtime_minutes=rt,
-                        original_language=payload.get("original_language"),
-                        genres=genres[:4],
-                        vote_average=vote_avg,
-                        match_percent=pct_blend,
-                        partner_match_percent=pct_b,
-                        match_reasons=reasons[:3],
-                        in_watchlist=in_a,
-                        partner_in_watchlist=in_b,
-                    ),
-                    {tok for tok in feats if tok.startswith(("genre:", "kw:"))},
+                scored.append(
+                    (
+                        score,
+                        RecommendationCard(
+                            tmdb_id=tid,
+                            media_type=mtype,  # type: ignore[arg-type]
+                            title=payload.get("title") or payload.get("name") or f"TMDB #{tid}",
+                            poster_path=payload.get("poster_path"),
+                            backdrop_path=payload.get("backdrop_path"),
+                            year=rel[:4] if rel and len(rel) >= 4 else None,
+                            runtime_minutes=rt,
+                            original_language=payload.get("original_language"),
+                            genres=genres[:4],
+                            vote_average=vote_avg,
+                            match_percent=pct_blend,
+                            partner_match_percent=pct_b,
+                            match_reasons=reasons[:3],
+                            in_watchlist=in_a,
+                            partner_in_watchlist=in_b,
+                        ),
+                        {tok for tok in feats if tok.startswith(("genre:", "kw:"))},
+                    )
                 )
-            )
+            return self._rank_and_slice_mmr(scored, limit, exclude_ids=exclude_ids, seed=seed)
 
+        results = await asyncio.to_thread(_score_blend_sync)
         return RecommendationsResponse(
             mode="blend",
-            results=self._rank_and_slice_mmr(scored, limit, exclude_ids=exclude_ids, seed=seed),
+            results=results,
             taste_summary=prof_a["summary"],
             partner_display_name=partner.display_name,
         )
