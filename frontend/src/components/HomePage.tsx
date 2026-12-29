@@ -178,7 +178,7 @@ export function HomePage({ user }: HomePageProps) {
   const visibleGridItems = gridCandidates.slice(0, evenLimit);
 
   return (
-    <div className="mx-auto max-w-7xl space-y-10 px-4 py-6 sm:px-6 pb-16">
+    <div className="mx-auto max-w-7xl space-y-7 sm:space-y-10 px-3.5 py-4 sm:px-6 sm:py-6 pb-16">
       {!tmdbConfigured && (
         <div className="flex items-start gap-3 rounded-2xl border border-amber-500/35 bg-amber-500/10 p-4 text-sm text-amber-200">
           <AlertTriangle className="h-5 w-5 shrink-0 text-amber-400 mt-0.5" />

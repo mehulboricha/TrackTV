@@ -33,12 +33,12 @@ export function WatchlistWheelModal({ open, items, onClose }: WatchlistWheelModa
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/80 p-0 sm:p-4 backdrop-blur-sm"
       onClick={onClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md rounded-3xl border border-amber-400/35 bg-[#11141D] p-6 text-center shadow-2xl space-y-5"
+        className="w-full max-w-md rounded-t-3xl sm:rounded-3xl border border-amber-400/35 bg-[#11141D] p-5 sm:p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6 text-center shadow-2xl space-y-5"
       >
         <div className="flex items-center justify-between border-b border-white/10 pb-3">
           <div className="flex items-center gap-2 text-sm font-bold text-amber-300">

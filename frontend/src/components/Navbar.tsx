@@ -217,9 +217,15 @@ export function Navbar({
     }`;
 
   const mobileTabClass = (path: string) =>
-    `flex flex-1 flex-col items-center justify-center gap-0.5 py-1.5 text-[10px] font-semibold transition ${
+    `flex flex-1 flex-col items-center justify-center gap-0.5 py-1.5 text-[10px] font-semibold transition active:scale-95 ${
       location.pathname === path ? "text-amber-400" : "text-zinc-400"
     }`;
+  const isSecondaryRoute = ![
+    "/",
+    "/up-next",
+    "/picks",
+    "/library",
+  ].includes(location.pathname);
 
   return (
     <>
@@ -669,8 +675,8 @@ export function Navbar({
         <button
           type="button"
           onClick={() => setMoreSheetOpen((o) => !o)}
-          className={`flex flex-1 flex-col items-center justify-center gap-0.5 py-1.5 text-[10px] font-semibold ${
-            moreSheetOpen ? "text-amber-400" : "text-zinc-400"
+          className={`flex flex-1 flex-col items-center justify-center gap-0.5 py-1.5 text-[10px] font-semibold transition active:scale-95 ${
+            moreSheetOpen || isSecondaryRoute ? "text-amber-400" : "text-zinc-400"
           }`}
         >
           <Menu className="h-5 w-5" />

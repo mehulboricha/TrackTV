@@ -208,9 +208,9 @@ export function RecommendationsPage({ user }: { user: UserProfile }) {
   };
 
   return (
-    <div className="mx-auto max-w-7xl space-y-6 px-4 py-8 sm:px-6 pb-16">
+    <div className="mx-auto max-w-7xl space-y-6 px-3.5 py-4 sm:px-6 sm:py-8 pb-16">
       {toast && (
-        <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2 rounded-xl border border-amber-400/40 bg-[#11141D]/95 px-4 py-2.5 text-sm font-medium text-amber-200 shadow-2xl">
+        <div className="fixed bottom-24 left-4 right-4 sm:left-auto sm:right-6 sm:bottom-6 z-50 flex items-center gap-2 rounded-xl border border-amber-400/40 bg-[#11141D]/95 px-4 py-2.5 text-sm font-medium text-amber-200 shadow-2xl">
           <Check className="h-4 w-4 text-amber-400" />
           {toast}
         </div>
@@ -674,12 +674,12 @@ export function RecommendationsPage({ user }: { user: UserProfile }) {
       {/* Quick-Compare Side-by-Side Modal */}
       {compareOpen && compareItems.length >= 2 && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/80 p-0 sm:p-4 backdrop-blur-sm"
           onClick={() => setCompareOpen(false)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-4xl rounded-3xl border border-white/10 bg-[#11141D] p-6 shadow-2xl"
+            className="max-h-[90vh] w-full max-w-4xl overflow-y-auto rounded-t-3xl sm:rounded-3xl border border-white/10 bg-[#11141D] p-5 sm:p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6 shadow-2xl"
           >
             <div className="flex items-center justify-between border-b border-white/10 pb-3">
               <h2 className="flex items-center gap-2 text-base font-bold text-white">

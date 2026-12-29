@@ -49,7 +49,7 @@ export function LibraryPage() {
   };
 
   return (
-    <div className="mx-auto max-w-7xl space-y-6 px-4 py-8 sm:px-6 pb-16">
+    <div className="mx-auto max-w-7xl space-y-5 sm:space-y-6 px-3.5 py-4 sm:px-6 sm:py-8 pb-16">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="flex items-center gap-2.5 text-2xl font-bold text-white">
@@ -72,12 +72,12 @@ export function LibraryPage() {
         )}
       </div>
 
-      <div className="flex flex-wrap gap-1.5">
+      <div className="flex flex-nowrap sm:flex-wrap gap-1.5 overflow-x-auto pb-1 touch-pan-x">
         {FILTERS.map((f) => (
           <button
             key={f}
             onClick={() => setFilter(f)}
-            className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+            className={`shrink-0 rounded-xl px-3 py-1.5 text-xs font-semibold transition active:scale-95 ${
               filter === f
                 ? "bg-amber-400 text-zinc-950"
                 : "border border-white/10 bg-[#11141D] text-zinc-300 hover:text-white"

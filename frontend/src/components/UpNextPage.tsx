@@ -478,12 +478,12 @@ export function UpNextPage({ user, onUserUpdated }: UpNextPageProps) {
       {/* Surprise Me Tonight Cinema Spotlight Modal */}
       {spotlightOpen && pickedItem && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/80 p-0 sm:p-4 backdrop-blur-sm"
           onClick={() => setSpotlightOpen(false)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="relative w-full max-w-xl overflow-hidden rounded-3xl border border-amber-400/50 bg-[#11141D] shadow-[0_25px_70px_-10px_rgba(245,158,11,0.45)]"
+            className="relative max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-t-3xl sm:rounded-3xl border border-amber-400/50 bg-[#11141D] pb-[env(safe-area-inset-bottom)] shadow-[0_25px_70px_-10px_rgba(245,158,11,0.45)]"
           >
             {/* Hero Episode Still / Show Backdrop */}
             <div className="relative h-52 sm:h-60 w-full overflow-hidden bg-zinc-900">

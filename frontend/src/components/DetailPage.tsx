@@ -562,14 +562,14 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
       />
 
       {toast && (
-        <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2 rounded-xl border border-amber-400/40 bg-[#11141D] px-4 py-2.5 text-sm font-medium text-amber-200 shadow-2xl">
+        <div className="fixed bottom-24 left-4 right-4 sm:left-auto sm:right-6 sm:bottom-6 z-50 flex items-center gap-2 rounded-xl border border-amber-400/40 bg-[#11141D] px-4 py-2.5 text-sm font-medium text-amber-200 shadow-2xl">
           <Check className="h-4 w-4 text-amber-400" />
           {toast}
         </div>
       )}
 
       {/* Hero Backdrop Banner */}
-      <div className="relative mx-auto max-w-7xl px-4 pt-6 sm:px-6">
+      <div className="relative mx-auto max-w-7xl px-3.5 pt-4 sm:px-6 sm:pt-6">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <button
             type="button"
@@ -609,8 +609,8 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
             </div>
           )}
 
-          <div className="relative z-10 flex flex-col md:flex-row gap-7 p-6 sm:p-8 lg:p-10">
-            <div className="mx-auto md:mx-0 w-44 sm:w-52 shrink-0">
+          <div className="relative z-10 flex flex-col md:flex-row gap-5 md:gap-7 p-4 sm:p-8 lg:p-10">
+            <div className="mx-auto md:mx-0 w-36 sm:w-48 shrink-0">
               <div className="overflow-hidden rounded-2xl border border-white/15 bg-zinc-900 shadow-2xl">
                 {posterUrl ? (
                   <img
@@ -1183,12 +1183,12 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
                 <div
                   role="dialog"
                   aria-modal="true"
-                  className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+                  className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/80 p-0 sm:p-4 backdrop-blur-sm"
                   onClick={() => setAllCreditsOpen(false)}
                 >
                   <div
                     onClick={(e) => e.stopPropagation()}
-                    className="flex max-h-[85vh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl border border-white/10 bg-[#11141D] shadow-2xl"
+                    className="flex max-h-[90vh] sm:max-h-[85vh] w-full max-w-4xl flex-col overflow-hidden rounded-t-3xl sm:rounded-3xl border border-white/10 bg-[#11141D] pb-[env(safe-area-inset-bottom)] shadow-2xl"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 p-5">
                       <div className="flex flex-wrap items-center gap-3">
@@ -1393,7 +1393,7 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
                             : "border-white/[0.06] bg-white/[0.02]"
                       }`}
                     >
-                      <div className="relative h-24 w-40 shrink-0 overflow-hidden rounded-lg bg-zinc-900">
+                      <div className="relative aspect-video w-full sm:aspect-auto sm:h-24 sm:w-40 shrink-0 overflow-hidden rounded-lg bg-zinc-900">
                         {still ? (
                           <img
                             src={still}
@@ -1571,12 +1571,12 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
       <PersonModal personId={activePersonId} onClose={() => setActivePersonId(null)} />
       {priorWatchPrompt && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 p-0 sm:p-4 backdrop-blur-sm"
           onClick={() => !applyingPriorWatch && setPriorWatchPrompt(null)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-2xl border border-white/12 bg-[#11141D] p-6 shadow-2xl space-y-4"
+            className="w-full max-w-md rounded-t-3xl sm:rounded-2xl border border-white/12 bg-[#11141D] p-5 sm:p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6 shadow-2xl space-y-4"
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-2.5 text-amber-400">

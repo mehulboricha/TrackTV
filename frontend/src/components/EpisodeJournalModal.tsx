@@ -64,13 +64,13 @@ export function EpisodeJournalModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/80 p-0 sm:p-4 backdrop-blur-sm"
       onClick={onClose}
     >
       <form
         onSubmit={handleSubmit}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg space-y-5 rounded-3xl border border-white/10 bg-[#11141D] p-6 shadow-2xl"
+        className="max-h-[90vh] w-full max-w-lg space-y-5 overflow-y-auto rounded-t-3xl sm:rounded-3xl border border-white/10 bg-[#11141D] p-5 sm:p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6 shadow-2xl"
       >
         <div className="flex items-start justify-between gap-3 border-b border-white/10 pb-3">
           <div>
