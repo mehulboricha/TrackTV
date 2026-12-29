@@ -108,7 +108,7 @@ tracktv/
         │   ├── cache.ts           # Memory LRU + IndexedDB SWR cache, offline mutation queue, haptic/badge helpers
         │   └── client.ts          # Typed API client, dedupeInflight, cachedGet, queueableMutate
         ├── hooks/useKeyboardShortcuts.ts
-        └── components/            # AdminPage, CacheStatsPage, CalendarPage, DetailPage, EpisodeJournalModal, HiddenPage, HideButton, HomePage, ImporterPage, IntegrationsPage, LibraryPage, ListsPage, LoginPage, Logo, MediaCard, Navbar, PersonModal, ProfilePage, RecommendationsPage, ShortcutModal, StarRating, StatsPage, UpNextPage, WatchlistWheelModal
+        └── components/            # AdminPage, CacheStatsPage, CalendarPage, DetailPage, EpisodeJournalModal, HideButton, HomePage, ImporterPage, IntegrationsPage, LibraryPage, ListsPage, LoginPage, Logo, MediaCard, Navbar, PersonModal, ProfilePage, RecommendationsPage, ShortcutModal, StarRating, StatsPage, UpNextPage, WatchlistWheelModal
 ```
 
 ### Module Communication
@@ -135,7 +135,7 @@ tracktv/
 
 ### Key API Contracts
 - **Health & Connectivity:** `GET /api/health` (public), `GET /api/connectivity` (WAN status + active probe).
-- **Auth & Setup:** `GET /api/auth/setup-status`, `POST /api/auth/setup` (First-Run Setup Wizard when `users` is empty), `GET /api/auth/profiles`, `POST /api/auth/login` (password or PIN, rate-limited), `POST /api/auth/logout`, `GET/PATCH /api/auth/me`, `POST /api/auth/stop-impersonate`.
+- **Auth & Setup:** `GET /api/auth/setup-status`, `POST /api/auth/setup` (First-Run Setup Wizard when `users` is empty), `GET /api/auth/profiles`, `POST /api/auth/login` (password, rate-limited), `POST /api/auth/logout`, `GET/PATCH /api/auth/me`, `POST /api/auth/stop-impersonate`.
 - **Admin & Backups:** `GET/POST/PATCH/DELETE /api/admin/users*`, `POST /api/admin/users/{id}/impersonate`, `GET/PATCH /api/admin/settings` (`debug_mode`, `backups_enabled`), `GET /api/admin/cache-stats`, `GET /api/admin/backups`, `POST /api/admin/backups/run`, `POST /api/admin/backups/{filename}/restore`, `DELETE /api/admin/backups/{filename}`, `GET /api/admin/backup/sqlite`.
 - **Certs:** `GET /api/certs/info`, `GET /api/certs/ca.crt`, `GET /api/certs/tracktv-ca.mobileconfig` (accessible to **all** users, admin and non-admin); `GET /api/certs/status`, `POST /api/certs/generate` (`require_admin`).
 - **Media, Tracking & Discovery:** `GET /api/media/{type}/{id}`, `GET /api/media/tv/{id}/season/{n}`, `GET /api/media/search`, `GET /api/discover/trending`, `GET /api/images/{size}/{file}`, `GET /api/tracking/up-next` (returns `items` + `waiting_for_season`), `POST /api/tracking/episodes/watch`, `POST /api/tracking/episodes/mark-season`, `POST /api/tracking/episodes/mark-up-to`, `PATCH /api/tracking/episodes/log`, `GET/POST /api/hidden*`, `GET /api/recommendations*` (`for_you`, `tonight`, `blend`, `ai_curate`).
@@ -173,7 +173,7 @@ tracktv/
 
 ## 6. Design Decisions & Invariants
 
-- **Auth & Security:** Setup Wizard replaces default `tracktv`/`tracktv` seeding on fresh installs (unless `ADMIN_INITIAL_PASSWORD` is set). Per-IP/username login rate limiter protects PINs/passwords. Changing password/PIN, role, or `is_active` increments `token_version` to revoke existing HMAC cookies immediately. Cookies use `SameSite=Lax` and `Secure` over HTTPS.
+- **Auth & Security:** Setup Wizard replaces default `tracktv`/`tracktv` seeding on fresh installs (unless `ADMIN_INITIAL_PASSWORD` is set). Per-IP/username login rate limiter protects passwords. Admin can edit any user's username (re-issuing the session cookie on self-edit); changing username, password, role, or `is_active` increments `token_version` to revoke existing HMAC cookies immediately. Cookies use `SameSite=Lax` and `Secure` over HTTPS.
 - **Dual-Port HTTPS:** ECDSA P-256 Root CA (`ca.crt`/`ca.key`, 10y) + 395-day Apple-compliant leaf (`server.crt`/`server.key`) in `/data/config/certs/` (`0600` on keys; private keys are never exposed via API). Auto-renews leaf `< 30` days before expiry.
 - **Library & Up Next Rules:** `"Up Next"` is not a library status (migrated to `"Watching"` in `0007`). Series cannot be marked `Completed` unless `status` is `Ended` or `Canceled` and all regular seasons (`>= 1`, excluding Specials unless `include_specials` is enabled for Up Next interleaving) are watched. Marking an episode watched moves a TV show to `"Watching"`. Marking a later episode/season prompts to mark earlier regular episodes/seasons. Up Next shows only aired unwatched episodes, then surfaces announced episodes as `is_upcoming` (or groups returning shows with no announced date into *Caught Up · Waiting for New Season*).
 - **Backups:** Rolling gzipped SQLite snapshots live in `/data/cache/backups/` (toggleable via `backups_enabled` in Admin Settings; one-click Restore creates a pre-restore safety snapshot first; per-backup Delete enforces path-traversal checks).
