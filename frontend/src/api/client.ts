@@ -431,7 +431,6 @@ export interface PublicProfile {
   avatar_color: string;
   role: "admin" | "member";
   has_password: boolean;
-  has_pin: boolean;
 }
 
 export interface UserProfile {
@@ -444,7 +443,6 @@ export interface UserProfile {
   spoiler_shield: boolean;
   preferred_country: string;
   has_password: boolean;
-  has_pin: boolean;
   using_default_password: boolean;
   debug_mode: boolean;
   impersonated_by_id: number | null;
@@ -922,7 +920,6 @@ export const api = {
     username: string;
     display_name: string;
     password: string;
-    pin?: string;
     preferred_country: string;
   }) =>
     apiFetch<{ user: UserProfile; access_token: string }>("/api/auth/setup", {
@@ -931,7 +928,7 @@ export const api = {
     }),
   profiles: () => apiFetch<PublicProfile[]>("/api/auth/profiles"),
   me: () => apiFetch<UserProfile>("/api/auth/me"),
-  login: (body: { username: string; password?: string; pin?: string }) =>
+  login: (body: { username: string; password?: string }) =>
     apiFetch<{ user: UserProfile; access_token: string }>("/api/auth/login", {
       method: "POST",
       body: JSON.stringify(body),
@@ -947,8 +944,6 @@ export const api = {
     spoiler_shield?: boolean;
     current_password?: string;
     new_password?: string;
-    new_pin?: string;
-    clear_pin?: boolean;
   }) => apiFetch<UserProfile>("/api/auth/me", { method: "PATCH", body: JSON.stringify(body) }),
 
   // Admin User Management
@@ -956,8 +951,7 @@ export const api = {
   adminCreateUser: (body: {
     username: string;
     display_name: string;
-    password?: string;
-    pin?: string;
+    password: string;
     role: "admin" | "member";
     avatar_color: string;
     preferred_country: string;
@@ -966,12 +960,11 @@ export const api = {
   adminUpdateUser: (
     userId: number,
     body: {
+      username?: string;
       display_name?: string;
       role?: "admin" | "member";
       is_active?: boolean;
       password?: string;
-      pin?: string;
-      clear_pin?: boolean;
       avatar_color?: string;
       preferred_country?: string;
       spoiler_shield?: boolean;

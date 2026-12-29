@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useState } from "react";
-import { Calendar, Check, Copy, Download, KeyRound, Lock, ShieldCheck, User as UserIcon } from "lucide-react";
+import { Calendar, Check, Copy, Download, Lock, ShieldCheck, User as UserIcon } from "lucide-react";
 import { api, CertStatus, UserProfile } from "../api/client";
 
 const AVATAR_COLORS = ["#F59E0B", "#38BDF8", "#A78BFA", "#34D399", "#FB7185", "#F97316"];
@@ -16,7 +16,6 @@ export function ProfilePage({ user, onUpdated }: ProfilePageProps) {
   const [preferredCountry, setPreferredCountry] = useState(user.preferred_country);
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
-  const [newPin, setNewPin] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
@@ -41,12 +40,10 @@ export function ProfilePage({ user, onUpdated }: ProfilePageProps) {
         preferred_country: preferredCountry,
         current_password: currentPassword || undefined,
         new_password: newPassword || undefined,
-        new_pin: newPin || undefined,
       });
       onUpdated(updated);
       setCurrentPassword("");
       setNewPassword("");
-      setNewPin("");
       setSavedMsg("Profile and security settings updated.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Update failed");
@@ -121,7 +118,7 @@ export function ProfilePage({ user, onUpdated }: ProfilePageProps) {
         <div className="border-t border-white/10 pt-4 space-y-4">
           <div className="flex items-center gap-2 text-sm font-semibold text-white">
             <Lock className="h-4 w-4 text-amber-400" />
-            Change Password or Quick PIN
+            Change Password
           </div>
 
           {user.has_password && (
@@ -136,30 +133,15 @@ export function ProfilePage({ user, onUpdated }: ProfilePageProps) {
             </div>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs text-zinc-400">New Password (min 4 chars)</label>
-              <input
-                type="password"
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                placeholder="Leave blank to keep"
-                className="mt-1 w-full rounded-xl border border-white/10 bg-[#090A0F] px-3 py-2 text-sm text-white"
-              />
-            </div>
-            <div>
-              <label className="flex items-center gap-1 text-xs text-zinc-400">
-                <KeyRound className="h-3 w-3" /> Set / Update Quick PIN (4–8 digits)
-              </label>
-              <input
-                type="password"
-                inputMode="numeric"
-                value={newPin}
-                onChange={(e) => setNewPin(e.target.value)}
-                placeholder="Optional quick PIN"
-                className="mt-1 w-full rounded-xl border border-white/10 bg-[#090A0F] px-3 py-2 text-sm text-white"
-              />
-            </div>
+          <div>
+            <label className="block text-xs text-zinc-400">New Password (min 4 chars)</label>
+            <input
+              type="password"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              placeholder="Leave blank to keep"
+              className="mt-1 w-full rounded-xl border border-white/10 bg-[#090A0F] px-3 py-2 text-sm text-white"
+            />
           </div>
         </div>
 

@@ -90,14 +90,13 @@ def test_default_admin_and_multi_user_isolation(tmp_path: Path):
             assert admin_data["role"] == "admin"
             assert admin_data["using_default_password"] is True
 
-            # 4) Admin creates a household member with password + PIN
+            # 4) Admin creates a household member with password
             created = client.post(
                 "/api/admin/users",
                 json={
                     "username": "alex",
                     "display_name": "Alex",
                     "password": "alexpass",
-                    "pin": "4321",
                     "role": "member",
                     "preferred_country": "US",
                 },
@@ -116,9 +115,9 @@ def test_default_admin_and_multi_user_isolation(tmp_path: Path):
             # 6) Admin cannot delete themselves
             assert client.delete(f"/api/admin/users/{admin_data['id']}").status_code == 400
 
-            # 7) Switch to Alex via PIN login
+            # 7) Switch to Alex via password login
             client.post("/api/auth/logout")
-            alex_login = client.post("/api/auth/login", json={"username": "alex", "pin": "4321"})
+            alex_login = client.post("/api/auth/login", json={"username": "alex", "password": "alexpass"})
             assert alex_login.status_code == 200
             assert alex_login.json()["user"]["username"] == "alex"
 
@@ -157,7 +156,8 @@ def test_default_admin_and_multi_user_isolation(tmp_path: Path):
 
             # Suspended user blocked
             with TestClient(app) as client2:
-                assert client2.post("/api/auth/login", json={"username": "alex", "pin": "4321"}).status_code == 401
+                assert client2.post("/api/auth/login", json={"username": "alex", "password": "alexpass"}).status_code == 401
+                assert client.patch(f"/api/admin/users/{alex_id}", json={"username": "alex_renamed"}).json()["username"] == "alex_renamed"
 
             # 12) Admin Debug Mode setting defaults False, enables for Admin only, stays False for Member
             assert client.get("/api/admin/settings").json()["debug_mode"] is False

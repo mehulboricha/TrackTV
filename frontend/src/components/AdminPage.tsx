@@ -9,7 +9,6 @@ import {
   Edit3,
   ExternalLink,
   Eye,
-  KeyRound,
   Lock,
   Plus,
   RefreshCw,
@@ -71,7 +70,6 @@ export function AdminPage({ currentUser, onUserUpdated, onImpersonated }: AdminP
   const [newUsername, setNewUsername] = useState("");
   const [newDisplayName, setNewDisplayName] = useState("");
   const [newPassword, setNewPassword] = useState("");
-  const [newPin, setNewPin] = useState("");
   const [newRole, setNewRole] = useState<"member" | "admin">("member");
   const [newColor, setNewColor] = useState("#38BDF8");
   const [newCountry, setNewCountry] = useState("IN");
@@ -79,12 +77,12 @@ export function AdminPage({ currentUser, onUserUpdated, onImpersonated }: AdminP
 
   // Edit User modal
   const [editing, setEditing] = useState<AdminUserSummary | null>(null);
+  const [editUsername, setEditUsername] = useState("");
   const [editDisplayName, setEditDisplayName] = useState("");
   const [editRole, setEditRole] = useState<"member" | "admin">("member");
   const [editCountry, setEditCountry] = useState("IN");
   const [editColor, setEditColor] = useState("#38BDF8");
   const [editPassword, setEditPassword] = useState("");
-  const [editPin, setEditPin] = useState("");
   const [savingEdit, setSavingEdit] = useState(false);
 
   const notify = (msg: string) => {
@@ -146,8 +144,7 @@ export function AdminPage({ currentUser, onUserUpdated, onImpersonated }: AdminP
       const created = await api.adminCreateUser({
         username: newUsername.trim(),
         display_name: newDisplayName.trim(),
-        password: newPassword || undefined,
-        pin: newPin || undefined,
+        password: newPassword,
         role: newRole,
         avatar_color: newColor,
         preferred_country: newCountry,
@@ -157,7 +154,6 @@ export function AdminPage({ currentUser, onUserUpdated, onImpersonated }: AdminP
       setNewUsername("");
       setNewDisplayName("");
       setNewPassword("");
-      setNewPin("");
       setShowCreate(false);
       notify(`Created user @${created.username}`);
     } catch (err) {
@@ -169,12 +165,12 @@ export function AdminPage({ currentUser, onUserUpdated, onImpersonated }: AdminP
 
   const openEdit = (u: AdminUserSummary) => {
     setEditing(u);
+    setEditUsername(u.username);
     setEditDisplayName(u.display_name);
     setEditRole(u.role);
     setEditCountry(u.preferred_country);
     setEditColor(u.avatar_color);
     setEditPassword("");
-    setEditPin("");
     setError(null);
   };
 
@@ -185,12 +181,12 @@ export function AdminPage({ currentUser, onUserUpdated, onImpersonated }: AdminP
     setError(null);
     try {
       const updated = await api.adminUpdateUser(editing.id, {
+        username: editUsername.trim() || undefined,
         display_name: editDisplayName.trim(),
         role: editRole,
         preferred_country: editCountry,
         avatar_color: editColor,
         password: editPassword || undefined,
-        pin: editPin || undefined,
       });
       setUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
       setEditing(null);
@@ -346,20 +342,11 @@ export function AdminPage({ currentUser, onUserUpdated, onImpersonated }: AdminP
               <label className="block text-xs text-zinc-400">Password (min 4 chars)</label>
               <input
                 type="password"
+                required
+                minLength={4}
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
-                placeholder="Optional if PIN is set"
-                className="mt-1 w-full rounded-xl border border-white/10 bg-[#090A0F] px-3 py-2 text-sm text-white focus:border-amber-400/60 focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="block text-xs text-zinc-400">Quick PIN (4–8 digits)</label>
-              <input
-                type="password"
-                inputMode="numeric"
-                value={newPin}
-                onChange={(e) => setNewPin(e.target.value)}
-                placeholder="Optional quick PIN"
+                placeholder="Password"
                 className="mt-1 w-full rounded-xl border border-white/10 bg-[#090A0F] px-3 py-2 text-sm text-white focus:border-amber-400/60 focus:outline-none"
               />
             </div>
@@ -780,8 +767,7 @@ export function AdminPage({ currentUser, onUserUpdated, onImpersonated }: AdminP
                       <span>{u.library_count} library titles</span>
                       <span>· {u.preferred_country} OTT</span>
                       <span>
-                        · Auth:{" "}
-                        {[u.has_password && "Password", u.has_pin && "PIN"].filter(Boolean).join(" + ") || "None"}
+                        · Auth: {u.has_password ? "Password" : "None"}
                       </span>
                     </div>
                   </div>
@@ -863,15 +849,28 @@ export function AdminPage({ currentUser, onUserUpdated, onImpersonated }: AdminP
               </button>
             </div>
 
-            <div>
-              <label className="block text-xs text-zinc-400">Display Name</label>
-              <input
-                type="text"
-                required
-                value={editDisplayName}
-                onChange={(e) => setEditDisplayName(e.target.value)}
-                className="mt-1 w-full rounded-xl border border-white/10 bg-[#090A0F] px-3 py-2 text-sm text-white"
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs text-zinc-400">Username</label>
+                <input
+                  type="text"
+                  required
+                  minLength={2}
+                  value={editUsername}
+                  onChange={(e) => setEditUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_.-]/g, ""))}
+                  className="mt-1 w-full rounded-xl border border-white/10 bg-[#090A0F] px-3 py-2 font-mono-tech text-sm text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-zinc-400">Display Name</label>
+                <input
+                  type="text"
+                  required
+                  value={editDisplayName}
+                  onChange={(e) => setEditDisplayName(e.target.value)}
+                  className="mt-1 w-full rounded-xl border border-white/10 bg-[#090A0F] px-3 py-2 text-sm text-white"
+                />
+              </div>
             </div>
 
             <div className="grid grid-cols-2 gap-3">
@@ -909,20 +908,6 @@ export function AdminPage({ currentUser, onUserUpdated, onImpersonated }: AdminP
                 value={editPassword}
                 onChange={(e) => setEditPassword(e.target.value)}
                 placeholder="New password"
-                className="mt-1 w-full rounded-xl border border-white/10 bg-[#090A0F] px-3 py-2 text-sm text-white"
-              />
-            </div>
-
-            <div>
-              <label className="flex items-center gap-1 text-xs text-zinc-400">
-                <KeyRound className="h-3 w-3" /> Reset Quick PIN (4–8 digits, optional)
-              </label>
-              <input
-                type="password"
-                inputMode="numeric"
-                value={editPin}
-                onChange={(e) => setEditPin(e.target.value)}
-                placeholder="New PIN"
                 className="mt-1 w-full rounded-xl border border-white/10 bg-[#090A0F] px-3 py-2 text-sm text-white"
               />
             </div>

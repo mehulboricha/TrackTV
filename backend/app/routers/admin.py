@@ -85,10 +85,10 @@ async def create_user(
     _admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> AdminUserSummary:
-    if not body.password and not body.pin:
+    if not body.password:
         raise HTTPException(
             status_code=400,
-            detail="Provide at least a password or a 4-8 digit PIN for the new user.",
+            detail="Provide a password for the new user.",
         )
 
     existing = (await db.execute(select(User).where(User.username == body.username))).scalar_one_or_none()
@@ -99,8 +99,8 @@ async def create_user(
         username=body.username,
         display_name=body.display_name.strip(),
         avatar_color=body.avatar_color,
-        password_hash=hash_secret(body.password) if body.password else None,
-        pin_hash=hash_secret(body.pin) if body.pin else None,
+        password_hash=hash_secret(body.password),
+        pin_hash=None,
         role=body.role,
         is_active=True,
         spoiler_shield=body.spoiler_shield,
@@ -141,6 +141,14 @@ async def update_user(
                 raise HTTPException(status_code=400, detail="Cannot demote the last active admin")
 
     revoke_tokens = False
+    if body.username is not None and body.username != user.username:
+        clash = (
+            await db.execute(select(User).where(User.username == body.username, User.id != user.id))
+        ).scalar_one_or_none()
+        if clash is not None:
+            raise HTTPException(status_code=409, detail=f"Username '{body.username}' already exists")
+        user.username = body.username
+        revoke_tokens = True
     if body.display_name is not None:
         user.display_name = body.display_name.strip()
     if body.role is not None and body.role != user.role:
@@ -158,12 +166,6 @@ async def update_user(
         user.spoiler_shield = body.spoiler_shield
     if body.password is not None:
         user.password_hash = hash_secret(body.password)
-        revoke_tokens = True
-    if body.pin is not None:
-        user.pin_hash = hash_secret(body.pin)
-        revoke_tokens = True
-    elif body.clear_pin:
-        user.pin_hash = None
         revoke_tokens = True
     if revoke_tokens:
         user.token_version += 1

@@ -17,7 +17,6 @@ class PublicProfile(BaseModel):
     avatar_color: str
     role: str
     has_password: bool
-    has_pin: bool
 
 
 class UserResponse(BaseModel):
@@ -30,7 +29,6 @@ class UserResponse(BaseModel):
     spoiler_shield: bool
     preferred_country: str
     has_password: bool
-    has_pin: bool
     using_default_password: bool = False
     debug_mode: bool = False
     impersonated_by_id: Optional[int] = None
@@ -41,7 +39,6 @@ class UserResponse(BaseModel):
 class LoginRequest(BaseModel):
     username: str = Field(min_length=1, max_length=64)
     password: Optional[str] = Field(default=None, max_length=128)
-    pin: Optional[str] = Field(default=None, max_length=16)
 
     @field_validator("username")
     @classmethod
@@ -62,7 +59,6 @@ class InitialSetupRequest(BaseModel):
     username: str = Field(default="admin", min_length=2, max_length=64)
     display_name: str = Field(default="TrackTV Admin", min_length=1, max_length=120)
     password: str = Field(min_length=4, max_length=128)
-    pin: Optional[str] = Field(default=None, pattern=r"^\d{4,8}$")
     preferred_country: str = Field(default="IN", min_length=2, max_length=2)
 
     @field_validator("username")
@@ -83,8 +79,6 @@ class UpdateMeRequest(BaseModel):
     spoiler_shield: Optional[bool] = None
     current_password: Optional[str] = Field(default=None, max_length=128)
     new_password: Optional[str] = Field(default=None, min_length=4, max_length=128)
-    new_pin: Optional[str] = Field(default=None, pattern=r"^\d{4,8}$")
-    clear_pin: bool = False
 
     @field_validator("preferred_country")
     @classmethod
@@ -120,8 +114,7 @@ class AdminUserSummary(UserResponse):
 class AdminCreateUserRequest(BaseModel):
     username: str = Field(min_length=2, max_length=64)
     display_name: str = Field(min_length=1, max_length=120)
-    password: Optional[str] = Field(default=None, min_length=4, max_length=128)
-    pin: Optional[str] = Field(default=None, pattern=r"^\d{4,8}$")
+    password: str = Field(min_length=4, max_length=128)
     role: Literal["admin", "member"] = "member"
     avatar_color: str = Field(default="#38BDF8", pattern=r"^#[0-9A-Fa-f]{6}$")
     preferred_country: str = Field(default="IN", min_length=2, max_length=2)
@@ -139,15 +132,19 @@ class AdminCreateUserRequest(BaseModel):
 
 
 class AdminUpdateUserRequest(BaseModel):
+    username: Optional[str] = Field(default=None, min_length=2, max_length=64)
     display_name: Optional[str] = Field(default=None, min_length=1, max_length=120)
     role: Optional[Literal["admin", "member"]] = None
     is_active: Optional[bool] = None
     password: Optional[str] = Field(default=None, min_length=4, max_length=128)
-    pin: Optional[str] = Field(default=None, pattern=r"^\d{4,8}$")
-    clear_pin: bool = False
     avatar_color: Optional[str] = Field(default=None, pattern=r"^#[0-9A-Fa-f]{6}$")
     preferred_country: Optional[str] = Field(default=None, min_length=2, max_length=2)
     spoiler_shield: Optional[bool] = None
+
+    @field_validator("username")
+    @classmethod
+    def validate_username(cls, v: Optional[str]) -> Optional[str]:
+        return _clean_username(v) if v is not None else None
 
     @field_validator("preferred_country")
     @classmethod

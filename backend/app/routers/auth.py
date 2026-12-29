@@ -58,7 +58,6 @@ def to_user_response(
         spoiler_shield=user.spoiler_shield,
         preferred_country=user.preferred_country,
         has_password=bool(user.password_hash),
-        has_pin=bool(user.pin_hash),
         using_default_password=using_default,
         debug_mode=effective_debug,
         impersonated_by_id=impersonated_by_id,
@@ -89,7 +88,7 @@ async def initial_setup(
         display_name=body.display_name.strip(),
         avatar_color="#F59E0B",
         password_hash=hash_secret(body.password),
-        pin_hash=hash_secret(body.pin) if body.pin else None,
+        pin_hash=None,
         role="admin",
         is_active=True,
         spoiler_shield=True,
@@ -127,7 +126,6 @@ async def list_public_profiles(db: AsyncSession = Depends(get_db)) -> list[Publi
             avatar_color=u.avatar_color,
             role=u.role,
             has_password=bool(u.password_hash),
-            has_pin=bool(u.pin_hash),
         )
         for u in rows
     ]
@@ -151,9 +149,7 @@ async def login(
     verified = False
     if body.password and verify_secret(body.password, user.password_hash):
         verified = True
-    elif body.pin and verify_secret(body.pin, user.pin_hash):
-        verified = True
-    elif not user.password_hash and not user.pin_hash:
+    elif not user.password_hash:
         # Passwordless household profile if explicitly created without credentials
         verified = True
 
@@ -258,15 +254,6 @@ async def update_me(
         if user.password_hash and not verify_secret(body.current_password or "", user.password_hash):
             raise HTTPException(status_code=400, detail="Current password is incorrect")
         user.password_hash = hash_secret(body.new_password)
-        creds_changed = True
-
-    if body.new_pin is not None:
-        user.pin_hash = hash_secret(body.new_pin)
-        creds_changed = True
-    elif body.clear_pin:
-        if not user.password_hash:
-            raise HTTPException(status_code=400, detail="Cannot clear PIN when no password is set")
-        user.pin_hash = None
         creds_changed = True
 
     if creds_changed:

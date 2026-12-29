@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useState } from "react";
-import { KeyRound, Lock, Shield, ShieldCheck } from "lucide-react";
+import { Lock, Shield, ShieldCheck } from "lucide-react";
 import { api, CertStatus, PublicProfile, UserProfile } from "../api/client";
 import { Logo } from "./Logo";
 
@@ -12,13 +12,11 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
   const [setupDisplayName, setSetupDisplayName] = useState("TrackTV Admin");
   const [setupUsername, setSetupUsername] = useState("admin");
   const [setupPassword, setSetupPassword] = useState("");
-  const [setupPin, setSetupPin] = useState("");
   const [certInfo, setCertInfo] = useState<CertStatus | null>(null);
 
   const [profiles, setProfiles] = useState<PublicProfile[]>([]);
   const [selected, setSelected] = useState<PublicProfile | null>(null);
   const [username, setUsername] = useState("");
-  const [mode, setMode] = useState<"password" | "pin">("password");
   const [secret, setSecret] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -37,7 +35,6 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
                 const def = list[0];
                 setSelected(def);
                 setUsername(def.username);
-                setMode(def.has_pin && !def.has_password ? "pin" : "password");
               }
             })
             .catch(() => {});
@@ -56,7 +53,6 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
         username: setupUsername.trim(),
         display_name: setupDisplayName.trim(),
         password: setupPassword,
-        ...(setupPin.trim() ? { pin: setupPin.trim() } : {}),
         preferred_country: "IN",
       });
       onSuccess(res.user);
@@ -72,7 +68,6 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
     setUsername(p.username);
     setSecret("");
     setError(null);
-    setMode(p.has_pin && !p.has_password ? "pin" : "password");
   };
 
   const handleSubmit = async (e: FormEvent) => {
@@ -80,11 +75,7 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
     setError(null);
     setSubmitting(true);
     try {
-      const payload =
-        mode === "pin"
-          ? { username: username.trim(), pin: secret }
-          : { username: username.trim(), password: secret };
-      const res = await api.login(payload);
+      const res = await api.login({ username: username.trim(), password: secret });
       onSuccess(res.user);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Sign-in failed");
@@ -143,17 +134,6 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
                 required
                 value={setupPassword}
                 onChange={(e) => setSetupPassword(e.target.value)}
-                className="mt-1.5 w-full rounded-xl border border-white/10 bg-[#090A0F] px-3.5 py-2.5 text-sm text-white focus:border-amber-400/60 focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="text-xs font-medium text-zinc-400">Optional Quick PIN (4–8 digits)</label>
-              <input
-                type="password"
-                inputMode="numeric"
-                value={setupPin}
-                onChange={(e) => setSetupPin(e.target.value)}
-                placeholder="Optional"
                 className="mt-1.5 w-full rounded-xl border border-white/10 bg-[#090A0F] px-3.5 py-2.5 text-sm text-white focus:border-amber-400/60 focus:outline-none"
               />
             </div>
@@ -224,51 +204,15 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
             />
           </div>
 
-          {selected && selected.has_pin && selected.has_password && (
-            <div className="flex gap-1.5 rounded-xl border border-white/10 bg-[#090A0F] p-1">
-              <button
-                type="button"
-                onClick={() => {
-                  setMode("password");
-                  setSecret("");
-                }}
-                className={`flex-1 rounded-lg py-1.5 text-xs font-semibold transition ${
-                  mode === "password" ? "bg-amber-400 text-zinc-950" : "text-zinc-400 hover:text-white"
-                }`}
-              >
-                Password
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMode("pin");
-                  setSecret("");
-                }}
-                className={`flex-1 rounded-lg py-1.5 text-xs font-semibold transition ${
-                  mode === "pin" ? "bg-amber-400 text-zinc-950" : "text-zinc-400 hover:text-white"
-                }`}
-              >
-                Quick PIN
-              </button>
-            </div>
-          )}
-
           <div>
-            <label className="block text-xs font-medium text-zinc-400">
-              {mode === "pin" ? "Household PIN" : "Password"}
-            </label>
+            <label className="block text-xs font-medium text-zinc-400">Password</label>
             <div className="relative mt-1.5">
-              {mode === "pin" ? (
-                <KeyRound className="pointer-events-none absolute left-3.5 top-3 h-4 w-4 text-zinc-500" />
-              ) : (
-                <Lock className="pointer-events-none absolute left-3.5 top-3 h-4 w-4 text-zinc-500" />
-              )}
+              <Lock className="pointer-events-none absolute left-3.5 top-3 h-4 w-4 text-zinc-500" />
               <input
                 type="password"
-                inputMode={mode === "pin" ? "numeric" : "text"}
                 value={secret}
                 onChange={(e) => setSecret(e.target.value)}
-                placeholder={mode === "pin" ? "Enter 4–8 digit PIN" : "Enter password"}
+                placeholder="Enter password"
                 autoComplete="current-password"
                 className="w-full rounded-xl border border-white/10 bg-[#090A0F] py-2.5 pl-10 pr-4 text-sm text-white focus:border-amber-400/60 focus:outline-none"
               />
