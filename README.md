@@ -36,17 +36,23 @@
 | --- | --- |
 | ![Picks](docs/screenshots/picks.png) | ![Library](docs/screenshots/library.png) |
 
-| Stats & Yearly Wrapped | Custom Lists |
+| Stats & Yearly Wrapped | Release Calendar |
 | --- | --- |
-| ![Stats](docs/screenshots/stats.png) | ![Lists](docs/screenshots/lists.png) |
+| ![Stats](docs/screenshots/stats.png) | ![Calendar](docs/screenshots/calendar.png) |
+
+| Custom Lists | |
+| --- | --- |
+| ![Lists](docs/screenshots/lists.png) | |
 
 <details>
-<summary>Mobile PWA Views (Discover &amp; Up Next)</summary>
+<summary>Mobile PWA Views (Discover, Up Next &amp; Detail)</summary>
 
 <p align="center">
-  <img src="docs/screenshots/mobile-discover.png" alt="TrackTV Mobile Discover" width="240" />
-  &nbsp;&nbsp;&nbsp;
-  <img src="docs/screenshots/mobile-up-next.png" alt="TrackTV Mobile Up Next" width="240" />
+  <img src="docs/screenshots/mobile-discover.png" alt="TrackTV Mobile Discover" width="220" />
+  &nbsp;&nbsp;
+  <img src="docs/screenshots/mobile-up-next.png" alt="TrackTV Mobile Up Next" width="220" />
+  &nbsp;&nbsp;
+  <img src="docs/screenshots/mobile-detail.png" alt="TrackTV Mobile Detail" width="220" />
 </p>
 
 </details>
