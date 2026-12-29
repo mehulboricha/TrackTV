@@ -25,7 +25,7 @@
   - `fastapi==0.168.4`, `uvicorn[standard]==0.58.0`, `python-multipart==0.0.37`
   - `sqlalchemy[asyncio]==2.1.10`, `aiosqlite==0.22.1`, `alembic==1.20.1`
   - `pydantic==2.14.4`, `pydantic-settings==2.16.4`
-  - `httpx==0.29.0`, `pillow==13.0.0`, `apscheduler==3.11.4`, `cryptography==50.0.0`, `orjson==3.10.15`
+  - `httpx==0.29.0`, `pillow==13.0.0`, `apscheduler==3.11.4`, `cryptography==50.0.0`, `orjson==3.13.0`
   - Tests: `pytest==9.2.0`, `pytest-asyncio==1.5.0`
 - **Frontend (`frontend/package.json`, Node 22 / Vite 6):**
   - `react@^19.1.0`, `react-dom@^19.1.0`, `react-router-dom@^7.5.3`, `lucide-react@^0.577.0`

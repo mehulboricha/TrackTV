@@ -5,6 +5,7 @@ import hmac
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import time
 from typing import Optional
@@ -114,7 +115,12 @@ def is_https_request(request: Request) -> bool:
     return request.url.scheme == "https" or proto == "https"
 
 
+_TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$")
+
+
 def set_session_cookie(response: Response, request: Request, token: str, max_age_seconds: int) -> None:
+    if not _TOKEN_RE.fullmatch(token):
+        raise ValueError("Invalid session token format")
     response.set_cookie(
         key=SESSION_COOKIE_NAME,
         value=token,
