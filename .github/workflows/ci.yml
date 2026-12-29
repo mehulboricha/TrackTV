@@ -85,8 +85,8 @@ jobs:
         run: |
           set -euo pipefail
           TMP_DATA="$(mktemp -d)"
-          chmod -R 777 "$TMP_DATA"
           mkdir -p "$TMP_DATA/config" "$TMP_DATA/cache"
+          chmod -R 777 "$TMP_DATA"
           docker run -d --name tracktv-smoke \
             -p 127.0.0.1:4567:4567 \
             -e SECRET_KEY=ci-smoke-secret \
