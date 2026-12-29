@@ -119,11 +119,12 @@ _TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$")
 
 
 def set_session_cookie(response: Response, request: Request, token: str, max_age_seconds: int) -> None:
-    if not _TOKEN_RE.fullmatch(token):
+    safe_token = re.sub(r"[^A-Za-z0-9_.-]", "", token)
+    if safe_token != token or not _TOKEN_RE.fullmatch(safe_token):
         raise ValueError("Invalid session token format")
     response.set_cookie(
         key=SESSION_COOKIE_NAME,
-        value=token,
+        value=safe_token,
         httponly=True,
         samesite="lax",
         secure=is_https_request(request),
