@@ -187,7 +187,7 @@ tracktv/
 2. **`st_atime` LRU Trap on Pi 4:** `noatime`/`relatime` mounts break `st_atime` LRU. `ImageCacheService` tracks `last_accessed_at` in `image_meta` (throttled to <= 1 write/24h per image) and caps cache at `min(IMAGE_CACHE_MAX_MB, 75% free space)`.
 3. **iOS Home Screen `"T"` Monogram:** iOS/macOS WebKit probes `/apple-touch-icon.png` and `/apple-touch-icon-precomposed.png` at root; SPA fallback previously returned `text/html`. Both PNGs are now served at root (`frontend/public/`) and cached by `sw.js` (`tracktv-pwa-v4`).
 4. **HomePage "Up Next" Pop-In Lag:** `HomePage.tsx` now initializes `upNextItems` synchronously from `getMemCached`, hydrates from `getIdbCached`, and reserves a skeleton strip via `localStorage` hint (`tracktv_has_upnext_<id>`) to eliminate layout shift.
-5. **macOS Sandbox Tooling:** Use `/Library/Developer/CommandLineTools/usr/bin/git` inside sandboxed shells if `/usr/bin/git` fails on `xcode_select_link`; use standalone `docker-compose` (not `docker compose`).
+5. **macOS Sandbox Tooling:** Use `/Library/Developer/CommandLineTools/usr/bin/git` inside sandboxed shells if `/usr/bin/git` fails on `xcode_select_link`; use standalone `docker-compose` (not `docker compose`); and if the Docker daemon is not running, automatically run `colima start` before `docker-compose` / `docker` commands.
 6. **Concurrent Cold Fetch Races:** `MediaService` and `ImageCacheService` use per-key `WeakValueDictionary` async locks to prevent `UNIQUE constraint failed` when `DetailPage` fires concurrent requests.
 
 ---
