@@ -416,6 +416,7 @@ export interface CacheStatsResponse {
     search_lru_entries: number;
     trending_lru_entries: number;
     cache_hit_ratio_percent: number;
+    daily_telemetry?: Array<{ date: string; calls: number; throttled_429: number }>;
   };
   database_counts: Record<string, number>;
   image_cache: {
@@ -1041,6 +1042,42 @@ export const api = {
   importJobs: () => apiFetch<ImportJob[]>("/api/imports/jobs"),
   cancelImportJob: (jobId: number) =>
     apiFetch<ImportJob>(`/api/imports/jobs/${jobId}/cancel`, { method: "POST" }),
+  previewImport: async (
+    file: File,
+    sourceFormat: ImportFormat
+  ): Promise<{
+    detected_format: string;
+    total_items: number;
+    already_in_library: number;
+    sample: Array<{
+      title: string;
+      media_type: MediaType;
+      year: number | null;
+      status: string;
+      rating: number | null;
+      episode_count: number;
+    }>;
+  }> => {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("source_format", sourceFormat);
+    const resp = await fetch("/api/imports/preview", {
+      method: "POST",
+      credentials: "include",
+      body: form,
+    });
+    if (!resp.ok) {
+      let detail = `HTTP ${resp.status}`;
+      try {
+        const err = await resp.json();
+        if (err?.detail) detail = String(err.detail);
+      } catch {
+        // ignore
+      }
+      throw new Error(detail);
+    }
+    return resp.json();
+  },
   uploadImport: async (file: File, sourceFormat: ImportFormat): Promise<ImportJob> => {
     const form = new FormData();
     form.append("file", file);

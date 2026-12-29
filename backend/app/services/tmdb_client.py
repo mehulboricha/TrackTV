@@ -3,6 +3,7 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 import logging
 import random
+import re
 import time
 from typing import Any, Optional
 from urllib.parse import urlencode
@@ -12,6 +13,12 @@ import httpx
 from app.config import Settings
 
 logger = logging.getLogger(__name__)
+_SECRET_QUERY_RE = re.compile(r"([?&](?:api_key|token|access_token)=)[^&\s]+", re.IGNORECASE)
+
+
+def redact_url_for_log(text: str) -> str:
+    """Scrub secret query parameters (`api_key`, `token`, `access_token`) from log strings."""
+    return _SECRET_QUERY_RE.sub(r"\1[REDACTED]", text)
 
 
 class TMDBNotConfiguredError(RuntimeError):
@@ -124,7 +131,22 @@ class ClientMetrics:
     circuit_trips: int = 0
     consecutive_failures: int = 0
     circuit_open_until: float = 0.0
+    daily_calls: dict[str, int] = field(default_factory=dict)
+    daily_429: dict[str, int] = field(default_factory=dict)
     extra: dict[str, Any] = field(default_factory=dict)
+
+    def record_daily_call(self, is_429: bool = False) -> None:
+        day = time.strftime("%Y-%m-%d", time.gmtime())
+        if is_429:
+            self.daily_429[day] = self.daily_429.get(day, 0) + 1
+        else:
+            self.daily_calls[day] = self.daily_calls.get(day, 0) + 1
+        if len(self.daily_calls) > 14:
+            for k in sorted(self.daily_calls.keys())[:-14]:
+                self.daily_calls.pop(k, None)
+        if len(self.daily_429) > 14:
+            for k in sorted(self.daily_429.keys())[:-14]:
+                self.daily_429.pop(k, None)
 
     @property
     def circuit_state(self) -> str:
@@ -157,6 +179,7 @@ class TMDBClient:
         self.rate_limiter = TokenBucketRateLimiter(settings.tmdb_rate_limit_rps)
         self.search_cache = TTLLRUCache(maxsize=256, ttl_seconds=20 * 60)
         self.trending_cache = TTLLRUCache(maxsize=32, ttl_seconds=6 * 60 * 60)
+        self.not_found_cache = TTLLRUCache(maxsize=256, ttl_seconds=5 * 60)
         self.metrics = ClientMetrics()
         self.failure_threshold = failure_threshold
         self.circuit_cooldown_seconds = circuit_cooldown_seconds
@@ -333,6 +356,10 @@ class TMDBClient:
         if not self.settings.tmdb_configured:
             raise TMDBNotConfiguredError("TMDB_API_KEY is not configured")
 
+        if await self.not_found_cache.get(cache_key) is not None:
+            self.metrics.memory_cache_hits += 1
+            raise TMDBUpstreamError(404, "TMDB returned status 404 (cached)")
+
         self._ensure_circuit_ready()
         sf_key = f"GET:{cache_key}:etag={etag or ''}"
 
@@ -347,13 +374,15 @@ class TMDBClient:
             for attempt in range(max_attempts):
                 await self.rate_limiter.acquire()
                 self.metrics.outbound_api_calls += 1
+                self.metrics.record_daily_call(is_429=False)
                 try:
                     resp = await self._http_get(url, params=req_params, headers=headers)
                 except httpx.HTTPError as exc:
                     self.metrics.upstream_errors += 1
                     self._record_failure()
                     if attempt == max_attempts - 1:
-                        raise TMDBUpstreamError(502, f"TMDB network error: {exc}") from exc
+                        safe_msg = redact_url_for_log(str(exc))
+                        raise TMDBUpstreamError(502, f"TMDB network error: {safe_msg}") from exc
                     await asyncio.sleep(min(4.0, (0.4 * (2**attempt)) + random.uniform(0, 0.25)))
                     continue
 
@@ -369,6 +398,7 @@ class TMDBClient:
 
                 if resp.status_code == 429:
                     self.metrics.throttled_429_count += 1
+                    self.metrics.record_daily_call(is_429=True)
                     self._record_failure()
                     retry_after = resp.headers.get("Retry-After")
                     try:
@@ -388,6 +418,10 @@ class TMDBClient:
                         raise TMDBUpstreamError(resp.status_code, f"TMDB upstream error {resp.status_code}")
                     await asyncio.sleep(min(5.0, (0.5 * (2**attempt)) + random.uniform(0, 0.25)))
                     continue
+
+                if resp.status_code == 404:
+                    await self.not_found_cache.set(cache_key, True)
+                    raise TMDBUpstreamError(404, "TMDB returned status 404")
 
                 if resp.status_code >= 400:
                     raise TMDBUpstreamError(resp.status_code, f"TMDB returned status {resp.status_code}")
@@ -471,4 +505,12 @@ class TMDBClient:
             "search_lru_entries": await self.search_cache.size(),
             "trending_lru_entries": await self.trending_cache.size(),
             "cache_hit_ratio_percent": hit_ratio,
+            "daily_telemetry": [
+                {
+                    "date": day,
+                    "calls": self.metrics.daily_calls.get(day, 0),
+                    "throttled_429": self.metrics.daily_429.get(day, 0),
+                }
+                for day in sorted(set(self.metrics.daily_calls) | set(self.metrics.daily_429), reverse=True)[:7]
+            ],
         }

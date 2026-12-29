@@ -11,7 +11,7 @@ from fastapi import (
     UploadFile,
     status,
 )
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import User
@@ -27,6 +27,48 @@ from app.services.imdb_sync_service import (
 )
 
 router = APIRouter(prefix="/api", tags=["importers"])
+
+
+@router.post("/imports/preview")
+async def preview_import(
+    request: Request,
+    file: UploadFile = File(...),
+    source_format: ImportFormat = Form(default="auto"),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty")
+    if len(raw) > 50 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Import file exceeds 50 MB limit")
+    importer = request.app.state.importer_service
+    try:
+        return await importer.preview_import(
+            db,
+            user_id=current_user.id,
+            source_format=source_format,
+            filename=file.filename or "import.dat",
+            raw_bytes=raw,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Unable to parse import file: {exc}") from exc
+
+
+@router.get("/imports/export/tvtime.csv")
+async def export_tvtime_csv(
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    csv_text = await request.app.state.importer_service.export_tvtime_csv(db, current_user.id)
+    return Response(
+        content=csv_text,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="tracktv-tvtime-export.csv"'},
+    )
 
 
 @router.post("/imports/upload", response_model=ImportJobResponse, status_code=status.HTTP_202_ACCEPTED)

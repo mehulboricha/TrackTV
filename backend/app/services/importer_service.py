@@ -531,6 +531,89 @@ class ImporterService:
             completed_at=job.completed_at,
         )
 
+    async def preview_import(
+        self,
+        db: AsyncSession,
+        user_id: int,
+        source_format: str,
+        filename: str,
+        raw_bytes: bytes,
+    ) -> dict[str, Any]:
+        detected_fmt, entries = parse_import_payload(source_format, filename, raw_bytes)
+        lib_rows = (
+            await db.execute(
+                select(UserLibrary.tmdb_id, UserLibrary.imdb_id, UserLibrary.tvdb_id, UserLibrary.title, UserLibrary.media_type)
+                .where(UserLibrary.user_id == user_id)
+            )
+        ).all()
+        existing_tmdb = {(int(r[0]), str(r[4])) for r in lib_rows if r[0]}
+        existing_imdb = {str(r[1]) for r in lib_rows if r[1]}
+        existing_tvdb = {int(r[2]) for r in lib_rows if r[2]}
+        existing_titles = {(str(r[3]).strip().lower(), str(r[4])) for r in lib_rows if r[3]}
+
+        already_in_library = 0
+        for e in entries:
+            if (
+                (e.tmdb_id and (e.tmdb_id, e.media_type) in existing_tmdb)
+                or (e.imdb_id and e.imdb_id in existing_imdb)
+                or (e.tvdb_id and e.tvdb_id in existing_tvdb)
+                or ((e.title.strip().lower(), e.media_type) in existing_titles)
+            ):
+                already_in_library += 1
+
+        sample = [
+            {
+                "title": e.title,
+                "media_type": e.media_type,
+                "year": e.year,
+                "status": e.status,
+                "rating": e.rating,
+                "episode_count": len(e.episodes) or e.watched_episode_count,
+            }
+            for e in entries[:15]
+        ]
+        return {
+            "detected_format": detected_fmt,
+            "total_items": len(entries),
+            "already_in_library": already_in_library,
+            "sample": sample,
+        }
+
+    async def export_tvtime_csv(self, db: AsyncSession, user_id: int) -> str:
+        libs = (
+            await db.execute(
+                select(UserLibrary)
+                .where(UserLibrary.user_id == user_id, UserLibrary.media_type == "tv")
+                .order_by(UserLibrary.title.asc())
+            )
+        ).scalars().all()
+        logs = (
+            await db.execute(
+                select(EpisodeLog)
+                .where(EpisodeLog.user_id == user_id)
+                .order_by(EpisodeLog.tmdb_id.asc(), EpisodeLog.season_number.asc(), EpisodeLog.episode_number.asc())
+            )
+        ).scalars().all()
+        logs_by_show: dict[int, list[EpisodeLog]] = {}
+        for lg in logs:
+            logs_by_show.setdefault(int(lg.tmdb_id), []).append(lg)
+
+        out = StringIO()
+        writer = csv.writer(out)
+        writer.writerow(["tvdb_id", "series_name", "season_number", "episode_number", "updated_at", "status"])
+        for lib in libs:
+            show_logs = logs_by_show.get(int(lib.tmdb_id), [])
+            tvdb_val = str(lib.tvdb_id) if lib.tvdb_id else ""
+            status_val = lib.status.lower()
+            if show_logs:
+                for lg in show_logs:
+                    ts = lg.watched_at.strftime("%Y-%m-%d %H:%M:%S") if lg.watched_at else ""
+                    writer.writerow([tvdb_val, lib.title, lg.season_number, lg.episode_number, ts, status_val])
+            else:
+                ts = lib.updated_at.strftime("%Y-%m-%d %H:%M:%S") if lib.updated_at else ""
+                writer.writerow([tvdb_val, lib.title, 0, 0, ts, status_val])
+        return out.getvalue()
+
     async def enqueue_import(
         self,
         db: AsyncSession,
@@ -598,8 +681,17 @@ class ImporterService:
                     select(ImportJob).where(ImportJob.status.in_(("queued", "running")))
                 )
             ).scalars().all()
+            dirty = False
             for j in jobs:
-                self.start_worker(j.id)
+                if not j.payload_path or not Path(j.payload_path).exists():
+                    j.status = "interrupted"
+                    j.error_log_json = json.dumps(["Import payload missing after container restart"])
+                    j.updated_at = utcnow()
+                    dirty = True
+                else:
+                    self.start_worker(j.id)
+            if dirty:
+                await db.commit()
 
     async def _resolve_tmdb_target(
         self, db: AsyncSession, cache_db: AsyncSession, item: dict[str, Any]

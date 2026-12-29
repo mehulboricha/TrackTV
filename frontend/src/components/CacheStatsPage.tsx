@@ -154,6 +154,26 @@ export function CacheStatsPage() {
           </div>
         </div>
       </div>
+
+      {tc.daily_telemetry && tc.daily_telemetry.length > 0 && (
+        <div className="rounded-2xl border border-white/10 bg-[#11141D] p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-white">Daily TMDB Call &amp; 429 Telemetry (UTC)</h2>
+            <span className="font-mono-tech text-xs text-zinc-500">Last {tc.daily_telemetry.length} active days</span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-2.5">
+            {tc.daily_telemetry.map((d) => (
+              <div key={d.date} className="rounded-xl border border-white/10 bg-[#090A0F] p-3">
+                <div className="font-mono-tech text-[11px] text-zinc-400">{d.date}</div>
+                <div className="mt-1 font-mono-tech text-base font-bold text-amber-300">{d.calls} calls</div>
+                <div className={`font-mono-tech text-[11px] ${d.throttled_429 > 0 ? "text-rose-400" : "text-zinc-500"}`}>
+                  {d.throttled_429} 429s
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

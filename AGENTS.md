@@ -90,7 +90,7 @@ tracktv/
 │   │   │   ├── recommendation_service.py # Pure-Python TF-IDF/cosine, MMR diversity, Track D steering, Blend
 │   │   │   ├── scrobble_service.py# Jellyfin/Plex/Emby webhook receiver & media_server_inventory
 │   │   │   ├── stats_service.py   # Yearly Wrapped, 52-week heatmap, streaks, breakdowns
-│   │   │   ├── tmdb_client.py     # TokenBucket, singleflight, ETag 304, 429/circuit breaker, IPv4 fallback, WAN status
+│   │   │   ├── tmdb_client.py     # TokenBucket, singleflight, ETag 304, 404 negative cache, daily telemetry, URL redaction, circuit breaker, IPv4 fallback, WAN status
 │   │   │   ├── tracking_service.py# Batched Up Next, Waiting for Season, historical logs, completion rules, rewatches
 │   │   │   └── user_cache.py      # Per-user in-memory micro-cache + ETag generation & write invalidation
 │   │   └── routers/               # admin, auth, calendar, certs, health, hidden, images, importers, integrations, media, recommendations, scrobble, stats, tracking

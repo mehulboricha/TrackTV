@@ -27,6 +27,8 @@ export function ImporterPage({ user }: { user: UserProfile }) {
   const [file, setFile] = useState<File | null>(null);
   const [jobs, setJobs] = useState<ImportJob[]>([]);
   const [uploading, setUploading] = useState(false);
+  const [previewing, setPreviewing] = useState(false);
+  const [preview, setPreview] = useState<Awaited<ReturnType<typeof api.previewImport>> | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const loadJobs = () => {
@@ -45,6 +47,20 @@ export function ImporterPage({ user }: { user: UserProfile }) {
     return () => window.clearInterval(timer);
   }, [jobs]);
 
+  const handlePreview = async () => {
+    if (!file) return;
+    setError(null);
+    setPreviewing(true);
+    try {
+      const res = await api.previewImport(file, format);
+      setPreview(res);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Preview failed");
+    } finally {
+      setPreviewing(false);
+    }
+  };
+
   const handleUpload = async (e: FormEvent) => {
     e.preventDefault();
     if (!file) return;
@@ -54,6 +70,7 @@ export function ImporterPage({ user }: { user: UserProfile }) {
       const job = await api.uploadImport(file, format);
       setJobs((prev) => [job, ...prev]);
       setFile(null);
+      setPreview(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Upload failed");
     } finally {
@@ -87,13 +104,22 @@ export function ImporterPage({ user }: { user: UserProfile }) {
               Exports your watchlist, episode history, ratings, and custom lists as a portable file.
             </p>
           </div>
-          <a
-            href="/api/backup/export.json"
-            className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-amber-400 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-amber-300"
-          >
-            <Download className="h-4 w-4" />
-            Export JSON
-          </a>
+          <div className="flex shrink-0 items-center gap-2">
+            <a
+              href="/api/backup/export.json"
+              className="inline-flex items-center gap-2 rounded-xl bg-amber-400 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-amber-300"
+            >
+              <Download className="h-4 w-4" />
+              Export JSON
+            </a>
+            <a
+              href="/api/imports/export/tvtime.csv"
+              className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-[#090A0F] px-3 py-2 text-xs font-semibold text-zinc-200 hover:border-amber-400/50 hover:text-amber-300"
+            >
+              <Download className="h-4 w-4" />
+              TV Time CSV
+            </a>
+          </div>
         </div>
 
         {user.role === "admin" && (
@@ -145,7 +171,10 @@ export function ImporterPage({ user }: { user: UserProfile }) {
             <input
               type="file"
               accept=".zip,.csv,.json,.xml,.gz"
-              onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+              onChange={(e) => {
+                setFile(e.target.files?.[0] ?? null);
+                setPreview(null);
+              }}
               className="mt-1.5 block w-full rounded-xl border border-dashed border-white/20 bg-[#090A0F] px-3 py-2 text-xs text-zinc-300 file:mr-3 file:rounded-lg file:border-0 file:bg-amber-400 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-zinc-950"
             />
           </div>
@@ -158,7 +187,42 @@ export function ImporterPage({ user }: { user: UserProfile }) {
           </div>
         )}
 
-        <div className="flex justify-end">
+        {preview && (
+          <div className="rounded-xl border border-white/10 bg-[#090A0F] p-4 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-amber-300">
+                Preview: {preview.total_items} items ({preview.detected_format})
+              </span>
+              <span className="text-zinc-400">
+                {preview.already_in_library} already in library · {Math.max(0, preview.total_items - preview.already_in_library)} new
+              </span>
+            </div>
+            <div className="max-h-40 overflow-y-auto space-y-1 text-xs">
+              {preview.sample.map((s, idx) => (
+                <div key={`${s.title}-${idx}`} className="flex items-center justify-between gap-2 border-b border-white/5 py-1 text-zinc-300">
+                  <span className="truncate font-medium">
+                    {s.title} {s.year ? `(${s.year})` : ""}
+                  </span>
+                  <span className="shrink-0 font-mono-tech text-[11px] text-zinc-400">
+                    {s.media_type.toUpperCase()} · {s.status}
+                    {s.episode_count > 0 ? ` · ${s.episode_count} eps` : ""}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div className="flex justify-end gap-2">
+          <button
+            type="button"
+            disabled={!file || previewing || uploading}
+            onClick={handlePreview}
+            className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-[#090A0F] px-4 py-2.5 text-xs font-semibold text-zinc-200 hover:border-amber-400/50 hover:text-amber-300 disabled:opacity-50"
+          >
+            {previewing && <Loader2 className="h-4 w-4 animate-spin" />}
+            Preview File
+          </button>
           <button
             type="submit"
             disabled={!file || uploading}

@@ -1,4 +1,4 @@
-const CACHE_NAME = "tracktv-pwa-v7";
+const CACHE_NAME = "tracktv-pwa-__BUILD_ID__";
 const MAX_CACHE_ENTRIES = 400;
 const SHELL_URLS = ["/", "/manifest.webmanifest", "/logo.png", "/apple-touch-icon.png", "/icons/favicon-32.png", "/icons/icon-192.png"];
 
@@ -23,11 +23,14 @@ self.addEventListener("activate", (event) => {
   );
 });
 
-async function trimCache(cache) {
+async function trimCache(cache, forceHalf = false) {
   const keys = await cache.keys();
-  if (keys.length > MAX_CACHE_ENTRIES + 20) {
-    const excess = keys.length - MAX_CACHE_ENTRIES;
-    await Promise.all(keys.slice(0, excess).map((k) => cache.delete(k)));
+  const limit = forceHalf ? Math.max(40, Math.floor(MAX_CACHE_ENTRIES / 2)) : MAX_CACHE_ENTRIES;
+  if (forceHalf || keys.length > MAX_CACHE_ENTRIES + 20) {
+    const excess = Math.max(0, keys.length - limit);
+    if (excess > 0) {
+      await Promise.all(keys.slice(0, excess).map((k) => cache.delete(k)));
+    }
   }
 }
 
@@ -56,8 +59,11 @@ self.addEventListener("fetch", (event) => {
         const hit = await cache.match(req);
         if (hit) return hit;
         const fresh = await fetch(req);
-        if (fresh.ok) {
-          cache.put(req, fresh.clone()).then(() => trimCache(cache)).catch(() => {});
+        if (fresh && fresh.status === 200) {
+          cache
+            .put(req, fresh.clone())
+            .then(() => trimCache(cache))
+            .catch(() => trimCache(cache, true).catch(() => {}));
         }
         return fresh;
       })

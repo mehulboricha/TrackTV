@@ -9,6 +9,8 @@ RUN npm install --no-audit --no-fund
 
 COPY frontend/ ./
 RUN npm run build && \
+    BUILD_ID=$(date +%s) && \
+    sed -i "s/__BUILD_ID__/${BUILD_ID}/g" dist/sw.js && \
     find dist/assets -type f \( -name "*.js" -o -name "*.css" -o -name "*.svg" \) -exec gzip -9 -k {} +
 
 
@@ -50,4 +52,4 @@ USER 1000:1000
 EXPOSE 4567 4568
 
 # Single-process dual-port runner (HTTP 4567 + HTTPS 4568) for SQLite WAL safety and minimal Pi 4 RAM
-CMD ["sh", "-c", "alembic upgrade head && python -m app.server"]
+CMD ["sh", "-c", "python -m app.services.pre_migrate_backup && alembic upgrade head && python -m app.server"]

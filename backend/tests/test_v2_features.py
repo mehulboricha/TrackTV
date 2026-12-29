@@ -213,6 +213,24 @@ def test_v2_setup_token_version_certs_backups_and_connectivity(tmp_path: Path):
             st2 = client.get("/api/stats/overview", headers={"If-None-Match": etag_st1})
             assert st2.status_code == 200
             assert st2.headers.get("etag") != etag_st1
+
+            # Security headers + URL secret redaction + Import Preview & TV Time Export
+            assert st2.headers.get("x-content-type-options") == "nosniff"
+            assert st2.headers.get("x-frame-options") == "DENY"
+            from app.services.tmdb_client import redact_url_for_log
+
+            assert "[REDACTED]" in redact_url_for_log("https://api.themoviedb.org/3/movie/550?api_key=secret123&language=en")
+            csv_bytes = b"tvdb_id,series_name,season_number,episode_number,updated_at,status\n81189,Breaking Bad,1,1,2026-03-01 12:00:00,watching\n"
+            prev = client.post(
+                "/api/imports/preview",
+                data={"source_format": "tvtime_gdpr"},
+                files={"file": ("tracking.csv", csv_bytes, "text/csv")},
+            )
+            assert prev.status_code == 200
+            assert prev.json()["total_items"] == 1
+            exp_csv = client.get("/api/imports/export/tvtime.csv")
+            assert exp_csv.status_code == 200
+            assert "tvdb_id,series_name" in exp_csv.text
     finally:
         asyncio.run(cache_engine.dispose())
         asyncio.run(engine.dispose())
