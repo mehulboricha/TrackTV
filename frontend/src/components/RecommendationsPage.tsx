@@ -5,12 +5,12 @@ import {
   Check,
   Clock,
   Columns3,
-  EyeOff,
   Film,
   RefreshCw,
   SlidersHorizontal,
   Sparkles,
   Star,
+  ThumbsDown,
   Tv,
   Users,
   X,
@@ -270,7 +270,7 @@ export function RecommendationsPage({ user }: { user: UserProfile }) {
             to="/library?status=Less+Like+This"
             className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#11141D] px-3.5 py-2 text-xs font-semibold text-zinc-300 hover:border-rose-400/40 hover:text-rose-200"
           >
-            <EyeOff className="h-4 w-4" />
+            <ThumbsDown className="h-4 w-4" />
             Less Like This
           </Link>
           {compareItems.length >= 2 && (
@@ -625,7 +625,7 @@ export function RecommendationsPage({ user }: { user: UserProfile }) {
                     </div>
                   </div>
 
-                  <div className="mt-3 flex items-center justify-between gap-2">
+                  <div className="mt-3 flex items-center gap-1.5 pt-1">
                     <button
                       onClick={() => {
                         setCompareItems((prev) => prev.filter((x) => !(x.tmdb_id === card.tmdb_id && x.media_type === card.media_type)));
@@ -641,13 +641,14 @@ export function RecommendationsPage({ user }: { user: UserProfile }) {
                         });
                       }}
                       title={`Less like "${card.title}" — hide and steer Picks away`}
-                      className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1 text-[10px] font-semibold text-zinc-400 transition hover:border-rose-400/40 hover:text-rose-300"
+                      aria-label={`Less like ${card.title}`}
+                      className="inline-flex shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/[0.04] p-1.5 text-zinc-400 transition hover:border-rose-400/40 hover:bg-rose-500/15 hover:text-rose-300"
                     >
-                      <EyeOff className="h-3 w-3" /> Less Like This
+                      <ThumbsDown className="h-3.5 w-3.5" />
                     </button>
                     <button
                       onClick={() => toggleCompare(card)}
-                      className={`rounded-lg px-2 py-1 text-[10px] font-semibold transition ${
+                      className={`shrink-0 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition ${
                         isCompared
                           ? "bg-sky-400 text-zinc-950"
                           : "border border-white/10 text-zinc-400 hover:text-white"
@@ -658,9 +659,9 @@ export function RecommendationsPage({ user }: { user: UserProfile }) {
                     {!card.in_watchlist && (
                       <button
                         onClick={() => void quickWatchlist(card)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[10px] font-semibold text-zinc-200 hover:border-amber-400/40"
+                        className="ml-auto inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1.5 text-[11px] font-semibold text-zinc-200 transition hover:border-amber-400/40 hover:text-amber-300"
                       >
-                        <BookmarkPlus className="h-3 w-3 text-amber-400" /> Watchlist
+                        <BookmarkPlus className="h-3.5 w-3.5 text-amber-400" /> Watchlist
                       </button>
                     )}
                   </div>
