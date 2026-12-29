@@ -16,6 +16,7 @@
 3. **Permanent, Portable User Data:** User profiles, libraries, episode logs, lists, scrobble tokens, and hidden titles live in `/data/config/tracktv.db`, strictly decoupled from disposable re-fetchable caches in `/data/cache/cache.db` and `/data/cache/image_cache/`.
 4. **SD Card/SSD Wear & Clean Mounts:** Mount `./data/config:/data/config` (critical backup volume) separately from `./data/cache:/data/cache` (disposable cache + rolling backups), and mount `/tmp` as `tmpfs` (`64m`, `noexec,nosuid`).
 5. **Secret Hygiene:** Never commit, log, or expose `.env` secrets, `TMDB_API_KEY`, `SECRET_KEY`, `ca.key`, `server.key`, or personal IPs/hostnames.
+6. **Local-Only Frontend Assets & Fonts:** Never load fonts, scripts, or UI assets from external CDNs (no Google Fonts, no external JS/CSS CDNs). All fonts (`@fontsource/plus-jakarta-sans`, `@fontsource/instrument-serif`, `@fontsource/jetbrains-mono`) and static assets must be self-hosted locally inside the Vite bundle for zero-leak privacy, LAN-only resilience, and offline PWA support.
 
 ---
 
@@ -29,6 +30,7 @@
   - Tests: `pytest==9.2.0`, `pytest-asyncio==1.5.0`
 - **Frontend (`frontend/package.json`, Node 22 / Vite 6):**
   - `react@^19.1.0`, `react-dom@^19.1.0`, `react-router-dom@^7.5.3`, `lucide-react@^0.577.0`
+  - `@fontsource/plus-jakarta-sans`, `@fontsource/instrument-serif`, `@fontsource/jetbrains-mono` (self-hosted local fonts)
   - `typescript@^5.8.3`, `vite@^6.3.5`, `tailwindcss@^4.1.4`, `@tailwindcss/vite@^4.1.4`
 - **SQLite Pragmas (`backend/app/db/session.py` & `backend/alembic/env.py`):**
   - `PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA cache_size=-16000; PRAGMA temp_store=MEMORY;`
