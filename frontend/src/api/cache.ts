@@ -7,6 +7,24 @@ const DB_NAME = "tracktv-swr-v2";
 const STORE_CACHE = "responses";
 const STORE_QUEUE = "offline_queue";
 const MAX_MEM_ENTRIES = 120;
+const SWR_SCHEMA_VER = "3";
+
+try {
+  if (typeof localStorage !== "undefined" && localStorage.getItem("tracktv_swr_ver") !== SWR_SCHEMA_VER) {
+    localStorage.setItem("tracktv_swr_ver", SWR_SCHEMA_VER);
+    if (typeof indexedDB !== "undefined") {
+      const req = indexedDB.open(DB_NAME, 1);
+      req.onsuccess = () => {
+        const db = req.result;
+        if (db.objectStoreNames.contains(STORE_CACHE)) {
+          db.transaction(STORE_CACHE, "readwrite").objectStore(STORE_CACHE).clear();
+        }
+      };
+    }
+  }
+} catch {
+  // ignore storage errors
+}
 
 interface CacheRecord<T = unknown> {
   key: string;

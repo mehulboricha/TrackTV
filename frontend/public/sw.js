@@ -1,4 +1,4 @@
-const CACHE_NAME = "tracktv-pwa-v5";
+const CACHE_NAME = "tracktv-pwa-v6";
 const MAX_CACHE_ENTRIES = 400;
 const SHELL_URLS = ["/", "/manifest.webmanifest", "/logo.png", "/apple-touch-icon.png", "/icons/favicon-32.png", "/icons/icon-192.png"];
 

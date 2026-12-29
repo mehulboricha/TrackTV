@@ -1121,7 +1121,7 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
                 </button>
               </div>
 
-              <div className="flex gap-3.5 overflow-x-auto pb-2 snap-x">
+              <div className="flex gap-3.5 overflow-x-auto pb-2 snap-x touch-pan-x">
                 {filteredCredits.slice(0, 30).map((c) => {
                   const avatar = imageProxyUrl(c.profile_path, "w185");
                   const hasShared = c.shared_titles.length > 0;
@@ -1208,50 +1208,52 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
                         </button>
                       </div>
                     </div>
-                    <div className="grid grid-cols-2 gap-3 overflow-y-auto p-5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-                      {modalCredits.map((c) => {
-                        const avatar = imageProxyUrl(c.profile_path, "w185");
-                        const hasShared = c.shared_titles.length > 0;
-                        return (
-                          <button
-                            key={`modal-${c.key}`}
-                            onClick={() => {
-                              setAllCreditsOpen(false);
-                              setActivePersonId(c.id);
-                            }}
-                            className={`group flex flex-col overflow-hidden rounded-2xl border text-left transition ${
-                              hasShared
-                                ? "border-amber-400/50 bg-amber-500/[0.06]"
-                                : "border-white/[0.07] bg-[#090A0F] hover:border-white/25"
-                            }`}
-                          >
-                            <div className="relative aspect-[3/4] w-full overflow-hidden bg-zinc-900">
-                              {avatar ? (
-                                <img
-                                  src={avatar}
-                                  alt={c.name}
-                                  loading="lazy"
-                                  decoding="async"
-                                  className="h-full w-full object-cover"
-                                />
-                              ) : (
-                                <div className="flex h-full w-full items-center justify-center text-zinc-600">
-                                  <User className="h-7 w-7" />
-                                </div>
-                              )}
-                              <span className="absolute right-1.5 top-1.5 rounded bg-black/70 px-1.5 py-0.5 font-mono-tech text-[9px] uppercase text-zinc-300">
-                                {c.kind}
-                              </span>
-                            </div>
-                            <div className="p-2.5">
-                              <div className="truncate text-xs font-semibold text-white group-hover:text-amber-300">
-                                {c.name}
+                    <div className="min-h-0 flex-1 overflow-y-auto p-5">
+                      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+                        {modalCredits.map((c) => {
+                          const avatar = imageProxyUrl(c.profile_path, "w185");
+                          const hasShared = c.shared_titles.length > 0;
+                          return (
+                            <button
+                              key={`modal-${c.key}`}
+                              onClick={() => {
+                                setAllCreditsOpen(false);
+                                setActivePersonId(c.id);
+                              }}
+                              className={`group flex flex-col overflow-hidden rounded-2xl border text-left transition ${
+                                hasShared
+                                  ? "border-amber-400/50 bg-amber-500/[0.06]"
+                                  : "border-white/[0.07] bg-[#090A0F] hover:border-white/25"
+                              }`}
+                            >
+                              <div className="relative aspect-[3/4] w-full overflow-hidden bg-zinc-900">
+                                {avatar ? (
+                                  <img
+                                    src={avatar}
+                                    alt={c.name}
+                                    loading="lazy"
+                                    decoding="async"
+                                    className="h-full w-full object-cover"
+                                  />
+                                ) : (
+                                  <div className="flex h-full w-full items-center justify-center text-zinc-600">
+                                    <User className="h-7 w-7" />
+                                  </div>
+                                )}
+                                <span className="absolute right-1.5 top-1.5 rounded bg-black/70 px-1.5 py-0.5 font-mono-tech text-[9px] uppercase text-zinc-300">
+                                  {c.kind}
+                                </span>
                               </div>
-                              <div className="truncate text-[11px] text-zinc-400">{c.role}</div>
-                            </div>
-                          </button>
-                        );
-                      })}
+                              <div className="p-2.5">
+                                <div className="truncate text-xs font-semibold text-white group-hover:text-amber-300">
+                                  {c.name}
+                                </div>
+                                <div className="truncate text-[11px] text-zinc-400">{c.role}</div>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
                   </div>
                 </div>
