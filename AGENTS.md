@@ -41,7 +41,7 @@
 ```text
 tracktv/
 ├── .dockerignore, .editorconfig, .env.example, .gitattributes, .gitignore
-├── CHANGELOG.md, CODE_OF_CONDUCT.md, CONTRIBUTING.md, LICENSE, README.md, SECURITY.md
+├── CONTRIBUTING.md, LICENSE, README.md, SECURITY.md
 ├── AGENTS.md
 ├── Dockerfile                     # Multi-stage: node:22-alpine + gzip -> python:3.12-slim non-root 1000:1000
 ├── docker-compose.yml             # Local build; ports 4567 & 4568; /data/config, /data/cache, /tmp tmpfs
@@ -50,10 +50,9 @@ tracktv/
 │   ├── dependabot.yml
 │   ├── ISSUE_TEMPLATE/ (bug_report.yml, feature_request.yml, config.yml)
 │   ├── PULL_REQUEST_TEMPLATE.md
-│   ├── release.yml
 │   └── workflows/
 │       ├── ci.yml                 # Backend ruff/pytest, frontend tsc/build, Docker smoke check
-│       └── release.yml            # Multi-arch (linux/arm64, linux/amd64) GHCR publish + safe OCI prune
+│       └── release.yml            # Multi-arch (linux/arm64, linux/amd64) GHCR publish (`main` -> `:latest`/`:edge`) + safe OCI prune
 ├── backend/
 │   ├── alembic.ini, pytest.ini, requirements.txt
 │   ├── alembic/
@@ -167,7 +166,8 @@ tracktv/
 - **Health Check:** `curl -sf http://127.0.0.1:4567/api/health`
 - **Backend Tests inside Container:**
   `docker cp backend/tests tracktv:/app/_tmp_tests && docker exec -e PYTHONPATH=/app tracktv python -m pytest /app/_tmp_tests -q`
-- **GHCR Multi-Arch Prune Rule (`.github/workflows/release.yml`):** In a multi-arch OCI index, only the top-level index has tags (`latest`, `edge`, `v*.*.*`); per-architecture child manifests (`linux/arm64`, `linux/amd64`) are untagged. Any GHCR prune script **must** resolve `.manifests[]?.digest` for every retained tag via `docker buildx imagetools inspect --raw`, abort if empty, preserve both tagged indexes and all referenced child digests, and verify every tag + `@sha256:...` child post-prune.
+- **GHCR Multi-Arch Prune Rule (`.github/workflows/release.yml`):** In a multi-arch OCI index, only the top-level index has tags (`latest`, `edge`); per-architecture child manifests (`linux/arm64`, `linux/amd64`) are untagged. Any GHCR prune script **must** resolve `.manifests[]?.digest` for every retained tag via `docker buildx imagetools inspect --raw`, abort if empty, preserve both tagged indexes and all referenced child digests, and verify every tag + `@sha256:...` child post-prune.
+- **Lean Public Repo Policy:** Keep the repository lean—no GitHub Releases, no Git tags, no tag rulesets, no artificial starter issues, and no boilerplate `CODE_OF_CONDUCT.md` / `CHANGELOG.md` / `.github/release.yml` files.
 
 ---
 
@@ -196,4 +196,4 @@ tracktv/
 
 - **Status:** TrackTV **v2.0.0** is feature-complete, running in single-container Docker (`4567` HTTP / `4568` HTTPS), verified (`13 passed` in `test_v2_features.py`, live `/api/health` ok), and synced with `origin/main` (including mobile Up Next layout polish, instant Home Up Next hydration, episode auto-scroll, and root `apple-touch-icon` PWA fix).
 - **Pending:** None.
-- **Public Repo & Screenshots:** Polished `README.md`, YAML issue forms, `.github/release.yml`, OCI Dockerfile labels, CI `permissions`/`concurrency`, synthetic demo screenshots (`docs/screenshots/`), and `docs/assets/social-preview.png` (`1280×640`).
+- **Public Repo & Screenshots:** Lean public repo (`README.md`, YAML issue forms, OCI Dockerfile labels, CI `permissions`/`concurrency`, synthetic demo screenshots in `docs/screenshots/`, and `docs/assets/social-preview.png`).

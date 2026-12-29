@@ -6,6 +6,7 @@ import {
   BookOpen,
   Check,
   CheckCheck,
+  ChevronDown,
   Clock,
   ExternalLink,
   Eye,
@@ -15,6 +16,7 @@ import {
   ListPlus,
   Play,
   RotateCcw,
+  Search,
   Server,
   Sparkles,
   Star,
@@ -105,6 +107,10 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
   const [priorWatchPrompt, setPriorWatchPrompt] = useState<PriorWatchPrompt | null>(null);
   const [applyingPriorWatch, setApplyingPriorWatch] = useState(false);
   const [trailerKey, setTrailerKey] = useState<string | null>(null);
+  const [xrefOpen, setXrefOpen] = useState(false);
+  const [creditsFilter, setCreditsFilter] = useState<"all" | "cast" | "crew">("all");
+  const [allCreditsOpen, setAllCreditsOpen] = useState(false);
+  const [creditsSearch, setCreditsSearch] = useState("");
   const [arrStatus, setArrStatus] = useState<{ configured: boolean; provider: string | null }>({
     configured: false,
     provider: null,
@@ -141,6 +147,10 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
     setSelectedSeason(null);
     setProgress(null);
     setCollection(null);
+    setXrefOpen(false);
+    setCreditsFilter("all");
+    setAllCreditsOpen(false);
+    setCreditsSearch("");
 
     const progressPromise =
       validType === "tv" ? api.showProgress(tmdbId).catch(() => null) : Promise.resolve(null);
@@ -1003,83 +1013,252 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
           </div>
         </div>
 
-        {/* Cast Cross-Reference Highlight Banner */}
+        {/* Cast Cross-Reference Highlight Banner (Collapsed by default) */}
         {castWithOverlaps.length > 0 && (
-          <div className="rounded-2xl border border-amber-400/30 bg-gradient-to-r from-amber-500/[0.1] to-transparent p-5">
-            <div className="flex items-center gap-2 text-sm font-semibold text-amber-300">
-              <Sparkles className="h-4 w-4" />
-              Where Have I Seen Them? ({castWithOverlaps.length} library connections)
-            </div>
-            <div className="mt-3 flex flex-wrap gap-2.5">
-              {castWithOverlaps.map((member) => (
-                <button
-                  key={`xref-${member.id}`}
-                  onClick={() => setActivePersonId(member.id)}
-                  className="flex items-center gap-2 rounded-xl border border-amber-400/25 bg-[#11141D] px-3 py-2 text-left text-xs transition hover:border-amber-400/60"
-                >
-                  <span className="font-semibold text-white">{member.name}</span>
-                  <span className="text-zinc-400">→</span>
-                  <span className="text-amber-300">
-                    {member.shared_titles.map((s) => `${s.title} (${s.status})`).join(", ")}
-                  </span>
-                </button>
-              ))}
-            </div>
+          <div className="rounded-2xl border border-amber-400/30 bg-gradient-to-r from-amber-500/[0.08] to-transparent">
+            <button
+              type="button"
+              onClick={() => setXrefOpen((o) => !o)}
+              className="flex w-full items-center justify-between gap-3 px-5 py-3.5 text-left"
+            >
+              <span className="flex items-center gap-2 text-sm font-semibold text-amber-300">
+                <Sparkles className="h-4 w-4 shrink-0" />
+                Where Have I Seen Them? ({castWithOverlaps.length} library connection{castWithOverlaps.length === 1 ? "" : "s"})
+              </span>
+              <ChevronDown
+                className={`h-4 w-4 shrink-0 text-amber-300 transition-transform ${xrefOpen ? "rotate-180" : ""}`}
+              />
+            </button>
+            {xrefOpen && (
+              <div className="flex flex-wrap gap-2.5 border-t border-amber-400/15 px-5 pb-4 pt-3">
+                {castWithOverlaps.map((member) => (
+                  <button
+                    key={`xref-${member.id}`}
+                    onClick={() => setActivePersonId(member.id)}
+                    className="flex items-center gap-2 rounded-xl border border-amber-400/25 bg-[#11141D] px-3 py-2 text-left text-xs transition hover:border-amber-400/60"
+                  >
+                    <span className="font-semibold text-white">{member.name}</span>
+                    <span className="text-zinc-400">→</span>
+                    <span className="text-amber-300">
+                      {member.shared_titles.map((s) => `${s.title} (${s.status})`).join(", ")}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
-        {/* Top Cast Grid */}
-        {detail.cast.length > 0 && (
-          <section>
-            <div className="mb-4 flex items-center justify-between">
-              <h2 className="text-lg font-semibold text-white">Cast & Cross-Reference</h2>
-              <span className="text-xs text-zinc-400">Click any person to inspect full filmography</span>
-            </div>
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3.5">
-              {detail.cast.slice(0, 12).map((c) => {
-                const avatar = imageProxyUrl(c.profile_path, "w185");
-                const hasShared = c.shared_titles.length > 0;
-                return (
-                  <button
-                    key={c.id}
-                    onClick={() => setActivePersonId(c.id)}
-                    className={`group flex flex-col overflow-hidden rounded-2xl border text-left transition hover:-translate-y-0.5 ${
-                      hasShared
-                        ? "border-amber-400/50 bg-amber-500/[0.06]"
-                        : "border-white/[0.07] bg-[#11141D] hover:border-white/20"
-                    }`}
-                  >
-                    <div className="relative aspect-[3/4] w-full overflow-hidden bg-zinc-900">
-                      {avatar ? (
-                        <img
-                          src={avatar}
-                          alt={c.name}
-                          loading="lazy"
-                          className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
-                        />
-                      ) : (
-                        <div className="flex h-full w-full items-center justify-center text-zinc-600">
-                          <User className="h-8 w-8" />
-                        </div>
-                      )}
-                      {hasShared && (
-                        <div className="absolute bottom-2 left-2 right-2 rounded-lg bg-amber-400/95 px-2 py-0.5 text-[10px] font-bold text-zinc-950 truncate">
-                          Also in {c.shared_titles[0].title}
-                        </div>
-                      )}
-                    </div>
-                    <div className="p-2.5">
-                      <div className="truncate text-xs font-semibold text-white group-hover:text-amber-300">
-                        {c.name}
+        {/* Cast & Crew Single Horizontal Scrollable Row */}
+        {(detail.cast.length > 0 || detail.crew.length > 0) && (() => {
+          const allCredits = [
+            ...detail.cast.map((c) => ({
+              key: `cast-${c.id}-${c.order}`,
+              id: c.id,
+              name: c.name,
+              role: c.character || "Cast",
+              profile_path: c.profile_path,
+              shared_titles: c.shared_titles,
+              kind: "cast" as const,
+            })),
+            ...detail.crew.map((c, idx) => ({
+              key: `crew-${c.id}-${c.job}-${idx}`,
+              id: c.id,
+              name: c.name,
+              role: c.job || c.department || "Crew",
+              profile_path: c.profile_path,
+              shared_titles: c.shared_titles,
+              kind: "crew" as const,
+            })),
+          ];
+          const filteredCredits =
+            creditsFilter === "all"
+              ? allCredits
+              : allCredits.filter((x) => x.kind === creditsFilter);
+          const modalCredits = creditsSearch.trim()
+            ? filteredCredits.filter(
+                (x) =>
+                  x.name.toLowerCase().includes(creditsSearch.trim().toLowerCase()) ||
+                  x.role.toLowerCase().includes(creditsSearch.trim().toLowerCase())
+              )
+            : filteredCredits;
+
+          return (
+            <section>
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex items-center gap-3">
+                  <h2 className="text-lg font-semibold text-white">Cast &amp; Crew</h2>
+                  <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-[#11141D] p-1 text-xs">
+                    {[
+                      { id: "all", label: `All (${allCredits.length})` },
+                      { id: "cast", label: `Cast (${detail.cast.length})` },
+                      { id: "crew", label: `Crew (${detail.crew.length})` },
+                    ].map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setCreditsFilter(tab.id as "all" | "cast" | "crew")}
+                        className={`rounded-lg px-2.5 py-1 font-semibold transition ${
+                          creditsFilter === tab.id
+                            ? "bg-amber-400 text-zinc-950"
+                            : "text-zinc-400 hover:text-white"
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreditsSearch("");
+                    setAllCreditsOpen(true);
+                  }}
+                  className="rounded-xl border border-white/10 bg-[#11141D] px-3 py-1.5 text-xs font-semibold text-amber-300 transition hover:border-amber-400/40"
+                >
+                  View All ({filteredCredits.length})
+                </button>
+              </div>
+
+              <div className="flex gap-3.5 overflow-x-auto pb-2 snap-x">
+                {filteredCredits.slice(0, 30).map((c) => {
+                  const avatar = imageProxyUrl(c.profile_path, "w185");
+                  const hasShared = c.shared_titles.length > 0;
+                  return (
+                    <button
+                      key={c.key}
+                      onClick={() => setActivePersonId(c.id)}
+                      className={`group w-32 sm:w-36 shrink-0 snap-start flex flex-col overflow-hidden rounded-2xl border text-left transition hover:-translate-y-0.5 ${
+                        hasShared
+                          ? "border-amber-400/50 bg-amber-500/[0.06]"
+                          : "border-white/[0.07] bg-[#11141D] hover:border-white/20"
+                      }`}
+                    >
+                      <div className="relative aspect-[3/4] w-full overflow-hidden bg-zinc-900">
+                        {avatar ? (
+                          <img
+                            src={avatar}
+                            alt={c.name}
+                            loading="lazy"
+                            decoding="async"
+                            className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                          />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center text-zinc-600">
+                            <User className="h-8 w-8" />
+                          </div>
+                        )}
+                        <span className="absolute right-1.5 top-1.5 rounded bg-black/70 px-1.5 py-0.5 font-mono-tech text-[9px] uppercase text-zinc-300">
+                          {c.kind}
+                        </span>
+                        {hasShared && (
+                          <div className="absolute bottom-2 left-2 right-2 rounded-lg bg-amber-400/95 px-2 py-0.5 text-[10px] font-bold text-zinc-950 truncate">
+                            Also in {c.shared_titles[0].title}
+                          </div>
+                        )}
                       </div>
-                      {c.character && <div className="truncate text-[11px] text-zinc-400">{c.character}</div>}
+                      <div className="p-2.5">
+                        <div className="truncate text-xs font-semibold text-white group-hover:text-amber-300">
+                          {c.name}
+                        </div>
+                        <div className="truncate text-[11px] text-zinc-400">{c.role}</div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* View All Cast & Crew Modal */}
+              {allCreditsOpen && (
+                <div
+                  className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+                  onClick={() => setAllCreditsOpen(false)}
+                >
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="flex max-h-[85vh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl border border-white/10 bg-[#11141D] shadow-2xl"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 p-5">
+                      <div>
+                        <h3 className="text-lg font-bold text-white">
+                          Full Cast &amp; Crew · {detail.title}
+                        </h3>
+                        <p className="text-xs text-zinc-400">
+                          {modalCredits.length} people shown
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <div className="relative">
+                          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+                          <input
+                            type="text"
+                            value={creditsSearch}
+                            onChange={(e) => setCreditsSearch(e.target.value)}
+                            placeholder="Filter name or role..."
+                            className="rounded-xl border border-white/10 bg-[#090A0F] py-1.5 pl-8 pr-3 text-xs text-white focus:border-amber-400/60 focus:outline-none"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setAllCreditsOpen(false)}
+                          className="rounded-xl border border-white/10 p-1.5 text-zinc-400 hover:text-white"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      </div>
                     </div>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-        )}
+                    <div className="grid grid-cols-2 gap-3 overflow-y-auto p-5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+                      {modalCredits.map((c) => {
+                        const avatar = imageProxyUrl(c.profile_path, "w185");
+                        const hasShared = c.shared_titles.length > 0;
+                        return (
+                          <button
+                            key={`modal-${c.key}`}
+                            onClick={() => {
+                              setAllCreditsOpen(false);
+                              setActivePersonId(c.id);
+                            }}
+                            className={`group flex flex-col overflow-hidden rounded-2xl border text-left transition ${
+                              hasShared
+                                ? "border-amber-400/50 bg-amber-500/[0.06]"
+                                : "border-white/[0.07] bg-[#090A0F] hover:border-white/25"
+                            }`}
+                          >
+                            <div className="relative aspect-[3/4] w-full overflow-hidden bg-zinc-900">
+                              {avatar ? (
+                                <img
+                                  src={avatar}
+                                  alt={c.name}
+                                  loading="lazy"
+                                  decoding="async"
+                                  className="h-full w-full object-cover"
+                                />
+                              ) : (
+                                <div className="flex h-full w-full items-center justify-center text-zinc-600">
+                                  <User className="h-7 w-7" />
+                                </div>
+                              )}
+                              <span className="absolute right-1.5 top-1.5 rounded bg-black/70 px-1.5 py-0.5 font-mono-tech text-[9px] uppercase text-zinc-300">
+                                {c.kind}
+                              </span>
+                            </div>
+                            <div className="p-2.5">
+                              <div className="truncate text-xs font-semibold text-white group-hover:text-amber-300">
+                                {c.name}
+                              </div>
+                              <div className="truncate text-[11px] text-zinc-400">{c.role}</div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </section>
+          );
+        })()}
 
         {/* Seasons & Episodes Explorer with Watch Controls & Spoiler Shield */}
         {detail.media_type === "tv" && detail.seasons.length > 0 && (

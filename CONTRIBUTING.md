@@ -50,4 +50,4 @@ npm run dev
 - Keep the production footprint lean for **Raspberry Pi 4 (`linux/arm64`)** — single-container, single Uvicorn worker, no heavy ML binary wheels, and no separate Node SSR server.
 - Never commit `.env`, `data/`, SQLite databases, or private keys (`*.key`, `*.pem`, `*.crt`).
 - Preserve the `<= 175-day` TMDB metadata and image cache TTL cap.
-- For UI changes, attach before/after screenshots (Desktop `1440×900` and Mobile `390×844`) and update `AGENTS.md` / `CHANGELOG.md` as appropriate.
+- For UI changes, attach before/after screenshots (Desktop `1440×900` and Mobile `390×844`) and update `AGENTS.md` as appropriate.

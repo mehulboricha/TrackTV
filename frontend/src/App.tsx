@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { Eye, RefreshCw, Undo2, WifiOff } from "lucide-react";
 import { api, flushOfflineMutations, UserProfile } from "./api/client";
-import { listOfflineMutations, requestPersistentStorage, updateAppBadge } from "./api/cache";
+import { clearAllClientCache, listOfflineMutations, requestPersistentStorage, triggerHaptic, updateAppBadge } from "./api/cache";
 import { HomePage } from "./components/HomePage";
 import { LoginPage } from "./components/LoginPage";
 import { Navbar } from "./components/Navbar";
@@ -37,6 +37,10 @@ export function App() {
   const [browserOffline, setBrowserOffline] = useState(!navigator.onLine);
   const [queuedCount, setQueuedCount] = useState(0);
   const [checkingConn, setCheckingConn] = useState(false);
+  const [pullDistance, setPullDistance] = useState(0);
+  const [pullRefreshing, setPullRefreshing] = useState(false);
+  const [refreshNonce, setRefreshNonce] = useState(0);
+  const pullStartYRef = useRef<number | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -71,6 +75,67 @@ export function App() {
       window.removeEventListener("offline", onOffline);
     };
   }, []);
+
+  // Swipe-down pull-to-refresh for mobile / installed PWA
+  useEffect(() => {
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1 || window.scrollY > 0 || pullRefreshing) {
+        pullStartYRef.current = null;
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (target?.closest("input, textarea, select")) {
+        pullStartYRef.current = null;
+        return;
+      }
+      pullStartYRef.current = e.touches[0].clientY;
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (pullStartYRef.current === null || e.touches.length !== 1) return;
+      if (window.scrollY > 0) {
+        pullStartYRef.current = null;
+        setPullDistance(0);
+        return;
+      }
+      const delta = e.touches[0].clientY - pullStartYRef.current;
+      if (delta > 8) {
+        setPullDistance(Math.min(110, delta * 0.45));
+      } else {
+        setPullDistance(0);
+      }
+    };
+
+    const onTouchEnd = () => {
+      if (pullStartYRef.current === null) return;
+      pullStartYRef.current = null;
+      setPullDistance((current) => {
+        if (current >= 68 && !pullRefreshing) {
+          setPullRefreshing(true);
+          triggerHaptic(12);
+          void clearAllClientCache()
+            .then(() => {
+              setRefreshNonce((n) => n + 1);
+              api.connectivity().then((c) => setWanOffline(c.local_mode)).catch(() => {});
+              api.upNext().then((q) => updateAppBadge(q.items.filter((i) => !i.is_upcoming).length)).catch(() => {});
+            })
+            .finally(() => {
+              window.setTimeout(() => setPullRefreshing(false), 350);
+            });
+        }
+        return 0;
+      });
+    };
+
+    window.addEventListener("touchstart", onTouchStart, { passive: true });
+    window.addEventListener("touchmove", onTouchMove, { passive: true });
+    window.addEventListener("touchend", onTouchEnd, { passive: true });
+    return () => {
+      window.removeEventListener("touchstart", onTouchStart);
+      window.removeEventListener("touchmove", onTouchMove);
+      window.removeEventListener("touchend", onTouchEnd);
+    };
+  }, [pullRefreshing]);
 
   useEffect(() => {
     if (!user) return;
@@ -252,7 +317,15 @@ export function App() {
             </div>
           </div>
         )}
-        <main className="flex-1 pb-20 lg:pb-8">
+        {(pullDistance > 12 || pullRefreshing) && (
+          <div className="pointer-events-none fixed left-1/2 top-16 z-50 -translate-x-1/2 pt-[env(safe-area-inset-top)]">
+            <div className="inline-flex items-center gap-2 rounded-full border border-amber-400/40 bg-[#11141D]/95 px-3.5 py-1.5 text-xs font-semibold text-amber-300 shadow-lg">
+              <RefreshCw className={`h-3.5 w-3.5 ${pullRefreshing || pullDistance >= 68 ? "animate-spin" : ""}`} />
+              {pullRefreshing ? "Refreshing..." : pullDistance >= 68 ? "Release to refresh" : "Pull to refresh"}
+            </div>
+          </div>
+        )}
+        <main key={refreshNonce} className="flex-1 pb-20 lg:pb-8">
           <Suspense
             fallback={
               <div className="flex min-h-[50vh] items-center justify-center">

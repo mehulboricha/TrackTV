@@ -206,4 +206,4 @@ Contributions are welcome! Check [CONTRIBUTING.md](CONTRIBUTING.md) for the code
 
 - **TMDB:** This product uses the TMDB API but is not endorsed or certified by TMDB. Artwork and metadata are provided by [The Movie Database (TMDB)](https://www.themoviedb.org/).
 - **IMDb:** Ratings dataset courtesy of [IMDb Non-Commercial Datasets](https://developer.imdb.com/non-commercial-datasets/).
-- **License:** [MIT](LICENSE) — see [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) and [CHANGELOG.md](CHANGELOG.md).
+- **License:** [MIT](LICENSE) — see [SECURITY.md](SECURITY.md) and [CONTRIBUTING.md](CONTRIBUTING.md).

@@ -566,14 +566,33 @@ class MediaService:
         payload: dict[str, Any] = json.loads(row.payload_json)
         lib_map = await self._library_status_map(db, user_id)
 
-        # Credits + Cast Cross-Reference
+        # Credits + Cast Cross-Reference (return full cast & crew; prioritize key crew jobs first)
         credits_block = payload.get("credits") or {}
-        raw_cast = (credits_block.get("cast") or [])[:24]
-        raw_crew = [
-            c
-            for c in (credits_block.get("crew") or [])
-            if c.get("job") in ("Director", "Creator", "Showrunner", "Executive Producer", "Writer")
-        ][:12]
+        raw_cast = list(credits_block.get("cast") or [])
+        priority_jobs = {
+            "Director": 0,
+            "Creator": 1,
+            "Showrunner": 2,
+            "Executive Producer": 3,
+            "Writer": 4,
+            "Screenplay": 5,
+            "Producer": 6,
+            "Original Music Composer": 7,
+            "Director of Photography": 8,
+        }
+        seen_crew: set[tuple[int, str]] = set()
+        raw_crew: list[dict[str, Any]] = []
+        for c in credits_block.get("crew") or []:
+            pid = c.get("id")
+            if not pid:
+                continue
+            job = str(c.get("job") or "")
+            ck = (int(pid), job)
+            if ck in seen_crew:
+                continue
+            seen_crew.add(ck)
+            raw_crew.append(c)
+        raw_crew.sort(key=lambda c: (priority_jobs.get(str(c.get("job") or ""), 99), str(c.get("name") or "")))
 
         cast_ids = {int(c["id"]) for c in raw_cast if c.get("id")}
         crew_ids = {int(c["id"]) for c in raw_crew if c.get("id")}
