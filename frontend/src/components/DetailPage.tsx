@@ -244,6 +244,15 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
     return () => window.clearTimeout(timer);
   }, [validType, tmdbId, loadingSeason, seasonData, searchParams]);
 
+  useEffect(() => {
+    if (!allCreditsOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setAllCreditsOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [allCreditsOpen]);
+
   const upsertTitleMeta = useCallback(
     async (patch: {
       status?: LibraryStatus;
@@ -1172,6 +1181,8 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
               {/* View All Cast & Crew Modal */}
               {allCreditsOpen && (
                 <div
+                  role="dialog"
+                  aria-modal="true"
                   className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
                   onClick={() => setAllCreditsOpen(false)}
                 >
@@ -1180,13 +1191,35 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
                     className="flex max-h-[85vh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl border border-white/10 bg-[#11141D] shadow-2xl"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 p-5">
-                      <div>
-                        <h3 className="text-lg font-bold text-white">
-                          Full Cast &amp; Crew · {detail.title}
-                        </h3>
-                        <p className="text-xs text-zinc-400">
-                          {modalCredits.length} people shown
-                        </p>
+                      <div className="flex flex-wrap items-center gap-3">
+                        <div>
+                          <h3 className="text-lg font-bold text-white">
+                            Full Cast &amp; Crew · {detail.title}
+                          </h3>
+                          <p className="text-xs text-zinc-400">
+                            {modalCredits.length} people shown
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-[#090A0F] p-1 text-xs">
+                          {[
+                            { id: "all", label: `All (${allCredits.length})` },
+                            { id: "cast", label: `Cast (${detail.cast.length})` },
+                            { id: "crew", label: `Crew (${detail.crew.length})` },
+                          ].map((tab) => (
+                            <button
+                              key={`modal-tab-${tab.id}`}
+                              type="button"
+                              onClick={() => setCreditsFilter(tab.id as "all" | "cast" | "crew")}
+                              className={`rounded-lg px-2 py-1 font-semibold transition ${
+                                creditsFilter === tab.id
+                                  ? "bg-amber-400 text-zinc-950"
+                                  : "text-zinc-400 hover:text-white"
+                              }`}
+                            >
+                              {tab.label}
+                            </button>
+                          ))}
+                        </div>
                       </div>
                       <div className="flex items-center gap-2">
                         <div className="relative">

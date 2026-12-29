@@ -9,23 +9,6 @@ const STORE_QUEUE = "offline_queue";
 const MAX_MEM_ENTRIES = 120;
 const SWR_SCHEMA_VER = "3";
 
-try {
-  if (typeof localStorage !== "undefined" && localStorage.getItem("tracktv_swr_ver") !== SWR_SCHEMA_VER) {
-    localStorage.setItem("tracktv_swr_ver", SWR_SCHEMA_VER);
-    if (typeof indexedDB !== "undefined") {
-      const req = indexedDB.open(DB_NAME, 1);
-      req.onsuccess = () => {
-        const db = req.result;
-        if (db.objectStoreNames.contains(STORE_CACHE)) {
-          db.transaction(STORE_CACHE, "readwrite").objectStore(STORE_CACHE).clear();
-        }
-      };
-    }
-  }
-} catch {
-  // ignore storage errors
-}
-
 interface CacheRecord<T = unknown> {
   key: string;
   data: T;
@@ -61,7 +44,24 @@ function openDB(): Promise<IDBDatabase> {
         db.createObjectStore(STORE_QUEUE, { keyPath: "id", autoIncrement: true });
       }
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      const db = req.result;
+      try {
+        if (typeof localStorage !== "undefined" && localStorage.getItem("tracktv_swr_ver") !== SWR_SCHEMA_VER) {
+          localStorage.setItem("tracktv_swr_ver", SWR_SCHEMA_VER);
+          if (db.objectStoreNames.contains(STORE_CACHE)) {
+            const tx = db.transaction(STORE_CACHE, "readwrite");
+            tx.objectStore(STORE_CACHE).clear();
+            tx.oncomplete = () => resolve(db);
+            tx.onerror = () => resolve(db);
+            return;
+          }
+        }
+      } catch {
+        // ignore storage errors
+      }
+      resolve(db);
+    };
     req.onerror = () => reject(req.error);
   });
   return dbPromise;

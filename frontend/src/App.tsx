@@ -41,6 +41,7 @@ export function App() {
   const [pullRefreshing, setPullRefreshing] = useState(false);
   const [refreshNonce, setRefreshNonce] = useState(0);
   const pullStartYRef = useRef<number | null>(null);
+  const pullStartXRef = useRef<number | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -81,26 +82,46 @@ export function App() {
     const onTouchStart = (e: TouchEvent) => {
       if (e.touches.length !== 1 || window.scrollY > 0 || pullRefreshing) {
         pullStartYRef.current = null;
+        pullStartXRef.current = null;
         return;
       }
       const target = e.target as HTMLElement | null;
-      if (target?.closest("input, textarea, select")) {
+      if (target?.closest('input, textarea, select, [role="dialog"], .fixed.inset-0')) {
         pullStartYRef.current = null;
+        pullStartXRef.current = null;
         return;
       }
+      let cur = target;
+      while (cur && cur !== document.body) {
+        if (cur.scrollTop > 0) {
+          pullStartYRef.current = null;
+          pullStartXRef.current = null;
+          return;
+        }
+        cur = cur.parentElement;
+      }
       pullStartYRef.current = e.touches[0].clientY;
+      pullStartXRef.current = e.touches[0].clientX;
     };
 
     const onTouchMove = (e: TouchEvent) => {
-      if (pullStartYRef.current === null || e.touches.length !== 1) return;
+      if (pullStartYRef.current === null || pullStartXRef.current === null || e.touches.length !== 1) return;
       if (window.scrollY > 0) {
         pullStartYRef.current = null;
+        pullStartXRef.current = null;
         setPullDistance(0);
         return;
       }
-      const delta = e.touches[0].clientY - pullStartYRef.current;
-      if (delta > 8) {
-        setPullDistance(Math.min(110, delta * 0.45));
+      const deltaY = e.touches[0].clientY - pullStartYRef.current;
+      const deltaX = e.touches[0].clientX - pullStartXRef.current;
+      if (Math.abs(deltaX) > Math.abs(deltaY)) {
+        pullStartYRef.current = null;
+        pullStartXRef.current = null;
+        setPullDistance(0);
+        return;
+      }
+      if (deltaY > 8) {
+        setPullDistance(Math.min(110, deltaY * 0.45));
       } else {
         setPullDistance(0);
       }
@@ -109,6 +130,7 @@ export function App() {
     const onTouchEnd = () => {
       if (pullStartYRef.current === null) return;
       pullStartYRef.current = null;
+      pullStartXRef.current = null;
       setPullDistance((current) => {
         if (current >= 68 && !pullRefreshing) {
           setPullRefreshing(true);
