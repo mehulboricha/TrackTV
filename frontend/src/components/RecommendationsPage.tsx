@@ -267,11 +267,11 @@ export function RecommendationsPage({ user }: { user: UserProfile }) {
             </button>
           )}
           <Link
-            to="/hidden"
+            to="/library?status=Less+Like+This"
             className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#11141D] px-3.5 py-2 text-xs font-semibold text-zinc-300 hover:border-rose-400/40 hover:text-rose-200"
           >
             <EyeOff className="h-4 w-4" />
-            Hidden Picks
+            Less Like This
           </Link>
           {compareItems.length >= 2 && (
             <button
@@ -635,15 +635,15 @@ export function RecommendationsPage({ user }: { user: UserProfile }) {
                           title: card.title,
                           poster_path: card.poster_path,
                         }).then(() => {
-                          setToast(`Hidden "${card.title}" — it won't show in Discover or Picks again`);
+                          setToast(`Marked "${card.title}" as Less Like This — steering Picks away`);
                           window.setTimeout(() => setToast(null), 2600);
                           loadRecommendations();
                         });
                       }}
-                      title={`Hide "${card.title}" from Discover and Picks`}
+                      title={`Less like "${card.title}" — hide and steer Picks away`}
                       className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1 text-[10px] font-semibold text-zinc-400 transition hover:border-rose-400/40 hover:text-rose-300"
                     >
-                      <EyeOff className="h-3 w-3" /> Hide
+                      <EyeOff className="h-3 w-3" /> Less Like This
                     </button>
                     <button
                       onClick={() => toggleCompare(card)}

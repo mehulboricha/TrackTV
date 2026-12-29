@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { EyeOff, Loader2 } from "lucide-react";
+import { Loader2, ThumbsDown } from "lucide-react";
 import { api, MediaType } from "../api/client";
 
 interface HideButtonProps {
@@ -44,8 +44,8 @@ export function HideButton({
           }}
           className="inline-flex items-center gap-1 rounded-md bg-rose-500/90 px-2 py-1 text-[10px] font-bold text-white hover:bg-rose-400"
         >
-          {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <EyeOff className="h-3 w-3" />}
-          Hide
+          {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <ThumbsDown className="h-3 w-3" />}
+          Less Like This
         </button>
         <button
           type="button"
@@ -65,7 +65,7 @@ export function HideButton({
   return (
     <button
       type="button"
-      title={`Hide "${title}" from Discover and Picks`}
+      title={`Less like "${title}" — hide and steer Picks away`}
       onClick={(e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -73,7 +73,7 @@ export function HideButton({
       }}
       className={`inline-flex items-center justify-center rounded-lg bg-black/70 p-1.5 text-zinc-300 transition hover:bg-rose-500/80 hover:text-white ${className}`}
     >
-      <EyeOff className="h-3.5 w-3.5" />
+      <ThumbsDown className="h-3.5 w-3.5" />
     </button>
   );
 }

@@ -269,7 +269,7 @@ class RecommendationService:
                 for tok, val in feats.items():
                     neg_vec[tok] += val * abs(weight)
 
-        # Soft negative weight (-0.25x) for permanently hidden titles
+        # Strong negative weight (-1.0x) for "Less Like This" dismissed titles
         for hkey in hidden_set:
             if hkey in library_keys:
                 continue
@@ -279,7 +279,7 @@ class RecommendationService:
             feats, lbls = _extract_feature_weights(hkey[1], payload)  # type: ignore[arg-type]
             feature_labels.update(lbls)
             for tok, val in feats.items():
-                neg_vec[tok] += val * 0.25
+                neg_vec[tok] += val * 1.0
 
         seed_titles.sort(key=lambda x: x[0], reverse=True)
 

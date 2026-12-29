@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { AlertTriangle, Check, Clock, EyeOff, Film, Flame, Play, RefreshCw, Sparkles, Star, Tv } from "lucide-react";
+import { AlertTriangle, Check, Clock, Film, Flame, Play, RefreshCw, Sparkles, Star, Tv } from "lucide-react";
 import { api, imageProxyUrl, MediaSummary, UpNextItem, UpNextQueueResponse, UserProfile } from "../api/client";
 import { getIdbCached, getMemCached } from "../api/cache";
 import { MediaCard, MediaCardSkeleton } from "./MediaCard";
@@ -326,7 +326,7 @@ export function HomePage({ user }: HomePageProps) {
                 className="ring-1 ring-white/15"
               />
               <span className="inline-flex items-center gap-1 text-[11px] text-zinc-400">
-                <EyeOff className="h-3 w-3" /> Not interested? Hide this
+                Not your vibe? Less like this
               </span>
             </div>
           </div>

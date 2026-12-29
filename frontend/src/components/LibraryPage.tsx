@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Bookmark, Dices, Film, Trash2, Tv } from "lucide-react";
-import { api, imageProxyUrl, LibraryEntry } from "../api/client";
+import { Bookmark, Dices, Film, RotateCcw, Trash2, Tv } from "lucide-react";
+import { api, HiddenTitle, imageProxyUrl, LibraryEntry } from "../api/client";
 import { WatchlistWheelModal } from "./WatchlistWheelModal";
 
-const FILTERS = ["All", "Watching", "Plan to Watch", "On Hold", "Completed", "Dropped"];
+const FILTERS = ["All", "Watching", "Plan to Watch", "On Hold", "Completed", "Dropped", "Less Like This"];
 
 function parseLibraryFilter(raw: string | null): string {
   return raw && FILTERS.includes(raw) ? raw : "All";
@@ -14,6 +14,7 @@ export function LibraryPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const filter = parseLibraryFilter(searchParams.get("status"));
   const [entries, setEntries] = useState<LibraryEntry[]>([]);
+  const [lessLikeThis, setLessLikeThis] = useState<HiddenTitle[]>([]);
   const [loading, setLoading] = useState(true);
   const [wheelOpen, setWheelOpen] = useState(false);
 
@@ -29,10 +30,14 @@ export function LibraryPage() {
 
   const load = () => {
     setLoading(true);
-    api
-      .library()
-      .then(setEntries)
-      .catch(() => {})
+    Promise.all([
+      api.library().catch(() => [] as LibraryEntry[]),
+      api.hiddenTitles().catch(() => [] as HiddenTitle[]),
+    ])
+      .then(([lib, hidden]) => {
+        setEntries(lib);
+        setLessLikeThis(hidden);
+      })
       .finally(() => setLoading(false));
   };
 
@@ -46,6 +51,13 @@ export function LibraryPage() {
   const handleRemove = async (e: LibraryEntry) => {
     await api.removeLibrary(e.media_type, e.tmdb_id);
     setEntries((prev) => prev.filter((item) => item.id !== e.id));
+  };
+
+  const handleUndoLessLikeThis = async (item: HiddenTitle) => {
+    await api.unhideTitle(item.media_type, item.tmdb_id);
+    setLessLikeThis((prev) =>
+      prev.filter((x) => !(x.media_type === item.media_type && x.tmdb_id === item.tmdb_id))
+    );
   };
 
   return (
@@ -84,7 +96,11 @@ export function LibraryPage() {
             }`}
           >
             {f}
-            {f === "All" ? ` (${entries.length})` : ` (${entries.filter((e) => e.status === f).length})`}
+            {f === "All"
+              ? ` (${entries.length})`
+              : f === "Less Like This"
+                ? ` (${lessLikeThis.length})`
+                : ` (${entries.filter((e) => e.status === f).length})`}
           </button>
         ))}
       </div>
@@ -95,6 +111,52 @@ export function LibraryPage() {
             <div key={idx} className="aspect-[2/3] rounded-2xl skeleton-shimmer" />
           ))}
         </div>
+      ) : filter === "Less Like This" ? (
+        lessLikeThis.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-white/10 bg-[#11141D]/60 p-12 text-center text-sm text-zinc-400">
+            No titles marked as <strong>Less Like This</strong> yet.
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
+            {lessLikeThis.map((item) => {
+              const poster = imageProxyUrl(item.poster_path, "w342");
+              return (
+                <div
+                  key={`${item.media_type}-${item.tmdb_id}`}
+                  className="group relative flex flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#11141D]"
+                >
+                  <Link to={`/${item.media_type}/${item.tmdb_id}`} className="relative aspect-[2/3] bg-zinc-900">
+                    {poster ? (
+                      <img src={poster} alt={item.title} decoding="async" className="h-full w-full object-cover" loading="lazy" />
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center text-zinc-600">
+                        {item.media_type === "tv" ? <Tv className="h-8 w-8" /> : <Film className="h-8 w-8" />}
+                      </div>
+                    )}
+                    <span className="absolute left-2 top-2 rounded-md bg-rose-500/90 px-2 py-0.5 text-[10px] font-bold text-white">
+                      Less Like This
+                    </span>
+                  </Link>
+                  <div className="flex items-center justify-between gap-2 p-3">
+                    <Link
+                      to={`/${item.media_type}/${item.tmdb_id}`}
+                      className="truncate text-sm font-semibold text-white hover:text-amber-300"
+                    >
+                      {item.title}
+                    </Link>
+                    <button
+                      onClick={() => void handleUndoLessLikeThis(item)}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-white/10 px-2 py-1 text-[10px] font-semibold text-zinc-300 transition hover:border-emerald-400/40 hover:text-emerald-300"
+                      title={`Undo Less Like This for ${item.title}`}
+                    >
+                      <RotateCcw className="h-3 w-3" /> Undo
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )
       ) : filtered.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-white/10 bg-[#11141D]/60 p-12 text-center text-sm text-zinc-400">
           No titles in this status yet. Open any movie or show and press{" "}

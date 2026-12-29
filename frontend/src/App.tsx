@@ -13,7 +13,6 @@ const AdminPage = lazy(() => import("./components/AdminPage").then((m) => ({ def
 const CacheStatsPage = lazy(() => import("./components/CacheStatsPage").then((m) => ({ default: m.CacheStatsPage })));
 const CalendarPage = lazy(() => import("./components/CalendarPage").then((m) => ({ default: m.CalendarPage })));
 const DetailPage = lazy(() => import("./components/DetailPage").then((m) => ({ default: m.DetailPage })));
-const HiddenPage = lazy(() => import("./components/HiddenPage").then((m) => ({ default: m.HiddenPage })));
 const ImporterPage = lazy(() => import("./components/ImporterPage").then((m) => ({ default: m.ImporterPage })));
 const IntegrationsPage = lazy(() => import("./components/IntegrationsPage").then((m) => ({ default: m.IntegrationsPage })));
 const LibraryPage = lazy(() => import("./components/LibraryPage").then((m) => ({ default: m.LibraryPage })));
@@ -364,7 +363,7 @@ export function App() {
             <Route path="/library" element={<LibraryPage />} />
             <Route path="/lists" element={<ListsPage />} />
             <Route path="/lists/:listId" element={<ListsPage />} />
-            <Route path="/hidden" element={<HiddenPage />} />
+            <Route path="/hidden" element={<Navigate to="/library?status=Less+Like+This" replace />} />
             <Route path="/calendar" element={<CalendarPage />} />
             <Route path="/stats" element={<StatsPage />} />
             <Route path="/picks" element={<RecommendationsPage user={user} />} />

@@ -13,7 +13,6 @@ import {
   Eye,
   EyeOff,
   Film,
-  HeartOff,
   Globe,
   Keyboard,
   ListPlus,
@@ -520,13 +519,6 @@ export function Navbar({
                     Media Servers (Plex/Jellyfin)
                   </Link>
                   <Link
-                    to="/hidden"
-                    className="flex items-center gap-2 rounded-xl px-3 py-2 text-xs text-zinc-200 hover:bg-white/[0.06]"
-                  >
-                    <HeartOff className="h-3.5 w-3.5 text-rose-400" />
-                    Hidden Titles
-                  </Link>
-                  <Link
                     to="/profile"
                     className="flex items-center gap-2 rounded-xl px-3 py-2 text-xs text-zinc-200 hover:bg-white/[0.06]"
                   >
@@ -598,10 +590,6 @@ export function Navbar({
               <Link to="/library" className={navLinkClass("/library")}>
                 <Bookmark className="h-3.5 w-3.5" />
                 Library
-              </Link>
-              <Link to="/hidden" className={navLinkClass("/hidden")}>
-                <HeartOff className="h-3.5 w-3.5" />
-                Hidden
               </Link>
 
               <span className="mx-2 h-4 w-px bg-white/10" aria-hidden="true" />
@@ -707,7 +695,6 @@ export function Navbar({
                 { to: "/stats", label: "Stats", icon: BarChart3 },
                 { to: "/import", label: "Import", icon: Upload },
                 { to: "/integrations", label: "Servers", icon: Server },
-                { to: "/hidden", label: "Hidden", icon: HeartOff },
                 { to: "/profile", label: "Profile", icon: UserIcon },
                 ...(user.role === "admin"
                   ? [
