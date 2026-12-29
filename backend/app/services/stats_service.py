@@ -130,23 +130,36 @@ def _compute_stats_sync(
     total_movie_watches = len(completed_movie_cycles) + len(extra_completed_movies)
     movie_minutes = 0
     activity_dates: dict[str, int] = {}
+    activity_reactions: dict[str, dict[str, int]] = {}
+    activity_titles: dict[str, list[str]] = {}
+
+    def _record_day(d_str: str, title: Optional[str] = None, reaction: Optional[str] = None) -> None:
+        activity_dates[d_str] = activity_dates.get(d_str, 0) + 1
+        if title:
+            bucket = activity_titles.setdefault(d_str, [])
+            if title not in bucket and len(bucket) < 3:
+                bucket.append(title)
+        if reaction:
+            rb = activity_reactions.setdefault(d_str, {})
+            rb[reaction] = rb.get(reaction, 0) + 1
 
     for c in completed_movie_cycles:
         payload = mc_map.get((c.tmdb_id, "movie")) or {}
         movie_minutes += int(payload.get("runtime") or 110)
         d_str = ensure_utc(c.completed_at).astimezone(tz).date().isoformat()
-        activity_dates[d_str] = activity_dates.get(d_str, 0) + 1
+        _record_day(d_str, payload.get("title") or payload.get("name"), None)
 
     for l in extra_completed_movies:
         payload = mc_map.get((l.tmdb_id, "movie")) or {}
         movie_minutes += int(payload.get("runtime") or 110)
         d_str = ensure_utc(l.updated_at).astimezone(tz).date().isoformat()
-        activity_dates[d_str] = activity_dates.get(d_str, 0) + 1
+        _record_day(d_str, l.title, l.reaction_tag)
 
     # Episode watch time & show binge counts
     episode_minutes = 0
     show_ep_counts: dict[int, int] = {}
     reaction_counts: dict[str, int] = {}
+    lib_title_map = {l.tmdb_id: l.title for l in libs}
 
     for e in filtered_logs:
         payload = mc_map.get((e.tmdb_id, "tv")) or {}
@@ -157,7 +170,8 @@ def _compute_stats_sync(
 
         if e.watched_at is not None:
             d_str = ensure_utc(e.watched_at).astimezone(tz).date().isoformat()
-            activity_dates[d_str] = activity_dates.get(d_str, 0) + 1
+            show_name = lib_title_map.get(e.tmdb_id) or payload.get("name") or payload.get("title")
+            _record_day(d_str, show_name, e.reaction_tag)
         if e.reaction_tag:
             reaction_counts[e.reaction_tag] = reaction_counts.get(e.reaction_tag, 0) + 1
 
@@ -204,7 +218,16 @@ def _compute_stats_sync(
     cur = start_hm
     while cur <= end_hm:
         d_iso = cur.isoformat()
-        heatmap.append(HeatmapDay(date=d_iso, count=activity_dates.get(d_iso, 0)))
+        r_map = activity_reactions.get(d_iso)
+        dom_reaction = max(r_map.items(), key=lambda kv: kv[1])[0] if r_map else None
+        heatmap.append(
+            HeatmapDay(
+                date=d_iso,
+                count=activity_dates.get(d_iso, 0),
+                dominant_reaction=dom_reaction,
+                titles=activity_titles.get(d_iso, []),
+            )
+        )
         cur += timedelta(days=1)
 
     active_date_objs = {date.fromisoformat(k) for k, v in activity_dates.items() if v > 0}

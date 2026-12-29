@@ -1,7 +1,7 @@
 import { FormEvent, useState } from "react";
 import { Sparkles, X } from "lucide-react";
 import { api, CastMember, EpisodeItem, EpisodeLog, REACTION_TAGS, ReactionTag } from "../api/client";
-import { useScrollLock, useSwipeToDismiss } from "../hooks/useScrollLock";
+import { useScrollLock, useSwipeToDismiss, useVisualViewportMaxHeight } from "../hooks/useScrollLock";
 import { StarRating } from "./StarRating";
 
 interface EpisodeJournalModalProps {
@@ -65,6 +65,7 @@ export function EpisodeJournalModal({
 
   useScrollLock(true);
   const swipeDismiss = useSwipeToDismiss(onClose);
+  const vpMaxHeight = useVisualViewportMaxHeight(true);
 
   return (
     <div
@@ -76,6 +77,7 @@ export function EpisodeJournalModal({
       <form
         onSubmit={handleSubmit}
         onClick={(e) => e.stopPropagation()}
+        style={vpMaxHeight ? { maxHeight: `${vpMaxHeight - 16}px` } : undefined}
         className="modal-scroll max-h-[90vh] w-full max-w-lg space-y-5 overflow-y-auto rounded-t-3xl sm:rounded-3xl border border-white/10 bg-[#11141D] p-5 sm:p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:pb-6 shadow-2xl"
       >
         <div

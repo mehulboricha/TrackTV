@@ -164,6 +164,30 @@ def parse_scrobble_payload(server_type: ServerType, payload: dict[str, Any]) -> 
             episode_number=e_num,
         )
 
+    if server_type == "generic":
+        ev = str(payload.get("action") or payload.get("event") or "stop").lower()
+        prog = float(payload.get("progress") or 0)
+        mtype_raw = str(payload.get("media_type") or "movie").lower()
+        mtype_g: Optional[MediaType] = "tv" if mtype_raw in ("tv", "episode", "show", "series") else "movie"
+        s_num = _parse_int(payload.get("season_number"))
+        e_num = _parse_int(payload.get("episode_number"))
+        if s_num is not None and e_num is not None:
+            mtype_g = "tv"
+        action_g: Literal["watch", "inventory_add", "ignore"] = (
+            "watch" if (ev in ("stop", "scrobble", "watched") or prog >= 90.0) else "ignore"
+        )
+        return ParsedScrobble(
+            event_name=f"generic.{ev}",
+            action=action_g,
+            media_type=mtype_g,
+            title=str(payload.get("title") or "Unknown"),
+            tmdb_id=_parse_int(payload.get("tmdb_id")),
+            imdb_id=payload.get("imdb_id"),
+            tvdb_id=_parse_int(payload.get("tvdb_id")),
+            season_number=s_num,
+            episode_number=e_num,
+        )
+
     # Emby
     event = str(payload.get("Event") or payload.get("NotificationType") or "")
     item = payload.get("Item") or {}

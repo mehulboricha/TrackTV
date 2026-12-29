@@ -468,6 +468,11 @@ export function UpNextPage({ user, onUserUpdated }: UpNextPageProps) {
                     <div className="mt-1.5 line-clamp-1 text-xs font-semibold text-zinc-200 group-hover:text-amber-300">
                       {w.title}
                     </div>
+                    {w.next_air_date && (
+                      <div className="mt-0.5 font-mono-tech text-[10px] text-sky-300">
+                        Next: {w.next_air_date}
+                      </div>
+                    )}
                     <div className="font-mono-tech text-[10px] text-sky-300">
                       {w.watched_count}/{w.total_episodes} · {w.status}
                     </div>

@@ -49,6 +49,7 @@ class EpisodeWatchRequest(BaseModel):
     reaction_tag: Optional[ReactionTag] = None
     favorite_character: Optional[str] = Field(default=None, max_length=120)
     notes: Optional[str] = None
+    watched_with_user_ids: list[int] = Field(default_factory=list)
 
     @field_validator("rating")
     @classmethod
@@ -106,6 +107,7 @@ class RewatchCycleResponse(BaseModel):
 class RewatchCompleteRequest(BaseModel):
     rating: Optional[float] = None
     notes: Optional[str] = None
+    watched_with_user_ids: list[int] = Field(default_factory=list)
 
     @field_validator("rating")
     @classmethod
@@ -160,6 +162,9 @@ class WaitingForSeasonItem(BaseModel):
     watched_count: int
     total_episodes: int
     status: str = "Returning Series"
+    next_air_date: Optional[str] = None
+    catch_up_eps_per_week: Optional[float] = None
+    catch_up_tight: bool = False
 
 
 class UpNextQueueResponse(BaseModel):
@@ -168,16 +173,30 @@ class UpNextQueueResponse(BaseModel):
     spoiler_shield: bool = True
 
 
+class SmartListRule(BaseModel):
+    media_type: Literal["all", "movie", "tv"] = "all"
+    statuses: list[str] = Field(default_factory=list)
+    genres: list[str] = Field(default_factory=list)
+    min_rating: Optional[float] = Field(default=None, ge=0.0, le=10.0)
+    year_min: Optional[int] = Field(default=None, ge=1900, le=2100)
+    year_max: Optional[int] = Field(default=None, ge=1900, le=2100)
+    max_runtime: Optional[int] = Field(default=None, ge=5, le=600)
+    added_within_days: Optional[int] = Field(default=None, ge=1, le=3650)
+    on_streaming: bool = False
+
+
 class CustomListCreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     description: Optional[str] = None
     is_shared: bool = False
+    rule: Optional[SmartListRule] = None
 
 
 class CustomListUpdateRequest(BaseModel):
     name: Optional[str] = Field(default=None, min_length=1, max_length=120)
     description: Optional[str] = None
     is_shared: Optional[bool] = None
+    rule: Optional[SmartListRule] = None
 
 
 class CustomListItemAddRequest(BaseModel):
@@ -203,6 +222,7 @@ class CustomListResponse(BaseModel):
     name: str
     description: Optional[str] = None
     is_shared: bool = False
+    rule: Optional[SmartListRule] = None
     owner_username: Optional[str] = None
     item_count: int = 0
     preview_posters: list[str] = Field(default_factory=list)
@@ -214,6 +234,31 @@ class CustomListDetailResponse(BaseModel):
     name: str
     description: Optional[str] = None
     is_shared: bool = False
+    rule: Optional[SmartListRule] = None
     owner_username: Optional[str] = None
     created_at: datetime
     items: list[CustomListItemView] = Field(default_factory=list)
+
+
+class HouseholdNudgeCreateRequest(BaseModel):
+    recipient_id: int = Field(ge=1)
+    tmdb_id: int
+    media_type: MediaType
+    title: str = Field(min_length=1, max_length=255)
+    poster_path: Optional[str] = None
+    is_mystery: bool = False
+    note: Optional[str] = Field(default=None, max_length=280)
+
+
+class HouseholdNudgeResponse(BaseModel):
+    id: int
+    sender_id: int
+    sender_name: str
+    tmdb_id: int
+    media_type: MediaType
+    title: str
+    poster_path: Optional[str] = None
+    is_mystery: bool = False
+    note: Optional[str] = None
+    seen: bool = False
+    created_at: datetime

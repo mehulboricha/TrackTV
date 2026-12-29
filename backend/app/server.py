@@ -4,7 +4,7 @@ import logging
 import os
 import uvicorn
 
-from app.config import get_settings
+from app.config import detect_runtime_profile, get_settings
 from app.main import app
 
 logger = logging.getLogger(__name__)
@@ -64,7 +64,8 @@ class HttpsManager:
 
 async def serve_dual_port() -> None:
     loop = asyncio.get_running_loop()
-    worker_pool = ThreadPoolExecutor(max_workers=6, thread_name_prefix="tracktv-worker")
+    profile = detect_runtime_profile()
+    worker_pool = ThreadPoolExecutor(max_workers=profile["worker_threads"], thread_name_prefix="tracktv-worker")
     loop.set_default_executor(worker_pool)
 
     settings = get_settings()

@@ -988,3 +988,71 @@ class RecommendationService:
             taste_summary=prof_a["summary"],
             partner_display_name=partner.display_name,
         )
+
+    async def get_starter_deck(
+        self,
+        db: AsyncSession,
+        cache_db: AsyncSession,
+        user_id: int,
+        limit: int = 12,
+    ) -> list[dict[str, Any]]:
+        """Return a diverse 10-12 item deck from local media_cache to bootstrap new profiles."""
+        lib_keys = {
+            (int(r[0]), str(r[1]))
+            for r in (
+                await db.execute(
+                    select(UserLibrary.tmdb_id, UserLibrary.media_type).where(UserLibrary.user_id == user_id)
+                )
+            ).all()
+        }
+        hidden_keys = await self._hidden_keys(db, {user_id})
+        pool = await self._get_compact_candidates(cache_db)
+
+        candidates: list[tuple[float, int, str, dict[str, Any]]] = []
+        for (tid, mtype), payload in pool.items():
+            if (tid, mtype) in lib_keys or (tid, mtype) in hidden_keys:
+                continue
+            if not payload.get("poster_path"):
+                continue
+            pop = float(payload.get("popularity") or 0.0)
+            va = float(payload.get("vote_average") or 0.0)
+            score = (va / 10.0) * 0.55 + min(1.0, math.log1p(pop) / 6.0) * 0.45
+            candidates.append((score, tid, mtype, payload))
+
+        candidates.sort(key=lambda x: x[0], reverse=True)
+        movies = [c for c in candidates if c[2] == "movie"]
+        shows = [c for c in candidates if c[2] == "tv"]
+        deck: list[dict[str, Any]] = []
+        mi = si = 0
+        while len(deck) < limit and (mi < len(movies) or si < len(shows)):
+            if si < len(shows):
+                _, tid, mtype, p = shows[si]
+                si += 1
+                rel = p.get("first_air_date") or ""
+                deck.append(
+                    {
+                        "tmdb_id": tid,
+                        "media_type": mtype,
+                        "title": p.get("name") or p.get("title") or f"TMDB #{tid}",
+                        "poster_path": p.get("poster_path"),
+                        "year": rel[:4] if len(rel) >= 4 else None,
+                        "vote_average": round(float(p.get("vote_average") or 0.0), 1),
+                    }
+                )
+            if len(deck) >= limit:
+                break
+            if mi < len(movies):
+                _, tid, mtype, p = movies[mi]
+                mi += 1
+                rel = p.get("release_date") or ""
+                deck.append(
+                    {
+                        "tmdb_id": tid,
+                        "media_type": mtype,
+                        "title": p.get("title") or p.get("name") or f"TMDB #{tid}",
+                        "poster_path": p.get("poster_path"),
+                        "year": rel[:4] if len(rel) >= 4 else None,
+                        "vote_average": round(float(p.get("vote_average") or 0.0), 1),
+                    }
+                )
+        return deck

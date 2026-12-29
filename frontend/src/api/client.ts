@@ -208,6 +208,7 @@ export interface WaitingForSeasonItem {
   watched_count: number;
   total_episodes: number;
   status: string;
+  next_air_date?: string | null;
 }
 
 export interface UpNextQueueResponse {
@@ -227,15 +228,51 @@ export interface HiddenTitle {
   hidden_at: string;
 }
 
+export interface SmartListRule {
+  media_type: "all" | "movie" | "tv";
+  statuses: string[];
+  genres: string[];
+  min_rating?: number | null;
+  year_min?: number | null;
+  year_max?: number | null;
+  max_runtime?: number | null;
+  added_within_days?: number | null;
+  on_streaming: boolean;
+}
+
 export interface CustomList {
   id: number;
   name: string;
   description: string | null;
   is_shared?: boolean;
+  rule?: SmartListRule | null;
   owner_username?: string | null;
   item_count: number;
   preview_posters: string[];
   created_at: string;
+}
+
+export interface HouseholdNudge {
+  id: number;
+  sender_id: number;
+  sender_name: string;
+  tmdb_id: number;
+  media_type: MediaType;
+  title: string;
+  poster_path: string | null;
+  is_mystery: boolean;
+  note: string | null;
+  seen: boolean;
+  created_at: string;
+}
+
+export interface StarterDeckItem {
+  tmdb_id: number;
+  media_type: MediaType;
+  title: string;
+  poster_path: string | null;
+  year: string | null;
+  vote_average: number;
 }
 
 export interface CustomListItemView {
@@ -256,6 +293,7 @@ export interface CustomListDetail {
   name: string;
   description: string | null;
   is_shared?: boolean;
+  rule?: SmartListRule | null;
   owner_username?: string | null;
   created_at: string;
   items: CustomListItemView[];
@@ -531,6 +569,8 @@ export interface StatsBreakdownItem {
 export interface HeatmapDay {
   date: string;
   count: number;
+  dominant_reaction?: string | null;
+  titles?: string[];
 }
 
 export interface YearlyWrappedSummary {
@@ -631,7 +671,7 @@ export interface IntegrationsConfigView {
   has_ai_key: boolean;
 }
 
-export type ServerType = "jellyfin" | "plex" | "emby";
+export type ServerType = "jellyfin" | "plex" | "emby" | "generic";
 
 export interface MediaServerToken {
   id: number;
@@ -881,6 +921,7 @@ export const api = {
     reaction_tag?: ReactionTag;
     favorite_character?: string;
     notes?: string;
+    watched_with_user_ids?: number[];
   }) => queueableMutate<ShowProgressResponse>("/api/tracking/episodes/watch", "POST", body),
   unwatchEpisode: (tmdbId: number, seasonNumber: number, episodeNumber: number) =>
     mutatingFetch<ShowProgressResponse>(
@@ -929,11 +970,33 @@ export const api = {
     apiFetch<RewatchCycle[]>(`/api/tracking/rewatch/${mediaType}/${tmdbId}`),
   startRewatch: (mediaType: MediaType, tmdbId: number) =>
     mutatingFetch<RewatchCycle[]>(`/api/tracking/rewatch/${mediaType}/${tmdbId}/start`, { method: "POST" }),
-  completeRewatch: (mediaType: MediaType, tmdbId: number, body: { rating?: number; notes?: string } = {}) =>
+  completeRewatch: (
+    mediaType: MediaType,
+    tmdbId: number,
+    body: { rating?: number; notes?: string; watched_with_user_ids?: number[] } = {}
+  ) =>
     mutatingFetch<RewatchCycle[]>(`/api/tracking/rewatch/${mediaType}/${tmdbId}/complete`, {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  householdNudges: () => apiFetch<HouseholdNudge[]>("/api/household/nudges"),
+  createHouseholdNudge: (body: {
+    recipient_id: number;
+    tmdb_id: number;
+    media_type: MediaType;
+    title: string;
+    poster_path?: string | null;
+    is_mystery?: boolean;
+    note?: string;
+  }) => apiFetch<HouseholdNudge>("/api/household/nudges", { method: "POST", body: JSON.stringify(body) }),
+  dismissHouseholdNudge: (nudgeId: number) =>
+    apiFetch<void>(`/api/household/nudges/${nudgeId}/dismiss`, { method: "POST" }),
+  streamingArrivals: () =>
+    cachedGet<Array<{ tmdb_id: number; media_type: MediaType; providers: string[] }>>(
+      "/api/library/streaming-arrivals",
+      300_000
+    ),
+  starterDeck: () => apiFetch<StarterDeckItem[]>("/api/recommendations/starter-deck"),
 
   hiddenTitles: () => apiFetch<HiddenTitle[]>("/api/hidden"),
   hideTitle: (body: { tmdb_id: number; media_type: MediaType; title: string; poster_path?: string | null }) =>
@@ -942,10 +1005,13 @@ export const api = {
     mutatingFetch<void>(`/api/hidden/${mediaType}/${tmdbId}`, { method: "DELETE" }),
 
   lists: () => cachedGet<CustomList[]>("/api/lists", 180_000),
-  createList: (body: { name: string; description?: string; is_shared?: boolean }) =>
+  createList: (body: { name: string; description?: string; is_shared?: boolean; rule?: SmartListRule | null }) =>
     mutatingFetch<CustomList>("/api/lists", { method: "POST", body: JSON.stringify(body) }, "/api/lists"),
   getList: (listId: number) => apiFetch<CustomListDetail>(`/api/lists/${listId}`),
-  updateList: (listId: number, body: { name?: string; description?: string; is_shared?: boolean }) =>
+  updateList: (
+    listId: number,
+    body: { name?: string; description?: string; is_shared?: boolean; rule?: SmartListRule | null }
+  ) =>
     mutatingFetch<CustomList>(`/api/lists/${listId}`, { method: "PATCH", body: JSON.stringify(body) }, "/api/lists"),
   deleteList: (listId: number) =>
     mutatingFetch<void>(`/api/lists/${listId}`, { method: "DELETE" }, "/api/lists"),

@@ -16,6 +16,7 @@ export function LibraryPage() {
   const filter = parseLibraryFilter(searchParams.get("status"));
   const [entries, setEntries] = useState<LibraryEntry[]>(() => getMemCached<LibraryEntry[]>("/api/library") ?? []);
   const [lessLikeThis, setLessLikeThis] = useState<HiddenTitle[]>([]);
+  const [arrivalsMap, setArrivalsMap] = useState<Record<string, string[]>>({});
   const [loading, setLoading] = useState(() => getMemCached<LibraryEntry[]>("/api/library") === null);
   const [wheelOpen, setWheelOpen] = useState(false);
 
@@ -44,6 +45,14 @@ export function LibraryPage() {
 
   useEffect(() => {
     load();
+    api
+      .streamingArrivals()
+      .then((rows) => {
+        const m: Record<string, string[]> = {};
+        for (const r of rows) m[`${r.media_type}:${r.tmdb_id}`] = r.providers;
+        setArrivalsMap(m);
+      })
+      .catch(() => {});
   }, []);
 
   const filtered = filter === "All" ? entries : entries.filter((e) => e.status === filter);
@@ -183,6 +192,14 @@ export function LibraryPage() {
                   <span className="absolute left-2 top-2 rounded-md bg-amber-400/90 px-2 py-0.5 text-[10px] font-bold text-zinc-950">
                     {item.status}
                   </span>
+                  {item.status === "Plan to Watch" && arrivalsMap[`${item.media_type}:${item.tmdb_id}`] && (
+                    <span
+                      title={`Streaming on ${arrivalsMap[`${item.media_type}:${item.tmdb_id}`].join(", ")}`}
+                      className="absolute right-2 top-2 rounded-md bg-emerald-500/90 px-1.5 py-0.5 text-[10px] font-bold text-zinc-950"
+                    >
+                      Streaming
+                    </span>
+                  )}
                 </Link>
                 <div className="flex items-center justify-between gap-2 p-3">
                   <Link

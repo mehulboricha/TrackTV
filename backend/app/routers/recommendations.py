@@ -111,3 +111,16 @@ async def get_watch_together_blend(
     response.headers["ETag"] = etag
     response.headers["Cache-Control"] = "private, no-cache"
     return res
+
+
+@router.get("/starter-deck")
+async def get_starter_deck(
+    request: Request,
+    limit: int = Query(default=12, ge=4, le=20),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    cache_db: AsyncSession = Depends(get_cache_db),
+):
+    return await request.app.state.recommendation_service.get_starter_deck(
+        db=db, cache_db=cache_db, user_id=current_user.id, limit=limit
+    )

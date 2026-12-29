@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { TouchEvent as ReactTouchEvent } from "react";
 
 let activeLockCount = 0;
@@ -64,4 +64,29 @@ export function useSwipeToDismiss(onDismiss: () => void, thresholdPx = 64) {
       }
     },
   };
+}
+
+/**
+ * Tracks window.visualViewport height so iOS PWA bottom sheets stay above the virtual keyboard.
+ */
+export function useVisualViewportMaxHeight(active: boolean): number | null {
+  const [height, setHeight] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!active || typeof window === "undefined" || !window.visualViewport) {
+      setHeight(null);
+      return;
+    }
+    const vv = window.visualViewport;
+    const sync = () => setHeight(Math.round(vv.height));
+    sync();
+    vv.addEventListener("resize", sync);
+    vv.addEventListener("scroll", sync);
+    return () => {
+      vv.removeEventListener("resize", sync);
+      vv.removeEventListener("scroll", sync);
+    };
+  }, [active]);
+
+  return height;
 }

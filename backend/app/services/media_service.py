@@ -19,7 +19,7 @@ except ImportError:  # pragma: no cover
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.config import Settings
+from app.config import Settings, detect_runtime_profile
 from app.db.models import (
     HiddenTitle,
     ImdbRating,
@@ -253,6 +253,7 @@ class MediaService:
             weakref.WeakValueDictionary()
         )
         self._person_locks: weakref.WeakValueDictionary[int, asyncio.Lock] = weakref.WeakValueDictionary()
+        self._parsed_json_cap = detect_runtime_profile()["parsed_json_lru"]
         self._parsed_json_cache: OrderedDict[tuple[str, str], dict[str, Any]] = OrderedDict()
         self._title_credits_cache: OrderedDict[tuple[str, int, str], list[tuple[int, Optional[str]]]] = OrderedDict()
 
@@ -265,7 +266,7 @@ class MediaService:
             return hit
         parsed: dict[str, Any] = _fast_loads(raw_json)
         self._parsed_json_cache[k] = parsed
-        if len(self._parsed_json_cache) > 128:
+        if len(self._parsed_json_cache) > self._parsed_json_cap:
             self._parsed_json_cache.popitem(last=False)
         return parsed
 
@@ -1108,14 +1109,29 @@ class MediaService:
                 notice = "TMDB_API_KEY is not configured. Showing local FTS5 cached matches only."
             else:
                 try:
+                    q_clean = query.strip()
                     resp = await self.tmdb_client.get_json(
                         "/search/multi",
-                        params={"query": query.strip(), "page": page, "include_adult": "false"},
+                        params={"query": q_clean, "page": page, "include_adult": "false"},
                         use_search_cache=True,
                     )
+                    raw_results = (resp.data or {}).get("results") or []
+                    if not raw_results and page == 1:
+                        import re
+
+                        norm = re.sub(r"\s*[\(\[]?(?:19|20)\d{2}[\)\]]?\s*$", "", q_clean)
+                        norm = re.sub(r"\b(?:S\d{1,2}(?:E\d{1,3})?|Season\s+\d+)\b", "", norm, flags=re.IGNORECASE)
+                        norm = re.sub(r"[._]+", " ", norm).strip(" -:")
+                        if norm and norm.lower() != q_clean.lower():
+                            resp2 = await self.tmdb_client.get_json(
+                                "/search/multi",
+                                params={"query": norm, "page": 1, "include_adult": "false"},
+                                use_search_cache=True,
+                            )
+                            raw_results = (resp2.data or {}).get("results") or []
                     lib_map = await self._library_status_map(db, user_id)
                     local_keys = {(r.tmdb_id, r.media_type) for r in local_results}
-                    for item in (resp.data or {}).get("results") or []:
+                    for item in raw_results:
                         summary = _summarize_tmdb_item(item, library_map=lib_map, source="tmdb")
                         if summary and (summary.tmdb_id, summary.media_type) not in local_keys:
                             remote_results.append(summary)

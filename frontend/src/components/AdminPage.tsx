@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useState } from "react";
-import { useScrollLock } from "../hooks/useScrollLock";
+import { useScrollLock, useVisualViewportMaxHeight } from "../hooks/useScrollLock";
 import { Link, useNavigate } from "react-router-dom";
 import {
   AlertTriangle,
@@ -80,6 +80,7 @@ export function AdminPage({ currentUser, onUserUpdated, onImpersonated }: AdminP
   const [editing, setEditing] = useState<AdminUserSummary | null>(null);
 
   useScrollLock(Boolean(editing));
+  const vpMaxHeight = useVisualViewportMaxHeight(Boolean(editing));
   const [editUsername, setEditUsername] = useState("");
   const [editDisplayName, setEditDisplayName] = useState("");
   const [editRole, setEditRole] = useState<"member" | "admin">("member");
@@ -851,6 +852,7 @@ export function AdminPage({ currentUser, onUserUpdated, onImpersonated }: AdminP
           <form
             onSubmit={handleSaveEdit}
             onClick={(e) => e.stopPropagation()}
+            style={vpMaxHeight ? { maxHeight: `${vpMaxHeight - 24}px` } : undefined}
             className="modal-scroll max-h-[90vh] w-full max-w-md space-y-4 overflow-y-auto rounded-3xl border border-white/10 bg-[#11141D] p-6 shadow-2xl"
           >
             <div className="flex items-center justify-between border-b border-white/10 pb-3">

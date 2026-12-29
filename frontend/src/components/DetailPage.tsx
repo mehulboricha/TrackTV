@@ -115,6 +115,11 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
   useScrollLock(allCreditsOpen || Boolean(priorWatchPrompt) || Boolean(trailerKey));
   const creditsSwipeDismiss = useSwipeToDismiss(() => setAllCreditsOpen(false));
   const [creditsSearch, setCreditsSearch] = useState("");
+  const [nudgeOpen, setNudgeOpen] = useState(false);
+  const [nudgeProfiles, setNudgeProfiles] = useState<Array<{ id: number; display_name: string }>>([]);
+  const [nudgeRecipient, setNudgeRecipient] = useState<number>(0);
+  const [nudgeMystery, setNudgeMystery] = useState(false);
+  const [nudgeNote, setNudgeNote] = useState("");
   const [arrStatus, setArrStatus] = useState<{ configured: boolean; provider: string | null }>({
     configured: false,
     provider: null,
@@ -1014,7 +1019,26 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
                 placeholder="Private review or notes..."
                 className="w-full rounded-xl border border-white/10 bg-[#090A0F] px-3 py-2 text-xs text-white focus:border-amber-400/60 focus:outline-none"
               />
-              <div className="flex justify-end">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNudgeOpen((o) => !o);
+                    if (nudgeProfiles.length === 0) {
+                      api
+                        .profiles()
+                        .then((ps) => {
+                          const others = ps.filter((p) => p.id !== user.id);
+                          setNudgeProfiles(others);
+                          if (others[0]) setNudgeRecipient(others[0].id);
+                        })
+                        .catch(() => {});
+                    }
+                  }}
+                  className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] font-semibold text-zinc-300 hover:border-amber-400/40 hover:text-amber-300"
+                >
+                  Recommend to Housemate
+                </button>
                 <button
                   onClick={() => void upsertTitleMeta({ notes: notesDraft })}
                   className="rounded-lg bg-white/10 px-3 py-1 text-[11px] font-semibold text-zinc-200 hover:bg-white/20"
@@ -1022,6 +1046,68 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
                   Save Note
                 </button>
               </div>
+              {nudgeOpen && (
+                <div className="mt-2 space-y-2 rounded-xl border border-amber-400/25 bg-[#090A0F] p-3 text-xs">
+                  {nudgeProfiles.length === 0 ? (
+                    <span className="text-zinc-500">No other active household profiles found.</span>
+                  ) : (
+                    <>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <select
+                          value={nudgeRecipient}
+                          onChange={(e) => setNudgeRecipient(Number(e.target.value))}
+                          className="rounded-lg border border-white/10 bg-[#11141D] px-2 py-1 text-white"
+                        >
+                          {nudgeProfiles.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.display_name}
+                            </option>
+                          ))}
+                        </select>
+                        <label className="inline-flex items-center gap-1.5 text-zinc-300 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={nudgeMystery}
+                            onChange={(e) => setNudgeMystery(e.target.checked)}
+                            className="accent-amber-400"
+                          />
+                          Mystery sender
+                        </label>
+                      </div>
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          value={nudgeNote}
+                          onChange={(e) => setNudgeNote(e.target.value)}
+                          placeholder="Optional note (e.g. Watch tonight!)"
+                          className="w-full rounded-lg border border-white/10 bg-[#11141D] px-2.5 py-1 text-white"
+                        />
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (!nudgeRecipient || !detail) return;
+                            await api.createHouseholdNudge({
+                              recipient_id: nudgeRecipient,
+                              tmdb_id: detail.tmdb_id,
+                              media_type: detail.media_type,
+                              title: detail.title,
+                              poster_path: detail.poster_path,
+                              is_mystery: nudgeMystery,
+                              note: nudgeNote.trim() || undefined,
+                            });
+                            setNudgeOpen(false);
+                            setNudgeNote("");
+                            setToast("Sent to household member!");
+                          }}
+                          className="shrink-0 rounded-lg bg-amber-400 px-3 py-1 font-semibold text-zinc-950 hover:bg-amber-300"
+                        >
+                          Send
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -1380,6 +1466,37 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
               </div>
             ) : seasonData ? (
               <div className="mt-4 space-y-3">
+                {(() => {
+                  const rated = seasonData.episodes.filter((e) => e.vote_average > 0);
+                  if (rated.length < 2) return null;
+                  const maxV = Math.max(...rated.map((e) => e.vote_average), 10);
+                  const minV = Math.min(...rated.map((e) => e.vote_average), 0);
+                  const span = Math.max(1, maxV - minV);
+                  const peak = rated.reduce((a, b) => (b.vote_average > a.vote_average ? b : a));
+                  return (
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#090A0F] px-3 py-2 text-[11px]">
+                      <span className="text-zinc-400">
+                        Season Quality Curve · Peak:{" "}
+                        <span className="font-semibold text-amber-300">
+                          E{peak.episode_number} (★{peak.vote_average.toFixed(1)})
+                        </span>
+                      </span>
+                      <div className="flex items-end gap-1 h-6">
+                        {seasonData.episodes.map((ep) => {
+                          const h = ep.vote_average > 0 ? Math.max(20, Math.round(((ep.vote_average - minV) / span) * 100)) : 15;
+                          return (
+                            <div
+                              key={`spark-${ep.id}`}
+                              title={`E${ep.episode_number}: ${ep.vote_average > 0 ? ep.vote_average.toFixed(1) : "NR"}`}
+                              style={{ height: `${h}%` }}
+                              className={`w-1.5 rounded-t ${ep.id === peak.id ? "bg-amber-400" : "bg-sky-400/70"}`}
+                            />
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
                 {seasonData.episodes.map((ep) => {
                   const still = imageProxyUrl(ep.still_path, "w300");
                   const log = watchedMap.get(`${ep.season_number}-${ep.episode_number}`);

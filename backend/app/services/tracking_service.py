@@ -20,11 +20,13 @@ from app.db.models import (
     CustomList,
     CustomListItem,
     EpisodeLog,
+    HouseholdNudge,
     MediaCache,
     RewatchCycle,
     SeasonCache,
     User,
     UserLibrary,
+    WatchProvidersCache,
     ensure_utc,
     utcnow,
 )
@@ -39,11 +41,14 @@ from app.schemas.tracking import (
     EpisodeLogResponse,
     EpisodeLogUpdateRequest,
     EpisodeWatchRequest,
+    HouseholdNudgeCreateRequest,
+    HouseholdNudgeResponse,
     MarkUpToHereRequest,
     RewatchCompleteRequest,
     RewatchCycleResponse,
     SeasonProgressSummary,
     ShowProgressResponse,
+    SmartListRule,
     UpNextItem,
     UpNextQueueResponse,
     WaitingForSeasonItem,
@@ -379,6 +384,41 @@ class TrackingService:
 
         await db.flush()
         await self._reconcile_tv_completion(db, cache_db, lib)
+
+        # F4: Copy watch mark (never ratings/notes) to co-watching household members
+        co_ids = {int(uid) for uid in (req.watched_with_user_ids or []) if int(uid) != user_id}
+        if co_ids:
+            active_co = (
+                await db.execute(select(User.id).where(User.id.in_(co_ids), User.is_active.is_(True)))
+            ).scalars().all()
+            for co_uid in active_co:
+                co_lib = await self._get_or_create_library_entry(db, cache_db, co_uid, "tv", req.tmdb_id, default_status="Watching")
+                co_rw = co_lib.current_rewatch
+                co_existing = (
+                    await db.execute(
+                        select(EpisodeLog).where(
+                            EpisodeLog.user_id == co_uid,
+                            EpisodeLog.tmdb_id == req.tmdb_id,
+                            EpisodeLog.season_number == req.season_number,
+                            EpisodeLog.episode_number == req.episode_number,
+                            EpisodeLog.rewatch_number == co_rw,
+                        )
+                    )
+                ).scalar_one_or_none()
+                if co_existing is None:
+                    db.add(
+                        EpisodeLog(
+                            user_id=co_uid,
+                            tmdb_id=req.tmdb_id,
+                            season_number=req.season_number,
+                            episode_number=req.episode_number,
+                            watched_at=_resolve_watched_at(req.watched_at, req.undated),
+                            rewatch_number=co_rw,
+                        )
+                    )
+                await self._reconcile_tv_completion(db, cache_db, co_lib)
+                invalidate_user_cache(co_uid)
+
         await db.commit()
         invalidate_user_cache(user_id)
         return await self.get_show_progress(db, cache_db, user_id, req.tmdb_id)
@@ -625,6 +665,21 @@ class TrackingService:
         lib.status = "Completed"
         lib.rewatch_count = max(lib.rewatch_count, lib.current_rewatch)
         lib.updated_at = utcnow()
+
+        co_ids = {int(uid) for uid in (req.watched_with_user_ids or []) if int(uid) != user_id}
+        if co_ids and media_type == "movie":
+            active_co = (
+                await db.execute(select(User.id).where(User.id.in_(co_ids), User.is_active.is_(True)))
+            ).scalars().all()
+            for co_uid in active_co:
+                co_lib = await self._get_or_create_library_entry(db, cache_db, co_uid, "movie", tmdb_id, default_status="Completed")
+                co_cycle = await self._ensure_cycle(db, co_uid, "movie", tmdb_id, co_lib.current_rewatch)
+                co_cycle.completed_at = utcnow()
+                co_lib.status = "Completed"
+                co_lib.rewatch_count = max(co_lib.rewatch_count, co_lib.current_rewatch)
+                co_lib.updated_at = utcnow()
+                invalidate_user_cache(co_uid)
+
         await db.commit()
         invalidate_user_cache(user_id)
         return await self.list_cycles(db, user_id, media_type, tmdb_id)
@@ -822,6 +877,8 @@ class TrackingService:
             selected = next_aired or next_upcoming
             if selected is None:
                 if not show_ended:
+                    next_ep_meta = payload.get("next_episode_to_air")
+                    next_air = str(next_ep_meta["air_date"])[:10] if isinstance(next_ep_meta, dict) and next_ep_meta.get("air_date") else None
                     waiting_for_season.append(
                         WaitingForSeasonItem(
                             tmdb_id=lib.tmdb_id,
@@ -831,6 +888,7 @@ class TrackingService:
                             watched_count=watched_count,
                             total_episodes=len([1 for _, _, a in all_episodes if a]) or total_episodes,
                             status=str(payload.get("status") or "Returning Series"),
+                            next_air_date=next_air,
                         )
                     )
                 continue
@@ -896,6 +954,112 @@ class TrackingService:
     # CUSTOM LISTS
     # =========================================================================
 
+    async def _evaluate_smart_list(
+        self, db: AsyncSession, cache_db: AsyncSession, user_id: int, rule: SmartListRule, country: str = "IN"
+    ) -> list[CustomListItemView]:
+        libs = (
+            await db.execute(
+                select(UserLibrary).where(UserLibrary.user_id == user_id).order_by(UserLibrary.updated_at.desc())
+            )
+        ).scalars().all()
+        if not libs:
+            return []
+
+        tids = {l.tmdb_id for l in libs}
+        mc_rows = (
+            await cache_db.execute(select(MediaCache).where(MediaCache.tmdb_id.in_(tids)))
+        ).scalars().all()
+        mc_map: dict[tuple[int, str], dict] = {}
+        for r in mc_rows:
+            try:
+                mc_map[(r.tmdb_id, r.media_type)] = _fast_loads(r.payload_json)
+            except (json.JSONDecodeError, ValueError):
+                pass
+
+        wp_set: set[tuple[int, str]] = set()
+        if rule.on_streaming:
+            wp_rows = (
+                await cache_db.execute(select(WatchProvidersCache).where(WatchProvidersCache.tmdb_id.in_(tids)))
+            ).scalars().all()
+            for wp in wp_rows:
+                try:
+                    results = _fast_loads(wp.payload_json).get("results") or {}
+                    c_block = results.get(country.upper()) or results.get("US") or {}
+                    if c_block.get("flatrate") or c_block.get("free"):
+                        wp_set.add((wp.tmdb_id, wp.media_type))
+                except (json.JSONDecodeError, ValueError):
+                    pass
+
+        now_dt = utcnow()
+        genre_filters = {g.strip().lower() for g in rule.genres if g.strip()}
+        status_filters = set(rule.statuses)
+        views: list[CustomListItemView] = []
+
+        for idx, lib in enumerate(libs):
+            if rule.media_type != "all" and lib.media_type != rule.media_type:
+                continue
+            if status_filters and lib.status not in status_filters:
+                continue
+            if rule.added_within_days is not None:
+                added = ensure_utc(lib.added_at)
+                if added and (now_dt - added).days > rule.added_within_days:
+                    continue
+            if rule.on_streaming and (lib.tmdb_id, lib.media_type) not in wp_set:
+                continue
+
+            parsed = mc_map.get((lib.tmdb_id, lib.media_type)) or {}
+            rel = parsed.get("release_date") or parsed.get("first_air_date") or ""
+            year_int = int(rel[:4]) if len(rel) >= 4 and rel[:4].isdigit() else None
+            if rule.year_min is not None and (year_int is None or year_int < rule.year_min):
+                continue
+            if rule.year_max is not None and (year_int is None or year_int > rule.year_max):
+                continue
+
+            vote_avg = round(float(parsed.get("vote_average") or 0.0), 1)
+            if rule.min_rating is not None and vote_avg < rule.min_rating:
+                continue
+
+            if rule.max_runtime is not None:
+                rt = parsed.get("runtime") if lib.media_type == "movie" else None
+                if not rt and lib.media_type == "tv":
+                    rts = [int(x) for x in (parsed.get("episode_run_time") or []) if isinstance(x, (int, float)) and x > 0]
+                    rt = int(round(sum(rts) / len(rts))) if rts else None
+                if rt and int(rt) > rule.max_runtime:
+                    continue
+
+            if genre_filters:
+                g_names = {
+                    (g.get("name") if isinstance(g, dict) else str(g)).lower()
+                    for g in (parsed.get("genres") or [])
+                }
+                if not (g_names & genre_filters):
+                    continue
+
+            views.append(
+                CustomListItemView(
+                    id=lib.id,
+                    tmdb_id=lib.tmdb_id,
+                    media_type=lib.media_type,  # type: ignore[arg-type]
+                    position=idx,
+                    added_at=lib.added_at,
+                    title=lib.title,
+                    poster_path=lib.poster_path or parsed.get("poster_path"),
+                    year=str(year_int) if year_int else None,
+                    vote_average=vote_avg,
+                    library_status=lib.status,
+                )
+            )
+        return views
+
+    @staticmethod
+    def _parse_rule(rule_json: Optional[str]) -> Optional[SmartListRule]:
+        if not rule_json:
+            return None
+        try:
+            return SmartListRule.model_validate_json(rule_json)
+        except Exception:
+            return None
+
     async def list_custom_lists(
         self, db: AsyncSession, cache_db: AsyncSession, user_id: int
     ) -> list[CustomListResponse]:
@@ -942,21 +1106,29 @@ class TrackingService:
 
         result: list[CustomListResponse] = []
         for lst in lists:
-            items = items_by_list.get(lst.id, [])
-            posters = [
-                mc_map[(it.tmdb_id, it.media_type)]["poster_path"]
-                for it in items[:4]
-                if (it.tmdb_id, it.media_type) in mc_map
-                and mc_map[(it.tmdb_id, it.media_type)].get("poster_path")
-            ]
+            rule = self._parse_rule(getattr(lst, "rule_json", None))
+            if rule is not None:
+                smart_views = await self._evaluate_smart_list(db, cache_db, user_id, rule)
+                posters = [v.poster_path for v in smart_views[:4] if v.poster_path]
+                cnt = len(smart_views)
+            else:
+                items = items_by_list.get(lst.id, [])
+                posters = [
+                    mc_map[(it.tmdb_id, it.media_type)]["poster_path"]
+                    for it in items[:4]
+                    if (it.tmdb_id, it.media_type) in mc_map
+                    and mc_map[(it.tmdb_id, it.media_type)].get("poster_path")
+                ]
+                cnt = len(items)
             result.append(
                 CustomListResponse(
                     id=lst.id,
                     name=lst.name,
                     description=lst.description,
                     is_shared=bool(getattr(lst, "is_shared", False)),
+                    rule=rule,
                     owner_username=owner_map.get(lst.user_id),
-                    item_count=len(items),
+                    item_count=cnt,
                     preview_posters=posters,
                     created_at=lst.created_at,
                 )
@@ -971,6 +1143,7 @@ class TrackingService:
             name=req.name.strip(),
             description=req.description.strip() if req.description else None,
             is_shared=req.is_shared,
+            rule_json=req.rule.model_dump_json() if req.rule else None,
             created_at=utcnow(),
         )
         db.add(lst)
@@ -982,6 +1155,7 @@ class TrackingService:
             name=lst.name,
             description=lst.description,
             is_shared=lst.is_shared,
+            rule=req.rule,
             owner_username=owner.username if owner else None,
             item_count=0,
             preview_posters=[],
@@ -1003,6 +1177,19 @@ class TrackingService:
             return None
 
         owner = await db.get(User, lst.user_id)
+        rule = self._parse_rule(getattr(lst, "rule_json", None))
+        if rule is not None:
+            views = await self._evaluate_smart_list(db, cache_db, user_id, rule)
+            return CustomListDetailResponse(
+                id=lst.id,
+                name=lst.name,
+                description=lst.description,
+                is_shared=bool(getattr(lst, "is_shared", False)),
+                rule=rule,
+                owner_username=owner.username if owner else None,
+                created_at=lst.created_at,
+                items=views,
+            )
         raw_items = (
             await db.execute(
                 select(CustomListItem)
@@ -1092,9 +1279,114 @@ class TrackingService:
             lst.description = req.description.strip() or None
         if req.is_shared is not None:
             lst.is_shared = req.is_shared
+        if req.rule is not None:
+            lst.rule_json = req.rule.model_dump_json()
         await db.commit()
         lists = await self.list_custom_lists(db, cache_db, user_id)
         return next((x for x in lists if x.id == list_id), None)
+
+    async def get_arr_feed_for_list(
+        self, db: AsyncSession, cache_db: AsyncSession, user_id: int, list_id: int
+    ) -> Optional[list[dict]]:
+        detail = await self.get_custom_list_detail(db, cache_db, user_id, list_id)
+        if detail is None:
+            return None
+        tids = {i.tmdb_id for i in detail.items}
+        mc_rows = (
+            await cache_db.execute(select(MediaCache).where(MediaCache.tmdb_id.in_(tids)))
+        ).scalars().all() if tids else []
+        mc_map = {(m.tmdb_id, m.media_type): m for m in mc_rows}
+        out: list[dict] = []
+        for item in detail.items:
+            mc = mc_map.get((item.tmdb_id, item.media_type))
+            entry: dict = {
+                "id": item.tmdb_id,
+                "tmdbId": item.tmdb_id,
+                "title": item.title,
+                "mediaType": item.media_type,
+            }
+            if mc and mc.imdb_id:
+                entry["imdbId"] = mc.imdb_id
+            if mc and mc.tvdb_id:
+                entry["tvdbId"] = mc.tvdb_id
+            out.append(entry)
+        return out
+
+    async def create_household_nudge(
+        self, db: AsyncSession, sender: User, req: HouseholdNudgeCreateRequest
+    ) -> HouseholdNudgeResponse:
+        if req.recipient_id == sender.id:
+            raise ValueError("Cannot recommend a title to yourself")
+        recipient = await db.get(User, req.recipient_id)
+        if recipient is None or not recipient.is_active:
+            raise ValueError("Recipient household member not found")
+        nudge = HouseholdNudge(
+            sender_id=sender.id,
+            recipient_id=recipient.id,
+            tmdb_id=req.tmdb_id,
+            media_type=req.media_type,
+            title=req.title.strip(),
+            poster_path=req.poster_path,
+            is_mystery=req.is_mystery,
+            note=req.note.strip() if req.note else None,
+            seen=False,
+            created_at=utcnow(),
+        )
+        db.add(nudge)
+        await db.commit()
+        await db.refresh(nudge)
+        return HouseholdNudgeResponse(
+            id=nudge.id,
+            sender_id=sender.id,
+            sender_name="Mystery Housemate" if nudge.is_mystery else sender.display_name,
+            tmdb_id=nudge.tmdb_id,
+            media_type=nudge.media_type,  # type: ignore[arg-type]
+            title=nudge.title,
+            poster_path=nudge.poster_path,
+            is_mystery=nudge.is_mystery,
+            note=nudge.note,
+            seen=nudge.seen,
+            created_at=nudge.created_at,
+        )
+
+    async def list_household_nudges(self, db: AsyncSession, user_id: int) -> list[HouseholdNudgeResponse]:
+        rows = (
+            await db.execute(
+                select(HouseholdNudge, User)
+                .join(User, User.id == HouseholdNudge.sender_id)
+                .where(HouseholdNudge.recipient_id == user_id, HouseholdNudge.seen.is_(False))
+                .order_by(HouseholdNudge.created_at.desc())
+                .limit(20)
+            )
+        ).all()
+        return [
+            HouseholdNudgeResponse(
+                id=n.id,
+                sender_id=0 if n.is_mystery else u.id,
+                sender_name="Mystery Housemate" if n.is_mystery else u.display_name,
+                tmdb_id=n.tmdb_id,
+                media_type=n.media_type,  # type: ignore[arg-type]
+                title=n.title,
+                poster_path=n.poster_path,
+                is_mystery=n.is_mystery,
+                note=n.note,
+                seen=n.seen,
+                created_at=n.created_at,
+            )
+            for n, u in rows
+        ]
+
+    async def dismiss_household_nudge(self, db: AsyncSession, user_id: int, nudge_id: int) -> bool:
+        nudge = (
+            await db.execute(
+                select(HouseholdNudge).where(HouseholdNudge.id == nudge_id, HouseholdNudge.recipient_id == user_id)
+            )
+        ).scalar_one_or_none()
+        if nudge is None:
+            return False
+        nudge.seen = True
+        await db.commit()
+        return True
 
     async def delete_custom_list(self, db: AsyncSession, user_id: int, list_id: int) -> bool:
         lst = (

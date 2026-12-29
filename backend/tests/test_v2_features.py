@@ -231,6 +231,42 @@ def test_v2_setup_token_version_certs_backups_and_connectivity(tmp_path: Path):
             exp_csv = client.get("/api/imports/export/tvtime.csv")
             assert exp_csv.status_code == 200
             assert "tvdb_id,series_name" in exp_csv.text
+
+            # v2.1: Smart List + *arr JSON feed
+            sl = client.post(
+                "/api/lists",
+                json={
+                    "name": "Top Movies",
+                    "rule": {"media_type": "movie", "min_rating": 1.0, "sort_by": "rating"},
+                },
+            )
+            assert sl.status_code == 201
+            sl_id = sl.json()["id"]
+            assert sl.json()["rule"]["media_type"] == "movie"
+            sl_detail = client.get(f"/api/lists/{sl_id}")
+            assert sl_detail.status_code == 200
+            arr_feed = client.get(f"/api/lists/{sl_id}/arr-feed")
+            assert arr_feed.status_code == 200
+            assert isinstance(arr_feed.json(), list)
+
+            # v2.1: Generic Scrobble Webhook
+            tok = client.post("/api/integrations/tokens", json={"server_type": "generic", "name": "Kodi"})
+            assert tok.status_code in (200, 201)
+            raw_token = tok.json()["webhook_token"]
+            scrob = client.post(
+                f"/api/scrobble/generic/{raw_token}",
+                json={"action": "stop", "progress": 95, "media_type": "movie", "title": "Test Movie", "tmdb_id": 101},
+            )
+            assert scrob.status_code == 200
+            assert scrob.json()["status"] == "matched"
+
+            # v2.1: Starter Deck & Streaming Arrivals
+            deck = client.get("/api/recommendations/starter-deck")
+            assert deck.status_code == 200
+            assert isinstance(deck.json(), list)
+            arrivals = client.get("/api/library/streaming-arrivals")
+            assert arrivals.status_code == 200
+            assert isinstance(arrivals.json(), list)
     finally:
         asyncio.run(cache_engine.dispose())
         asyncio.run(engine.dispose())

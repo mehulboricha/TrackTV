@@ -7,6 +7,7 @@ import { HomePage } from "./components/HomePage";
 import { LoginPage } from "./components/LoginPage";
 import { Navbar } from "./components/Navbar";
 import { ShortcutModal } from "./components/ShortcutModal";
+import { CommandPaletteModal } from "./components/CommandPaletteModal";
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
 
 const AdminPage = lazy(() => import("./components/AdminPage").then((m) => ({ default: m.AdminPage })));
@@ -27,9 +28,21 @@ export function App() {
   const [authChecked, setAuthChecked] = useState(false);
   const [country, setCountry] = useState<string>(() => localStorage.getItem("tracktv_country") || "IN");
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [commandOpen, setCommandOpen] = useState(false);
   const [closeDropdownSignal, setCloseDropdownSignal] = useState(0);
   const [markSignal, setMarkSignal] = useState(0);
   const [installPromptEvent, setInstallPromptEvent] = useState<any>(null);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCommandOpen((o) => !o);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   const [swRegistration, setSwRegistration] = useState<ServiceWorkerRegistration | null>(null);
   const [wanOffline, setWanOffline] = useState(false);
   const [offlineBannerDismissed, setOfflineBannerDismissed] = useState(false);
@@ -470,6 +483,13 @@ export function App() {
           </div>
         )}
         <ShortcutModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+        <CommandPaletteModal
+          open={commandOpen}
+          onClose={() => setCommandOpen(false)}
+          onRefreshApp={() => {
+            void clearAllClientCache().then(() => setRefreshNonce((n) => n + 1));
+          }}
+        />
       </div>
   );
 }

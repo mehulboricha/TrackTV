@@ -17,6 +17,8 @@ class CalendarEvent(BaseModel):
     overview: str = ""
     library_status: Optional[str] = None
     days_until: int = 0
+    catch_up_eps_per_week: Optional[float] = None
+    catch_up_tight: bool = False
 
 
 class CalendarResponse(BaseModel):

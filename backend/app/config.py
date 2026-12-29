@@ -98,3 +98,34 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+
+@lru_cache
+def detect_runtime_profile() -> dict[str, int]:
+    """Scale worker threads and in-memory LRU caps based on container cgroup/host RAM & CPUs."""
+    import os
+
+    cpus = max(1, os.cpu_count() or 2)
+    mem_mb = 2048
+    try:
+        cg = Path("/sys/fs/cgroup/memory.max")
+        if cg.exists():
+            raw = cg.read_text().strip()
+            if raw.isdigit():
+                mem_mb = min(mem_mb, max(256, int(raw) // (1024 * 1024)))
+    except OSError:
+        pass
+    try:
+        meminfo = Path("/proc/meminfo")
+        if meminfo.exists():
+            for line in meminfo.read_text().splitlines():
+                if line.startswith("MemTotal:"):
+                    kb = int(line.split()[1])
+                    mem_mb = min(mem_mb, max(256, kb // 1024))
+                    break
+    except (OSError, ValueError):
+        pass
+
+    if mem_mb <= 1024:
+        return {"worker_threads": min(4, cpus + 1), "image_meta_lru": 1024, "parsed_json_lru": 64}
+    return {"worker_threads": min(8, max(4, cpus + 2)), "image_meta_lru": 2048, "parsed_json_lru": 128}

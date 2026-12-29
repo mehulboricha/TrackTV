@@ -13,7 +13,7 @@ from PIL import Image, ImageOps
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import Settings
+from app.config import Settings, detect_runtime_profile
 from app.db.models import (
     ImageMeta,
     MediaCache,
@@ -112,12 +112,13 @@ class ImageCacheService:
         self._prune_lock = asyncio.Lock()
         self._convert_semaphore = asyncio.Semaphore(3)
         self._image_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
+        self._meta_lru_cap = detect_runtime_profile()["image_meta_lru"]
         self._meta_lru: OrderedDict[str, tuple[Optional[str], Optional[str], float]] = OrderedDict()
 
     def _put_meta_lru(self, file_key: str, dom_hex: Optional[str], mut_hex: Optional[str], touched_ts: float) -> None:
         self._meta_lru[file_key] = (dom_hex, mut_hex, touched_ts)
         self._meta_lru.move_to_end(file_key)
-        if len(self._meta_lru) > 2048:
+        if len(self._meta_lru) > self._meta_lru_cap:
             self._meta_lru.popitem(last=False)
 
     def _get_image_lock(self, file_key: str) -> asyncio.Lock:

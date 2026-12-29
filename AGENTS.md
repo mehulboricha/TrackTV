@@ -67,9 +67,10 @@ tracktv/
 │   │       ├── 0007_remove_up_next_status.py
 │   │       ├── 0008_app_settings.py
 │   │       ├── 0009_hidden_titles.py
-│   │       └── 0010_v2_core_hardening.py
+│   │       ├── 0010_v2_core_hardening.py
+│   │       └── 0011_v2_1_features.py
 │   ├── app/
-│   │   ├── config.py              # Pydantic Settings; paths (config_dir, cache_dir, certs_dir, backups_dir)
+│   │   ├── config.py              # Pydantic Settings, runtime profile auto-tuning (`detect_runtime_profile`), paths
 │   │   ├── main.py                # FastAPI app, lifespan (APScheduler, IMDb startup, WAL checkpoint), static/SPA
 │   │   ├── server.py              # Single-process dual-port uvicorn runner (HTTP 4567 + hot-reloadable HTTPS 4568)
 │   │   ├── db/
@@ -108,7 +109,7 @@ tracktv/
         │   ├── cache.ts           # Memory LRU + IndexedDB SWR cache, offline mutation queue, haptic/badge helpers
         │   └── client.ts          # Typed API client, dedupeInflight, cachedGet, queueableMutate
         ├── hooks/useKeyboardShortcuts.ts
-        └── components/            # AdminPage, CacheStatsPage, CalendarPage, DetailPage, EpisodeJournalModal, HideButton, HomePage, ImporterPage, IntegrationsPage, LibraryPage, ListsPage, LoginPage, Logo, MediaCard, Navbar, PersonModal, ProfilePage, RecommendationsPage, ShortcutModal, StarRating, StatsPage, UpNextPage, WatchlistWheelModal
+        └── components/            # AdminPage, CacheStatsPage, CalendarPage, CommandPaletteModal, DetailPage, EpisodeJournalModal, HideButton, HomePage, ImporterPage, IntegrationsPage, LibraryPage, ListsPage, LoginPage, Logo, MediaCard, Navbar, PersonModal, ProfilePage, RecommendationsPage, ShortcutModal, StarRating, StatsPage, UpNextPage, WatchlistWheelModal
 ```
 
 ### Module Communication
@@ -127,8 +128,9 @@ tracktv/
 - `episode_logs`: `id`, `user_id`, `tmdb_id`, `season_number`, `episode_number`, `watched_at` (nullable for undated historical backfills), `rewatch_number`, `rating`, `reaction_tag`, `favorite_character`, `notes`. Unique `(user_id, tmdb_id, season_number, episode_number, rewatch_number)`.
 - `rewatch_cycles`: `id`, `user_id`, `tmdb_id`, `media_type`, `cycle_number`, `started_at`, `completed_at`, `rating`, `notes`.
 - `hidden_titles`: `user_id`, `tmdb_id`, `media_type`, `title`, `poster_path`, `hidden_at`. Unique `(user_id, tmdb_id, media_type)`.
-- `custom_lists` (`is_shared` bool) & `custom_list_items` (`position`, `added_at`).
-- `import_jobs`, `notification_channels`, `user_calendar_tokens`, `media_server_tokens`, `media_server_inventory`, `scrobble_events`.
+- `custom_lists` (`is_shared` bool, `rule_json` JSON for dynamic Smart Lists) & `custom_list_items` (`position`, `added_at`).
+- `household_nudges`: `id`, `from_user_id` (FK), `to_user_id` (FK), `tmdb_id`, `media_type`, `title`, `poster_path`, `note`, `is_mystery`, `status` (`pending`|`accepted`|`dismissed`), `created_at`.
+- `import_jobs`, `notification_channels`, `user_calendar_tokens`, `media_server_tokens` (`jellyfin`|`plex`|`emby`|`generic`), `media_server_inventory`, `scrobble_events`.
 
 ### Disposable Cache Database (`/data/cache/cache.db` — `CacheBase`)
 - `media_cache` (`(tmdb_id, media_type)` PK, `etag`, `status`, `imdb_id`, `tvdb_id`, `cached_at`, `expires_at`), `season_cache`, `watch_providers_cache`, `person_cache`, `image_meta` (incl. `dominant_hex`, `muted_hex`, `last_accessed_at`), `imdb_ratings` (`tconst` PK), `sync_state`, `media_fts` (SQLite FTS5 `unicode61`).
@@ -138,8 +140,8 @@ tracktv/
 - **Auth & Setup:** `GET /api/auth/setup-status`, `POST /api/auth/setup` (First-Run Setup Wizard when `users` is empty), `GET /api/auth/profiles`, `POST /api/auth/login` (password, rate-limited), `POST /api/auth/logout`, `GET/PATCH /api/auth/me`, `POST /api/auth/stop-impersonate`.
 - **Admin & Backups:** `GET/POST/PATCH/DELETE /api/admin/users*`, `POST /api/admin/users/{id}/impersonate`, `GET/PATCH /api/admin/settings` (`debug_mode`, `backups_enabled`), `GET /api/admin/cache-stats`, `GET /api/admin/backups`, `POST /api/admin/backups/run`, `POST /api/admin/backups/{filename}/restore`, `DELETE /api/admin/backups/{filename}`, `GET /api/admin/backup/sqlite`.
 - **Certs:** `GET /api/certs/info`, `GET /api/certs/ca.crt`, `GET /api/certs/tracktv-ca.mobileconfig` (accessible to **all** users, admin and non-admin); `GET /api/certs/status`, `POST /api/certs/generate` (`require_admin`).
-- **Media, Tracking & Discovery:** `GET /api/media/{type}/{id}`, `GET /api/media/tv/{id}/season/{n}`, `GET /api/media/search`, `GET /api/discover/trending`, `GET /api/images/{size}/{file}`, `GET /api/tracking/up-next` (returns `items` + `waiting_for_season`), `POST /api/tracking/episodes/watch`, `POST /api/tracking/episodes/mark-season`, `POST /api/tracking/episodes/mark-up-to`, `PATCH /api/tracking/episodes/log`, `GET/POST /api/hidden*`, `GET /api/recommendations*` (`for_you`, `tonight`, `blend`, `ai_curate`).
-- **Ecosystem:** `POST /api/scrobble/{jellyfin|plex|emby}/{token}`, `/api/integrations/*`, `/api/importers/*`, `/api/calendar*`, `/api/stats/overview`.
+- **Media, Tracking & Discovery:** `GET /api/media/{type}/{id}`, `GET /api/media/tv/{id}/season/{n}`, `GET /api/media/search`, `GET /api/discover/trending`, `GET /api/images/{size}/{file}`, `GET /api/tracking/up-next` (returns `items` + `waiting_for_season`), `POST /api/tracking/episodes/watch` (`watched_with_user_ids` co-watch sync), `POST /api/tracking/episodes/mark-season`, `POST /api/tracking/episodes/mark-up-to`, `PATCH /api/tracking/episodes/log`, `GET /api/library/streaming-arrivals`, `GET /api/lists/{id}/arr-feed`, `GET/POST/PATCH /api/household/nudges*`, `GET/POST /api/hidden*`, `GET /api/recommendations*` (`for_you`, `tonight`, `blend`, `ai_curate`, `starter-deck`).
+- **Ecosystem:** `POST /api/scrobble/{jellyfin|plex|emby|generic}/{token}`, `/api/integrations/*`, `/api/importers/*`, `/api/calendar*`, `/api/stats/overview`.
 
 ### URL Query Sync Contracts
 - `HomePage` (`/`): `?type=tv|movie`

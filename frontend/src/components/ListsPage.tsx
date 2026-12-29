@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, Download, Film, ListPlus, Plus, Trash2, Tv } from "lucide-react";
-import { api, CustomList, CustomListDetail, imageProxyUrl } from "../api/client";
+import { api, CustomList, CustomListDetail, imageProxyUrl, SmartListRule } from "../api/client";
 
 export function ListsPage() {
   const { listId } = useParams<{ listId: string }>();
@@ -14,6 +14,13 @@ export function ListsPage() {
   const [showCreate, setShowCreate] = useState(false);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
+  const [isSmart, setIsSmart] = useState(false);
+  const [ruleMediaType, setRuleMediaType] = useState<"all" | "movie" | "tv">("all");
+  const [ruleStatus, setRuleStatus] = useState("");
+  const [ruleMinRating, setRuleMinRating] = useState("");
+  const [ruleMaxRuntime, setRuleMaxRuntime] = useState("");
+  const [ruleOnStreaming, setRuleOnStreaming] = useState(false);
+  const [ruleAddedDays, setRuleAddedDays] = useState("");
 
   useEffect(() => {
     setLoading(true);
@@ -36,10 +43,26 @@ export function ListsPage() {
   const handleCreate = async (e: FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
-    const created = await api.createList({ name: name.trim(), description: description.trim() || undefined });
+    const rule: SmartListRule | null = isSmart
+      ? {
+          media_type: ruleMediaType,
+          statuses: ruleStatus ? [ruleStatus] : [],
+          genres: [],
+          min_rating: ruleMinRating ? Number(ruleMinRating) : null,
+          max_runtime: ruleMaxRuntime ? Number(ruleMaxRuntime) : null,
+          added_within_days: ruleAddedDays ? Number(ruleAddedDays) : null,
+          on_streaming: ruleOnStreaming,
+        }
+      : null;
+    const created = await api.createList({
+      name: name.trim(),
+      description: description.trim() || undefined,
+      rule,
+    });
     setLists((prev) => [created, ...prev]);
     setName("");
     setDescription("");
+    setIsSmart(false);
     setShowCreate(false);
   };
 
@@ -138,6 +161,14 @@ export function ListsPage() {
                     >
                       <Download className="h-3.5 w-3.5" /> Export JSON
                     </button>
+                    <a
+                      href={`/api/lists/${detail.id}/arr-feed`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#11141D] px-3 py-1.5 text-xs font-semibold text-sky-300 hover:border-sky-400/40"
+                    >
+                      *arr JSON Feed
+                    </a>
                   </>
                 )}
                 <button
@@ -236,6 +267,76 @@ export function ListsPage() {
               className="rounded-xl border border-white/10 bg-[#090A0F] px-3 py-2 text-sm text-white"
             />
           </div>
+          <div className="flex flex-wrap items-center gap-3 pt-1">
+            <label className="inline-flex items-center gap-2 text-xs font-medium text-zinc-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={isSmart}
+                onChange={(e) => setIsSmart(e.target.checked)}
+                className="rounded border-white/20 bg-[#090A0F] accent-amber-400"
+              />
+              Smart List (auto-updates from library rules)
+            </label>
+          </div>
+          {isSmart && (
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 rounded-xl border border-white/10 bg-[#090A0F] p-3 text-xs">
+              <select
+                value={ruleMediaType}
+                onChange={(e) => setRuleMediaType(e.target.value as "all" | "movie" | "tv")}
+                className="rounded-lg border border-white/10 bg-[#11141D] px-2 py-1.5 text-white"
+              >
+                <option value="all">All Types</option>
+                <option value="movie">Movies</option>
+                <option value="tv">TV Shows</option>
+              </select>
+              <select
+                value={ruleStatus}
+                onChange={(e) => setRuleStatus(e.target.value)}
+                className="rounded-lg border border-white/10 bg-[#11141D] px-2 py-1.5 text-white"
+              >
+                <option value="">Any Status</option>
+                <option value="Plan to Watch">Plan to Watch</option>
+                <option value="Watching">Watching</option>
+                <option value="Completed">Completed</option>
+                <option value="On Hold">On Hold</option>
+              </select>
+              <input
+                type="number"
+                step="0.5"
+                min="0"
+                max="10"
+                value={ruleMinRating}
+                onChange={(e) => setRuleMinRating(e.target.value)}
+                placeholder="Min TMDB ★"
+                className="rounded-lg border border-white/10 bg-[#11141D] px-2 py-1.5 text-white"
+              />
+              <input
+                type="number"
+                min="10"
+                value={ruleMaxRuntime}
+                onChange={(e) => setRuleMaxRuntime(e.target.value)}
+                placeholder="Max mins"
+                className="rounded-lg border border-white/10 bg-[#11141D] px-2 py-1.5 text-white"
+              />
+              <input
+                type="number"
+                min="1"
+                value={ruleAddedDays}
+                onChange={(e) => setRuleAddedDays(e.target.value)}
+                placeholder="Added ≤ N days"
+                className="rounded-lg border border-white/10 bg-[#11141D] px-2 py-1.5 text-white"
+              />
+              <label className="col-span-2 sm:col-span-5 inline-flex items-center gap-2 text-zinc-300 cursor-pointer pt-1">
+                <input
+                  type="checkbox"
+                  checked={ruleOnStreaming}
+                  onChange={(e) => setRuleOnStreaming(e.target.checked)}
+                  className="accent-sky-400"
+                />
+                Only titles currently available on streaming (flatrate/free)
+              </label>
+            </div>
+          )}
           <div className="flex justify-end">
             <button
               type="submit"
@@ -265,8 +366,15 @@ export function ListsPage() {
               className="flex flex-col justify-between rounded-2xl border border-white/10 bg-[#11141D] p-5 transition hover:border-amber-400/40"
             >
               <Link to={`/lists/${lst.id}`} className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-base font-bold text-white hover:text-amber-300">{lst.name}</h2>
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="flex items-center gap-2 text-base font-bold text-white hover:text-amber-300">
+                    {lst.name}
+                    {lst.rule && (
+                      <span className="rounded-md bg-sky-500/20 px-1.5 py-0.5 font-mono-tech text-[10px] font-semibold text-sky-300">
+                        Smart
+                      </span>
+                    )}
+                  </h2>
                   <span className="font-mono-tech text-xs text-amber-300">{lst.item_count} items</span>
                 </div>
                 {lst.description && <p className="text-xs text-zinc-400 line-clamp-2">{lst.description}</p>}

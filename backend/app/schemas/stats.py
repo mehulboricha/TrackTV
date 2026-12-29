@@ -11,6 +11,8 @@ class StatsBreakdownItem(BaseModel):
 class HeatmapDay(BaseModel):
     date: str
     count: int
+    dominant_reaction: Optional[str] = None
+    titles: list[str] = Field(default_factory=list)
 
 
 class YearlyWrappedSummary(BaseModel):

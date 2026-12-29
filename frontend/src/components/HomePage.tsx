@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { AlertTriangle, Check, Clock, Film, Flame, Play, RefreshCw, Sparkles, Star, Tv } from "lucide-react";
-import { api, imageProxyUrl, MediaSummary, UpNextItem, UpNextQueueResponse, UserProfile } from "../api/client";
+import { api, HouseholdNudge, imageProxyUrl, MediaSummary, StarterDeckItem, UpNextItem, UpNextQueueResponse, UserProfile } from "../api/client";
 import { getIdbCached, getMemCached } from "../api/cache";
 import { MediaCard, MediaCardSkeleton } from "./MediaCard";
 import { HideButton } from "./HideButton";
@@ -42,6 +42,22 @@ export function HomePage({ user }: HomePageProps) {
   const [skippedKeys, setSkippedKeys] = useState<string[]>([]);
   const gridRef = useRef<HTMLDivElement>(null);
   const [gridCols, setGridCols] = useState<number>(6);
+
+  const [nudges, setNudges] = useState<HouseholdNudge[]>([]);
+  const [starterDeck, setStarterDeck] = useState<StarterDeckItem[]>([]);
+  const [starterOpen, setStarterOpen] = useState(false);
+
+  useEffect(() => {
+    api.householdNudges().then(setNudges).catch(() => {});
+    api
+      .library()
+      .then((lib) => {
+        if (lib.length < 5) {
+          api.starterDeck().then(setStarterDeck).catch(() => {});
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const setFilter = (next: DiscoverFilter) => {
     setRefreshSeed(0);
@@ -212,6 +228,94 @@ export function HomePage({ user }: HomePageProps) {
             </p>
           </div>
         </div>
+      )}
+
+      {nudges.length > 0 && (
+        <section className="space-y-2.5 rounded-2xl border border-amber-400/25 bg-amber-500/[0.06] p-4">
+          <div className="flex items-center justify-between">
+            <h2 className="flex items-center gap-2 text-sm font-bold text-amber-300">
+              <Sparkles className="h-4 w-4" /> Household &amp; Mystery Picks ({nudges.length})
+            </h2>
+          </div>
+          <div className="flex gap-3 overflow-x-auto pb-1">
+            {nudges.map((n) => (
+              <div
+                key={n.id}
+                className="flex min-w-[230px] max-w-[260px] shrink-0 items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#11141D] p-2.5 text-xs"
+              >
+                <Link to={`/${n.media_type}/${n.tmdb_id}`} className="min-w-0 flex-1">
+                  <div className="truncate font-semibold text-white hover:text-amber-300">{n.title}</div>
+                  <div className="truncate text-[11px] text-zinc-400">
+                    From {n.sender_name}
+                    {n.note ? ` · "${n.note}"` : ""}
+                  </div>
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNudges((prev) => prev.filter((x) => x.id !== n.id));
+                    void api.dismissHouseholdNudge(n.id).catch(() => {});
+                  }}
+                  className="shrink-0 rounded-lg border border-white/10 px-2 py-1 text-[10px] font-semibold text-zinc-400 hover:text-white"
+                >
+                  Dismiss
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {starterDeck.length > 0 && (
+        <section className="rounded-2xl border border-sky-400/30 bg-sky-500/[0.07] p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-sky-300">Quick-Start Taste Deck</h2>
+              <p className="text-xs text-zinc-400">Tap a few titles you have seen or want to watch to calibrate Picks immediately.</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setStarterOpen((o) => !o)}
+              className="rounded-xl bg-sky-400 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-sky-300"
+            >
+              {starterOpen ? "Hide Deck" : `Start (${starterDeck.length})`}
+            </button>
+          </div>
+          {starterOpen && (
+            <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-3">
+              {starterDeck.map((s) => {
+                const p = imageProxyUrl(s.poster_path, "w185");
+                return (
+                  <div key={`${s.media_type}-${s.tmdb_id}`} className="rounded-xl border border-white/10 bg-[#11141D] p-2 space-y-2 text-xs">
+                    <div className="aspect-[2/3] overflow-hidden rounded-lg bg-zinc-900">
+                      {p && <img src={p} alt={s.title} className="h-full w-full object-cover" loading="lazy" />}
+                    </div>
+                    <div className="truncate font-semibold text-white">{s.title}</div>
+                    <div className="flex gap-1">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          setStarterDeck((prev) => prev.filter((x) => x.tmdb_id !== s.tmdb_id));
+                          await api.upsertLibrary({ tmdb_id: s.tmdb_id, media_type: s.media_type, title: s.title, poster_path: s.poster_path, status: "Plan to Watch" });
+                        }}
+                        className="flex-1 rounded bg-amber-400/90 py-1 text-[10px] font-bold text-zinc-950"
+                      >
+                        Want
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setStarterDeck((prev) => prev.filter((x) => x.tmdb_id !== s.tmdb_id))}
+                        className="rounded border border-white/10 px-2 py-1 text-[10px] text-zinc-400"
+                      >
+                        Skip
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
       )}
 
       {/* Up Next Strip */}

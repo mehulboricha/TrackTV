@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import MediaCache, User, UserLibrary, utcnow
+from app.db.models import MediaCache, User, UserLibrary, WatchProvidersCache, utcnow
 from app.db.session import get_cache_db, get_db
 from app.schemas.media import (
     LibraryEntryResponse,
@@ -288,3 +288,49 @@ async def delete_library_entry(
         await db.commit()
         invalidate_user_cache(current_user.id)
     return Response(status_code=204)
+
+
+@router.get("/library/streaming-arrivals")
+async def get_streaming_arrivals(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    cache_db: AsyncSession = Depends(get_cache_db),
+):
+    """Return Plan-to-Watch titles that have flatrate/free streaming providers cached in user's country."""
+    import json
+
+    libs = (
+        await db.execute(
+            select(UserLibrary.tmdb_id, UserLibrary.media_type).where(
+                UserLibrary.user_id == current_user.id,
+                UserLibrary.status == "Plan to Watch",
+            )
+        )
+    ).all()
+    if not libs:
+        return []
+    tids = {r[0] for r in libs}
+    lib_set = {(int(r[0]), str(r[1])) for r in libs}
+    wp_rows = (
+        await cache_db.execute(select(WatchProvidersCache).where(WatchProvidersCache.tmdb_id.in_(tids)))
+    ).scalars().all()
+    cc = (current_user.preferred_country or "IN").upper()
+    out: list[dict] = []
+    for wp in wp_rows:
+        if (wp.tmdb_id, wp.media_type) not in lib_set:
+            continue
+        try:
+            results = json.loads(wp.payload_json).get("results") or {}
+        except json.JSONDecodeError:
+            continue
+        block = results.get(cc) or results.get("US") or {}
+        flat = block.get("flatrate") or block.get("free") or []
+        if flat:
+            out.append(
+                {
+                    "tmdb_id": wp.tmdb_id,
+                    "media_type": wp.media_type,
+                    "providers": [p.get("provider_name") for p in flat[:3] if p.get("provider_name")],
+                }
+            )
+    return out

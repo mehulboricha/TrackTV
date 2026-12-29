@@ -14,6 +14,8 @@ from app.schemas.tracking import (
     EpisodeLogResponse,
     EpisodeLogUpdateRequest,
     EpisodeWatchRequest,
+    HouseholdNudgeCreateRequest,
+    HouseholdNudgeResponse,
     MarkUpToHereRequest,
     RewatchCompleteRequest,
     RewatchCycleResponse,
@@ -274,3 +276,52 @@ async def remove_custom_list_item(
     if detail is None:
         raise HTTPException(status_code=404, detail="Custom list not found")
     return detail
+
+
+@router.get("/lists/{list_id}/arr-feed")
+async def get_list_arr_feed(
+    list_id: int,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    cache_db: AsyncSession = Depends(get_cache_db),
+):
+    feed = await request.app.state.tracking_service.get_arr_feed_for_list(db, cache_db, current_user.id, list_id)
+    if feed is None:
+        raise HTTPException(status_code=404, detail="Custom list not found")
+    return feed
+
+
+@router.get("/household/nudges", response_model=list[HouseholdNudgeResponse])
+async def list_household_nudges(
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[HouseholdNudgeResponse]:
+    return await request.app.state.tracking_service.list_household_nudges(db, current_user.id)
+
+
+@router.post("/household/nudges", response_model=HouseholdNudgeResponse, status_code=status.HTTP_201_CREATED)
+async def create_household_nudge(
+    body: HouseholdNudgeCreateRequest,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> HouseholdNudgeResponse:
+    try:
+        return await request.app.state.tracking_service.create_household_nudge(db, current_user, body)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/household/nudges/{nudge_id}/dismiss", status_code=204)
+async def dismiss_household_nudge(
+    nudge_id: int,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    ok = await request.app.state.tracking_service.dismiss_household_nudge(db, current_user.id, nudge_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Nudge not found")
+    return Response(status_code=204)

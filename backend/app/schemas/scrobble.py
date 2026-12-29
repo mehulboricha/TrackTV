@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Literal, Optional
 from pydantic import BaseModel, Field
 
-ServerType = Literal["jellyfin", "plex", "emby"]
+ServerType = Literal["jellyfin", "plex", "emby", "generic"]
 
 
 class MediaServerTokenCreateRequest(BaseModel):

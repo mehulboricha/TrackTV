@@ -16,6 +16,8 @@ export function StatsPage() {
   const year = YEAR_OPTIONS.some((o) => o.value === rawYear) ? rawYear : undefined;
   const [stats, setStats] = useState<StatsOverviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [heatmapMode, setHeatmapMode] = useState<"count" | "emotion">("count");
+  const [hoveredDay, setHoveredDay] = useState<StatsOverviewResponse["heatmap"][number] | null>(null);
 
   const setYear = (next: number | undefined) => {
     const nextParams = new URLSearchParams(searchParams);
@@ -132,34 +134,78 @@ export function StatsPage() {
 
       {/* Activity Heatmap */}
       <section className="rounded-2xl border border-white/10 bg-[#11141D] p-5 space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
             <Flame className="h-4 w-4 text-amber-400" />
             Watch Activity Heatmap
           </h2>
-          <span className="text-xs text-zinc-400">{stats.heatmap.length} days</span>
+          <div className="flex items-center gap-2">
+            <div className="inline-flex rounded-lg border border-white/10 bg-[#090A0F] p-0.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setHeatmapMode("count")}
+                className={`rounded-md px-2 py-0.5 font-semibold ${heatmapMode === "count" ? "bg-amber-400 text-zinc-950" : "text-zinc-400"}`}
+              >
+                Activity
+              </button>
+              <button
+                type="button"
+                onClick={() => setHeatmapMode("emotion")}
+                className={`rounded-md px-2 py-0.5 font-semibold ${heatmapMode === "emotion" ? "bg-amber-400 text-zinc-950" : "text-zinc-400"}`}
+              >
+                Emotions
+              </button>
+            </div>
+            <span className="text-xs text-zinc-400">{stats.heatmap.length} days</span>
+          </div>
         </div>
         <div className="overflow-x-auto pb-1">
           <div className="grid grid-flow-col grid-rows-7 gap-1 w-max">
             {stats.heatmap.map((d) => {
+              const emotionColors: Record<string, string> = {
+                "Mind-Blown": "bg-violet-400",
+                Cozy: "bg-amber-300",
+                Cried: "bg-sky-400",
+                Tense: "bg-rose-400",
+                Hilarious: "bg-emerald-400",
+                "Slow Burn": "bg-indigo-400",
+              };
               const cls =
                 d.count === 0
                   ? "bg-white/[0.05]"
-                  : d.count === 1
-                    ? "bg-amber-500/35"
-                    : d.count <= 3
-                      ? "bg-amber-400/65"
-                      : "bg-amber-400";
+                  : heatmapMode === "emotion" && d.dominant_reaction && emotionColors[d.dominant_reaction]
+                    ? emotionColors[d.dominant_reaction]
+                    : d.count === 1
+                      ? "bg-amber-500/35"
+                      : d.count <= 3
+                        ? "bg-amber-400/65"
+                        : "bg-amber-400";
               return (
-                <div
+                <button
                   key={d.date}
-                  title={`${d.date}: ${d.count} watched`}
+                  type="button"
+                  onMouseEnter={() => setHoveredDay(d)}
+                  onClick={() => setHoveredDay(d)}
+                  title={`${d.date}: ${d.count} watched${d.dominant_reaction ? ` · ${d.dominant_reaction}` : ""}`}
                   className={`h-3 w-3 rounded-[3px] ${cls}`}
                 />
               );
             })}
           </div>
         </div>
+        {hoveredDay && (
+          <div className="rounded-xl border border-white/10 bg-[#090A0F] px-3 py-2 text-xs text-zinc-300">
+            <span className="font-mono-tech font-semibold text-amber-300">{hoveredDay.date}</span>
+            {" · "}
+            {hoveredDay.count} watched
+            {hoveredDay.dominant_reaction && (
+              <span className="ml-2 text-sky-300">· Feeling: {hoveredDay.dominant_reaction}</span>
+            )}
+            {hoveredDay.titles && hoveredDay.titles.length > 0 && (
+              <span className="ml-2 text-zinc-400">({hoveredDay.titles.join(", ")})</span>
+            )}
+          </div>
+        )}
       </section>
 
       {/* Breakdown Grids */}
