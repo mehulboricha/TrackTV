@@ -53,8 +53,7 @@ tracktv/
 │   ├── ISSUE_TEMPLATE/ (bug_report.yml, feature_request.yml, config.yml)
 │   ├── PULL_REQUEST_TEMPLATE.md
 │   └── workflows/
-│       ├── ci.yml                 # Backend ruff/pytest, frontend tsc/build, Docker smoke check
-│       └── release.yml            # Multi-arch (linux/arm64, linux/amd64) GHCR publish (`main` -> `:latest`/`:edge`) + safe OCI prune
+│       └── ci.yml                 # Backend ruff/pytest/audit, frontend tsc/build/audit, verify-amd64/arm64 + live smoke test + Trivy, publish-ghcr (`:latest`/`:edge`) + safe OCI prune
 ├── backend/
 │   ├── alembic.ini, pytest.ini, requirements.txt
 │   ├── alembic/
@@ -170,7 +169,8 @@ tracktv/
 - **Health Check:** `curl -sf http://127.0.0.1:4567/api/health`
 - **Backend Tests inside Container:**
   `docker cp backend/tests tracktv:/app/_tmp_tests && docker exec -e PYTHONPATH=/app tracktv python -m pytest /app/_tmp_tests -q`
-- **GHCR Multi-Arch Prune Rule (`.github/workflows/release.yml`):** In a multi-arch OCI index, only the top-level index has tags (`latest`, `edge`); per-architecture child manifests (`linux/arm64`, `linux/amd64`) are untagged. Any GHCR prune script **must** resolve `.manifests[]?.digest` for every retained tag via `docker buildx imagetools inspect --raw`, abort if empty, preserve both tagged indexes and all referenced child digests, and verify every tag + `@sha256:...` child post-prune.
+- **Pre-Push Local Docker & Smoke Check Rule:** Before pushing changes to `main`, run `docker-compose up -d --build` (or `docker build` + temporary-volume boot smoke test), verify `curl -sf http://127.0.0.1:4567/api/health` returns HTTP `200`, and verify container logs have zero `ERROR`/`CRITICAL`/`Traceback` lines.
+- **GHCR Multi-Arch Prune Rule (`.github/workflows/ci.yml`):** In a multi-arch OCI index, only the top-level index has tags (`latest`, `edge`); per-architecture child manifests (`linux/arm64`, `linux/amd64`) are untagged. Any GHCR prune script **must** resolve `.manifests[]?.digest` for every retained tag via `docker buildx imagetools inspect --raw`, abort if empty, preserve both tagged indexes and all referenced child digests, and verify every tag + `@sha256:...` child post-prune.
 - **Lean Public Repo Policy:** Keep the repository lean—no GitHub Releases, no Git tags, no tag rulesets, no artificial starter issues, and no boilerplate `CODE_OF_CONDUCT.md` / `CHANGELOG.md` / `.github/release.yml` files.
 
 ---
