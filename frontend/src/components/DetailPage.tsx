@@ -1239,7 +1239,7 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
 
               <div className="flex gap-3.5 overflow-x-auto pb-2 snap-x touch-pan-x">
                 {filteredCredits.slice(0, 30).map((c) => {
-                  const avatar = imageProxyUrl(c.profile_path, "w185");
+                  const avatar = imageProxyUrl(c.profile_path, "w342");
                   const hasShared = c.shared_titles.length > 0;
                   return (
                     <button
@@ -1354,7 +1354,7 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
                     <div className="modal-scroll min-h-0 flex-1 overflow-y-auto p-5">
                       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
                         {modalCredits.map((c) => {
-                          const avatar = imageProxyUrl(c.profile_path, "w185");
+                          const avatar = imageProxyUrl(c.profile_path, "w342");
                           const hasShared = c.shared_titles.length > 0;
                           return (
                             <button
@@ -1559,7 +1559,7 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
                   );
                 })()}
                 {seasonData.episodes.map((ep) => {
-                  const still = imageProxyUrl(ep.still_path, "w500");
+                  const still = imageProxyUrl(ep.still_path, "w780");
                   const log = watchedMap.get(`${ep.season_number}-${ep.episode_number}`);
                   const isWatched = Boolean(log);
                   const epKey = `${ep.season_number}-${ep.episode_number}`;
@@ -1703,7 +1703,7 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
             </div>
             <div className="flex gap-3 overflow-x-auto pb-2">
               {collection.parts.map((part, idx) => {
-                const pImg = imageProxyUrl(part.poster_path, "w185");
+                const pImg = imageProxyUrl(part.poster_path, "w342");
                 const isCurrent = part.tmdb_id === detail.tmdb_id;
                 return (
                   <Link

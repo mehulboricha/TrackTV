@@ -248,7 +248,7 @@ export function UpNextPage({ user, onUserUpdated }: UpNextPageProps) {
             const poster = imageProxyUrl(item.poster_path, "w342");
             // Announced episodes often have no still yet; use the show backdrop so the
             // preview keeps the same size/layout as aired cards.
-            const still = imageProxyUrl(item.next_episode_still, "w500") || imageProxyUrl(item.backdrop_path, "w780");
+            const still = imageProxyUrl(item.next_episode_still, "w780") || imageProxyUrl(item.backdrop_path, "w780");
             const shieldActive = user.spoiler_shield && !peeked[item.tmdb_id];
             const key = `${item.tmdb_id}-${item.next_season}-${item.next_episode}`;
             const isPicked = pickedId === item.tmdb_id;
@@ -535,12 +535,12 @@ export function UpNextPage({ user, onUserUpdated }: UpNextPageProps) {
               {...spotlightSwipeDismiss}
               className="relative h-52 sm:h-60 w-full overflow-hidden bg-zinc-900"
             >
-              {(imageProxyUrl(pickedItem.next_episode_still, "w780") ||
-                imageProxyUrl(pickedItem.backdrop_path, "w780")) && (
+              {(imageProxyUrl(pickedItem.next_episode_still, "w1280") ||
+                imageProxyUrl(pickedItem.backdrop_path, "w1280")) && (
                 <img
                   src={
-                    (imageProxyUrl(pickedItem.next_episode_still, "w780") ||
-                      imageProxyUrl(pickedItem.backdrop_path, "w780"))!
+                    (imageProxyUrl(pickedItem.next_episode_still, "w1280") ||
+                      imageProxyUrl(pickedItem.backdrop_path, "w1280"))!
                   }
                   alt=""
                   className={`h-full w-full object-cover transition duration-500 ${

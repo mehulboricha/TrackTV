@@ -1456,7 +1456,7 @@ export async function prewarmPersistentCache(country = "IN"): Promise<void> {
         void api.season(item.tmdb_id, item.next_season).catch(() => {});
       }
       warmImg(imageProxyUrl(item.poster_path, "w342"));
-      warmImg(imageProxyUrl(item.next_episode_still, "w500"));
+      warmImg(imageProxyUrl(item.next_episode_still, "w780"));
     }
 
     const priorityLib = (libRes ?? [])

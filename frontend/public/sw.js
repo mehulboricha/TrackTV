@@ -1,5 +1,5 @@
 const SHELL_CACHE = "tracktv-pwa-__BUILD_ID__";
-const IMAGE_CACHE = "tracktv-images-v2";
+const IMAGE_CACHE = "tracktv-images-v3";
 const MAX_IMAGE_ENTRIES = 2500;
 const SHELL_URLS = [
   "/",
