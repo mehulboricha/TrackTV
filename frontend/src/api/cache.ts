@@ -18,10 +18,17 @@ interface CacheRecord<T = unknown> {
 
 export interface QueuedMutation {
   id?: number;
+  userId?: number;
   path: string;
   method: string;
   body?: string;
   createdAt: number;
+}
+
+let activeQueueUserId: number | null = null;
+
+export function setActiveQueueUserId(userId: number | null): void {
+  activeQueueUserId = userId;
 }
 
 const memCache = new Map<string, CacheRecord>();
@@ -274,6 +281,21 @@ export async function clearAllClientCache(): Promise<void> {
   }
 }
 
+export async function clearOfflineQueue(): Promise<void> {
+  try {
+    const db = await openDB();
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(STORE_QUEUE, "readwrite");
+      tx.objectStore(STORE_QUEUE).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+    window.dispatchEvent(new CustomEvent("tracktv:queue-changed"));
+  } catch {
+    // Ignore
+  }
+}
+
 export function dedupeInflight<T>(key: string, fn: () => Promise<T>): Promise<T> {
   const existing = inflight.get(key) as Promise<T> | undefined;
   if (existing) return existing;
@@ -288,6 +310,7 @@ export async function enqueueOfflineMutation(path: string, method: string, body?
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_QUEUE, "readwrite");
       tx.objectStore(STORE_QUEUE).add({
+        userId: activeQueueUserId ?? undefined,
         path,
         method,
         body,
@@ -302,13 +325,20 @@ export async function enqueueOfflineMutation(path: string, method: string, body?
   }
 }
 
-export async function listOfflineMutations(): Promise<QueuedMutation[]> {
+export async function listOfflineMutations(userId?: number): Promise<QueuedMutation[]> {
   try {
     const db = await openDB();
     return await new Promise<QueuedMutation[]>((resolve) => {
       const tx = db.transaction(STORE_QUEUE, "readonly");
       const req = tx.objectStore(STORE_QUEUE).getAll();
-      req.onsuccess = () => resolve((req.result as QueuedMutation[]) || []);
+      req.onsuccess = () => {
+        const all = (req.result as QueuedMutation[]) || [];
+        if (typeof userId === "number") {
+          resolve(all.filter((m) => m.userId === userId));
+        } else {
+          resolve(all);
+        }
+      };
       req.onerror = () => resolve([]);
     });
   } catch {

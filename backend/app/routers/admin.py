@@ -426,8 +426,14 @@ async def test_tmdb_key(
     params = {} if is_v4 else {"api_key": raw_key}
     url = f"{s.tmdb_base_url.rstrip('/')}/configuration"
     try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            resp = await client.get(url, headers=headers, params=params)
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                resp = await client.get(url, headers=headers, params=params)
+        except (httpx.ConnectError, httpx.ConnectTimeout):
+            async with httpx.AsyncClient(
+                timeout=5.0, transport=httpx.AsyncHTTPTransport(local_address="0.0.0.0")
+            ) as client:
+                resp = await client.get(url, headers=headers, params=params)
         if resp.status_code == 200:
             return {"ok": True, "mode": mode, "status_code": 200, "detail": f"Valid TMDB {mode} credentials."}
         return {

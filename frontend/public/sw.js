@@ -118,19 +118,20 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       caches.open(SHELL_CACHE).then(async (cache) => {
         const cachedShell = await cache.match("/");
-        const networkPromise = fetch(req)
-          .then((resp) => {
-            if (resp && resp.ok && url.pathname === "/") {
-              cache.put("/", resp.clone()).catch(() => {});
-            }
-            return resp;
-          })
-          .catch(() => null);
-        if (cachedShell) {
-          event.waitUntil(networkPromise);
-          return cachedShell;
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 1500);
+        try {
+          const resp = await fetch(req, { signal: controller.signal });
+          clearTimeout(timer);
+          if (resp && resp.ok && url.pathname === "/") {
+            cache.put("/", resp.clone()).catch(() => {});
+          }
+          return resp;
+        } catch {
+          clearTimeout(timer);
+          if (cachedShell) return cachedShell;
+          return Response.error();
         }
-        return (await networkPromise) || Response.error();
       })
     );
   }

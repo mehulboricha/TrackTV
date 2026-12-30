@@ -1,5 +1,6 @@
 import {
   clearAllClientCache,
+  clearOfflineQueue,
   dedupeInflight,
   enqueueOfflineMutation,
   getIdbCacheEntry,
@@ -879,9 +880,9 @@ async function queueableMutate<T>(
   }
 }
 
-export async function flushOfflineMutations(): Promise<number> {
+export async function flushOfflineMutations(userId?: number): Promise<number> {
   if (!navigator.onLine) return 0;
-  const items = await listOfflineMutations();
+  const items = await listOfflineMutations(userId);
   let flushed = 0;
   for (const item of items) {
     if (item.id === undefined) continue;
@@ -1149,6 +1150,7 @@ export const api = {
     }),
   logout: async () => {
     await clearAllClientCache();
+    await clearOfflineQueue();
     return apiFetch<void>("/api/auth/logout", { method: "POST" });
   },
   updateMe: (body: {

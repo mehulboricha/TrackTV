@@ -1,14 +1,57 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { Component, ErrorInfo, lazy, ReactNode, Suspense, useEffect, useRef, useState } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { Eye, RefreshCw, Undo2, WifiOff } from "lucide-react";
 import { api, flushOfflineMutations, prewarmPersistentCache, UserProfile } from "./api/client";
-import { clearAllClientCache, listOfflineMutations, requestPersistentStorage, triggerHaptic, updateAppBadge } from "./api/cache";
+import {
+  clearAllClientCache,
+  listOfflineMutations,
+  requestPersistentStorage,
+  setActiveQueueUserId,
+  triggerHaptic,
+  updateAppBadge,
+} from "./api/cache";
 import { HomePage } from "./components/HomePage";
 import { LoginPage } from "./components/LoginPage";
 import { Navbar } from "./components/Navbar";
 import { ShortcutModal } from "./components/ShortcutModal";
 import { CommandPaletteModal } from "./components/CommandPaletteModal";
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
+
+class RouteErrorBoundary extends Component<
+  { children: ReactNode },
+  { hasError: boolean }
+> {
+  state = { hasError: false };
+
+  static getDerivedStateFromError(): { hasError: boolean } {
+    return { hasError: true };
+  }
+
+  componentDidCatch(_err: Error, _info: ErrorInfo): void {
+    // Handled cleanly via fallback UI
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="mx-auto my-16 max-w-md rounded-2xl border border-white/10 bg-[#11141D] p-6 text-center space-y-3">
+          <p className="text-base font-semibold text-white">Something went wrong</p>
+          <p className="text-xs text-zinc-400">
+            A view failed to load. Reloading usually resolves stale app chunks after an update.
+          </p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="rounded-xl bg-amber-400 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-amber-300"
+          >
+            Reload TrackTV
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 const AdminPage = lazy(() => import("./components/AdminPage").then((m) => ({ default: m.AdminPage })));
 const CacheStatsPage = lazy(() => import("./components/CacheStatsPage").then((m) => ({ default: m.CacheStatsPage })));
@@ -182,10 +225,11 @@ export function App() {
   }, [pullRefreshing]);
 
   useEffect(() => {
+    setActiveQueueUserId(user?.id ?? null);
     if (!user) return;
     api.connectivity().then((c) => setWanOffline(c.local_mode)).catch(() => {});
     if (navigator.onLine) {
-      void flushOfflineMutations().then((n) => {
+      void flushOfflineMutations(user.id).then((n) => {
         if (n > 0) {
           window.dispatchEvent(new CustomEvent("tracktv:queue-changed"));
         }
@@ -386,6 +430,7 @@ export function App() {
           </div>
         )}
         <main key={refreshNonce} className="flex-1 pb-20 lg:pb-8">
+          <RouteErrorBoundary>
           <Suspense
             fallback={
               <div className="flex min-h-[50vh] items-center justify-center">
@@ -458,6 +503,7 @@ export function App() {
             />
           </Routes>
           </Suspense>
+          </RouteErrorBoundary>
         </main>
         <footer className="border-t border-white/[0.06] px-4 py-5 pb-24 text-center text-[11px] text-zinc-500 lg:pb-6">
           <p>
