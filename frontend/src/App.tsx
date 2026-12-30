@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { Eye, RefreshCw, Undo2, WifiOff } from "lucide-react";
-import { api, flushOfflineMutations, UserProfile } from "./api/client";
+import { api, flushOfflineMutations, prewarmPersistentCache, UserProfile } from "./api/client";
 import { clearAllClientCache, listOfflineMutations, requestPersistentStorage, triggerHaptic, updateAppBadge } from "./api/cache";
 import { HomePage } from "./components/HomePage";
 import { LoginPage } from "./components/LoginPage";
@@ -194,6 +194,22 @@ export function App() {
     } else {
       api.upNext().then((q) => updateAppBadge(q.items.filter((i) => !i.is_upcoming).length)).catch(() => {});
     }
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    let idleId: number | undefined;
+    let timerId: number | undefined;
+    const country = user.preferred_country || "IN";
+    if (w.requestIdleCallback) {
+      idleId = w.requestIdleCallback(() => void prewarmPersistentCache(country), { timeout: 4000 });
+    } else {
+      timerId = window.setTimeout(() => void prewarmPersistentCache(country), 2500);
+    }
+    return () => {
+      if (idleId !== undefined && w.cancelIdleCallback) w.cancelIdleCallback(idleId);
+      if (timerId !== undefined) window.clearTimeout(timerId);
+    };
   }, [user]);
 
   useEffect(() => {

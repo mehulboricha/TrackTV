@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Check, ChevronDown, Clock, Dices, Eye, EyeOff, Play, RotateCcw, Sparkles, Tv, X } from "lucide-react";
 import { api, imageProxyUrl, UpNextItem, UserProfile, WaitingForSeasonItem } from "../api/client";
-import { getMemCached, triggerHaptic, updateAppBadge } from "../api/cache";
+import { getMemCached, subscribeCacheUpdated, triggerHaptic, updateAppBadge } from "../api/cache";
 import { useScrollLock, useSwipeToDismiss } from "../hooks/useScrollLock";
 
 interface UpNextPageProps {
@@ -49,6 +49,15 @@ export function UpNextPage({ user, onUserUpdated }: UpNextPageProps) {
 
   useEffect(() => {
     loadQueue();
+    return subscribeCacheUpdated("/api/tracking/up-next", (_url, data) => {
+      const res = data as { items: UpNextItem[]; waiting_for_season?: WaitingForSeasonItem[] };
+      if (res?.items) {
+        setItems(res.items);
+        setWaitingForSeason(res.waiting_for_season || []);
+        updateAppBadge(res.items.filter((i) => !i.is_upcoming).length);
+        setLoading(false);
+      }
+    });
   }, []);
 
   // Keyboard navigation (j/k to move focus, Enter to open, m to mark watched)

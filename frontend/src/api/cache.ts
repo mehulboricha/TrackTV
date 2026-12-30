@@ -6,7 +6,7 @@
 const DB_NAME = "tracktv-swr-v2";
 const STORE_CACHE = "responses";
 const STORE_QUEUE = "offline_queue";
-const MAX_MEM_ENTRIES = 120;
+const MAX_MEM_ENTRIES = 250;
 const SWR_SCHEMA_VER = "3";
 
 interface CacheRecord<T = unknown> {
@@ -159,9 +159,11 @@ export async function touchCachedTimestamp(key: string): Promise<void> {
   }
 }
 
-export async function invalidateCachePrefix(prefix: string): Promise<void> {
+export async function invalidateCachePrefixes(prefixes: string | string[]): Promise<void> {
+  const list = Array.isArray(prefixes) ? prefixes : [prefixes];
+  if (list.length === 0) return;
   for (const k of Array.from(memCache.keys())) {
-    if (k.startsWith(prefix)) memCache.delete(k);
+    if (list.some((p) => k.startsWith(p))) memCache.delete(k);
   }
   try {
     const db = await openDB();
@@ -171,7 +173,8 @@ export async function invalidateCachePrefix(prefix: string): Promise<void> {
     req.onsuccess = () => {
       const cursor = req.result;
       if (!cursor) return;
-      if (String(cursor.key).startsWith(prefix)) {
+      const keyStr = String(cursor.key);
+      if (list.some((p) => keyStr.startsWith(p))) {
         cursor.delete();
       }
       cursor.continue();
@@ -179,6 +182,85 @@ export async function invalidateCachePrefix(prefix: string): Promise<void> {
   } catch {
     // Ignore
   }
+}
+
+export async function invalidateCachePrefix(prefix: string): Promise<void> {
+  return invalidateCachePrefixes([prefix]);
+}
+
+export async function markCachePrefixesStale(prefixes: string | string[]): Promise<void> {
+  const list = Array.isArray(prefixes) ? prefixes : [prefixes];
+  if (list.length === 0) return;
+  for (const [k, rec] of memCache.entries()) {
+    if (list.some((p) => k.startsWith(p))) {
+      rec.updatedAt = 0;
+    }
+  }
+  try {
+    const db = await openDB();
+    const tx = db.transaction(STORE_CACHE, "readwrite");
+    const store = tx.objectStore(STORE_CACHE);
+    const req = store.openCursor();
+    req.onsuccess = () => {
+      const cursor = req.result;
+      if (!cursor) return;
+      const keyStr = String(cursor.key);
+      if (list.some((p) => keyStr.startsWith(p))) {
+        const rec = cursor.value as CacheRecord;
+        rec.updatedAt = 0;
+        cursor.update(rec);
+      }
+      cursor.continue();
+    };
+  } catch {
+    // Ignore
+  }
+}
+
+export function subscribeCacheUpdated(
+  urlOrPrefix: string,
+  onUpdate: (url: string, data: unknown) => void
+): () => void {
+  const handler = (e: Event) => {
+    const detail = (e as CustomEvent<{ url: string; data: unknown }>).detail;
+    if (detail && detail.url.startsWith(urlOrPrefix)) {
+      onUpdate(detail.url, detail.data);
+    }
+  };
+  window.addEventListener("tracktv:cache-updated", handler);
+  return () => window.removeEventListener("tracktv:cache-updated", handler);
+}
+
+export async function getBrowserStorageStats(): Promise<{
+  persisted: boolean;
+  usageBytes: number;
+  quotaBytes: number;
+  idbEntries: number;
+}> {
+  let persisted = false;
+  let usageBytes = 0;
+  let quotaBytes = 0;
+  let idbEntries = 0;
+  try {
+    if (navigator.storage?.persisted) {
+      persisted = await navigator.storage.persisted();
+    }
+    if (navigator.storage?.estimate) {
+      const est = await navigator.storage.estimate();
+      usageBytes = est.usage ?? 0;
+      quotaBytes = est.quota ?? 0;
+    }
+    const db = await openDB();
+    idbEntries = await new Promise<number>((resolve) => {
+      const tx = db.transaction(STORE_CACHE, "readonly");
+      const req = tx.objectStore(STORE_CACHE).count();
+      req.onsuccess = () => resolve(req.result || 0);
+      req.onerror = () => resolve(0);
+    });
+  } catch {
+    // ignore
+  }
+  return { persisted, usageBytes, quotaBytes, idbEntries };
 }
 
 export async function clearAllClientCache(): Promise<void> {

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Bookmark, Dices, Film, RotateCcw, Trash2, Tv } from "lucide-react";
 import { api, HiddenTitle, imageProxyUrl, LibraryEntry } from "../api/client";
-import { getMemCached } from "../api/cache";
+import { getMemCached, subscribeCacheUpdated } from "../api/cache";
 import { WatchlistWheelModal } from "./WatchlistWheelModal";
 
 const FILTERS = ["All", "Watching", "Plan to Watch", "On Hold", "Completed", "Dropped", "Less Like This"];
@@ -53,6 +53,12 @@ export function LibraryPage() {
         setArrivalsMap(m);
       })
       .catch(() => {});
+    return subscribeCacheUpdated("/api/library", (url, data) => {
+      if (url === "/api/library" && Array.isArray(data)) {
+        setEntries(data as LibraryEntry[]);
+        setLoading(false);
+      }
+    });
   }, []);
 
   const filtered = filter === "All" ? entries : entries.filter((e) => e.status === filter);

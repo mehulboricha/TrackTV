@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useScrollLock, useSwipeToDismiss } from "../hooks/useScrollLock";
+import { subscribeCacheUpdated } from "../api/cache";
 import {
   ArrowLeft,
   Bookmark,
@@ -208,8 +209,24 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
 
     api.lists().then((l) => !cancelled && setLists(l)).catch(() => {});
 
+    const unsubDetail = subscribeCacheUpdated(`/api/media/${validType}/${tmdbId}`, (_url, data) => {
+      if (!cancelled && data && typeof data === "object") {
+        setDetail(data as MediaDetail);
+      }
+    });
+    const unsubProgress =
+      validType === "tv"
+        ? subscribeCacheUpdated(`/api/tracking/shows/${tmdbId}/progress`, (_url, data) => {
+            if (!cancelled && data && typeof data === "object") {
+              setProgress(data as ShowProgressResponse);
+            }
+          })
+        : () => {};
+
     return () => {
       cancelled = true;
+      unsubDetail();
+      unsubProgress();
     };
   }, [validType, tmdbId, country]);
 

@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useState } from "react";
-import { Calendar, Check, Copy, Download, Lock, ShieldCheck, User as UserIcon } from "lucide-react";
+import { Calendar, Check, Copy, Database, Download, Lock, ShieldCheck, Trash2, User as UserIcon } from "lucide-react";
 import { api, CertStatus, UserProfile } from "../api/client";
+import { clearAllClientCache, getBrowserStorageStats } from "../api/cache";
 
 const AVATAR_COLORS = ["#F59E0B", "#38BDF8", "#A78BFA", "#34D399", "#FB7185", "#F97316"];
 const COUNTRIES = ["IN", "US", "GB", "CA", "AU", "DE", "JP"];
@@ -22,10 +23,22 @@ export function ProfilePage({ user, onUpdated }: ProfilePageProps) {
   const [certInfo, setCertInfo] = useState<CertStatus | null>(null);
   const [icsPath, setIcsPath] = useState<string | null>(null);
   const [icsCopied, setIcsCopied] = useState(false);
+  const [storageStats, setStorageStats] = useState<{
+    persisted: boolean;
+    usageBytes: number;
+    quotaBytes: number;
+    idbEntries: number;
+  } | null>(null);
+  const [clearingCache, setClearingCache] = useState(false);
+
+  const refreshStorageStats = () => {
+    getBrowserStorageStats().then(setStorageStats).catch(() => {});
+  };
 
   useEffect(() => {
     api.certInfo().then(setCertInfo).catch(() => {});
     api.calendarToken(false).then((res) => setIcsPath(res.feed_path)).catch(() => {});
+    refreshStorageStats();
   }, []);
 
   const handleSubmit = async (e: FormEvent) => {
@@ -280,6 +293,67 @@ export function ProfilePage({ user, onUpdated }: ProfilePageProps) {
             </p>
           </div>
         </div>
+      </div>
+
+      {/* Browser Persistent Storage & Local Cache */}
+      <div className="rounded-2xl border border-white/10 bg-[#11141D] p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="flex items-center gap-2 text-base font-semibold text-white">
+              <Database className="h-4 w-4 text-sky-400" />
+              Browser Persistent Storage &amp; Local Cache
+            </h2>
+            <p className="mt-0.5 text-xs text-zinc-400">
+              HTTPS enables durable IndexedDB + Service Worker poster caching (up to 2,500 images) across app updates.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={clearingCache}
+            onClick={() => {
+              setClearingCache(true);
+              void clearAllClientCache()
+                .then(() => {
+                  if (typeof caches !== "undefined") {
+                    return caches.delete("tracktv-images-v1").catch(() => false);
+                  }
+                  return false;
+                })
+                .finally(() => {
+                  setClearingCache(false);
+                  refreshStorageStats();
+                });
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#090A0F] px-3.5 py-2 text-xs font-medium text-zinc-300 hover:border-red-500/40 hover:text-red-300 disabled:opacity-50"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            {clearingCache ? "Clearing..." : "Clear Local Browser Cache"}
+          </button>
+        </div>
+
+        {storageStats && (
+          <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-3">
+            <div className="rounded-xl border border-white/[0.06] bg-[#090A0F] p-3">
+              <div className="text-zinc-500">Persistence Status</div>
+              <div className={`mt-1 font-semibold ${storageStats.persisted ? "text-emerald-400" : "text-amber-300"}`}>
+                {storageStats.persisted ? "Granted (Durable)" : "Best-Effort"}
+              </div>
+            </div>
+            <div className="rounded-xl border border-white/[0.06] bg-[#090A0F] p-3">
+              <div className="text-zinc-500">Browser Storage Used</div>
+              <div className="mt-1 font-mono-tech font-semibold text-zinc-200">
+                {(storageStats.usageBytes / (1024 * 1024)).toFixed(1)} MB
+                {storageStats.quotaBytes > 0 ? ` / ${(storageStats.quotaBytes / (1024 * 1024 * 1024)).toFixed(1)} GB` : ""}
+              </div>
+            </div>
+            <div className="rounded-xl border border-white/[0.06] bg-[#090A0F] p-3">
+              <div className="text-zinc-500">Cached API Responses</div>
+              <div className="mt-1 font-mono-tech font-semibold text-zinc-200">
+                {storageStats.idbEntries} entries
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

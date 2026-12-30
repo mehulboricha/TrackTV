@@ -4,8 +4,9 @@ import {
   enqueueOfflineMutation,
   getIdbCacheEntry,
   getMemCacheEntry,
-  invalidateCachePrefix,
+  invalidateCachePrefixes,
   listOfflineMutations,
+  markCachePrefixesStale,
   removeOfflineMutation,
   setCached,
   setMemCached,
@@ -791,6 +792,9 @@ async function cachedGet<T>(url: string, freshTtlMs = 20_000): Promise<T> {
           void touchCachedTimestamp(url);
         } else {
           void setCached(url, res.data, res.etag);
+          window.dispatchEvent(
+            new CustomEvent("tracktv:cache-updated", { detail: { url, data: res.data } })
+          );
         }
       })
       .catch(() => {});
@@ -820,17 +824,30 @@ async function cachedGet<T>(url: string, freshTtlMs = 20_000): Promise<T> {
   return res.data;
 }
 
-async function mutatingFetch<T>(url: string, init?: RequestInit, invalidatePrefix = "/api/"): Promise<T> {
+async function mutatingFetch<T>(
+  url: string,
+  init?: RequestInit,
+  invalidatePrefixes: string | string[] = "/api/",
+  stalePrefixes: string | string[] = []
+): Promise<T> {
   const res = await apiFetch<T>(url, init);
-  await invalidateCachePrefix(invalidatePrefix);
+  await invalidateCachePrefixes(invalidatePrefixes);
+  await markCachePrefixesStale(stalePrefixes);
   return res;
 }
 
-async function queueableMutate<T>(url: string, method: string, body: unknown, invalidatePrefix = "/api/"): Promise<T> {
+async function queueableMutate<T>(
+  url: string,
+  method: string,
+  body: unknown,
+  invalidatePrefixes: string | string[] = "/api/",
+  stalePrefixes: string | string[] = []
+): Promise<T> {
   const serialized = JSON.stringify(body);
   try {
     const res = await apiFetch<T>(url, { method, body: serialized });
-    await invalidateCachePrefix(invalidatePrefix);
+    await invalidateCachePrefixes(invalidatePrefixes);
+    await markCachePrefixesStale(stalePrefixes);
     return res;
   } catch (err) {
     if (err instanceof TypeError || !navigator.onLine) {
@@ -859,7 +876,7 @@ export async function flushOfflineMutations(): Promise<number> {
     }
   }
   if (flushed > 0) {
-    await invalidateCachePrefix("/api/");
+    await invalidateCachePrefixes(["/api/tracking/", "/api/library", "/api/stats/", "/api/calendar"]);
   }
   return flushed;
 }
@@ -887,10 +904,10 @@ export const api = {
     });
   },
   detail: (mediaType: MediaType, tmdbId: number, country: string) =>
-    cachedGet<MediaDetail>(`/api/media/${mediaType}/${tmdbId}?country=${encodeURIComponent(country)}`, 300_000),
+    cachedGet<MediaDetail>(`/api/media/${mediaType}/${tmdbId}?country=${encodeURIComponent(country)}`, 1_800_000),
   season: (tmdbId: number, seasonNumber: number) =>
-    cachedGet<SeasonDetailResponse>(`/api/media/tv/${tmdbId}/season/${seasonNumber}`, 600_000),
-  person: (personId: number) => cachedGet<PersonDetail>(`/api/person/${personId}`, 900_000),
+    cachedGet<SeasonDetailResponse>(`/api/media/tv/${tmdbId}/season/${seasonNumber}`, 3_600_000),
+  person: (personId: number) => cachedGet<PersonDetail>(`/api/person/${personId}`, 7_200_000),
   library: () => cachedGet<LibraryEntry[]>("/api/library", 120_000),
   upsertLibrary: (body: {
     tmdb_id: number;
@@ -904,9 +921,30 @@ export const api = {
     reaction_tag?: ReactionTag;
     clear_reaction?: boolean;
     notes?: string;
-  }) => queueableMutate<LibraryEntry>("/api/library", "POST", body),
+  }) =>
+    queueableMutate<LibraryEntry>(
+      "/api/library",
+      "POST",
+      body,
+      [
+        "/api/library",
+        "/api/tracking/shows/",
+        "/api/stats/",
+        "/api/recommendations",
+        "/api/discover/",
+        `/api/media/${body.media_type}/${body.tmdb_id}`,
+      ],
+      ["/api/tracking/up-next"]
+    ),
   removeLibrary: (mediaType: MediaType, tmdbId: number) =>
-    mutatingFetch<void>(`/api/library/${mediaType}/${tmdbId}`, { method: "DELETE" }),
+    mutatingFetch<void>(`/api/library/${mediaType}/${tmdbId}`, { method: "DELETE" }, [
+      "/api/library",
+      "/api/tracking/",
+      "/api/stats/",
+      "/api/recommendations",
+      "/api/discover/",
+      `/api/media/${mediaType}/${tmdbId}`,
+    ]),
 
   // Phase 2 Tracking, Up Next, Rewatches & Custom Lists
   upNext: () => cachedGet<UpNextQueueResponse>("/api/tracking/up-next", 60_000),
@@ -922,11 +960,19 @@ export const api = {
     favorite_character?: string;
     notes?: string;
     watched_with_user_ids?: number[];
-  }) => queueableMutate<ShowProgressResponse>("/api/tracking/episodes/watch", "POST", body),
+  }) =>
+    queueableMutate<ShowProgressResponse>(
+      "/api/tracking/episodes/watch",
+      "POST",
+      body,
+      ["/api/tracking/shows/", "/api/library", "/api/stats/", "/api/calendar", `/api/media/tv/${body.tmdb_id}`],
+      ["/api/tracking/up-next"]
+    ),
   unwatchEpisode: (tmdbId: number, seasonNumber: number, episodeNumber: number) =>
     mutatingFetch<ShowProgressResponse>(
       `/api/tracking/episodes/watch/${tmdbId}/${seasonNumber}/${episodeNumber}`,
-      { method: "DELETE" }
+      { method: "DELETE" },
+      ["/api/tracking/", "/api/library", "/api/stats/", "/api/calendar", `/api/media/tv/${tmdbId}`]
     ),
   updateEpisodeLog: (body: {
     tmdb_id: number;
@@ -940,45 +986,66 @@ export const api = {
     clear_reaction?: boolean;
     favorite_character?: string;
     notes?: string;
-  }) => queueableMutate<EpisodeLog>("/api/tracking/episodes/log", "PATCH", body),
+  }) =>
+    queueableMutate<EpisodeLog>("/api/tracking/episodes/log", "PATCH", body, [
+      "/api/tracking/",
+      "/api/stats/",
+      `/api/media/tv/${body.tmdb_id}`,
+    ]),
   markSeason: (
     tmdbId: number,
     seasonNumber: number,
     watched: boolean,
     opts?: { watched_at?: string; undated?: boolean }
   ) =>
-    mutatingFetch<ShowProgressResponse>("/api/tracking/episodes/mark-season", {
-      method: "POST",
-      body: JSON.stringify({ tmdb_id: tmdbId, season_number: seasonNumber, watched, ...(opts || {}) }),
-    }),
+    mutatingFetch<ShowProgressResponse>(
+      "/api/tracking/episodes/mark-season",
+      {
+        method: "POST",
+        body: JSON.stringify({ tmdb_id: tmdbId, season_number: seasonNumber, watched, ...(opts || {}) }),
+      },
+      ["/api/tracking/", "/api/library", "/api/stats/", "/api/calendar", `/api/media/tv/${tmdbId}`]
+    ),
   markUpToHere: (
     tmdbId: number,
     seasonNumber: number,
     episodeNumber?: number,
     opts?: { watched_at?: string; undated?: boolean }
   ) =>
-    mutatingFetch<ShowProgressResponse>("/api/tracking/episodes/mark-up-to", {
-      method: "POST",
-      body: JSON.stringify({
-        tmdb_id: tmdbId,
-        season_number: seasonNumber,
-        ...(episodeNumber !== undefined ? { episode_number: episodeNumber } : {}),
-        ...(opts || {}),
-      }),
-    }),
+    mutatingFetch<ShowProgressResponse>(
+      "/api/tracking/episodes/mark-up-to",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          tmdb_id: tmdbId,
+          season_number: seasonNumber,
+          ...(episodeNumber !== undefined ? { episode_number: episodeNumber } : {}),
+          ...(opts || {}),
+        }),
+      },
+      ["/api/tracking/", "/api/library", "/api/stats/", "/api/calendar", `/api/media/tv/${tmdbId}`]
+    ),
   rewatchCycles: (mediaType: MediaType, tmdbId: number) =>
     apiFetch<RewatchCycle[]>(`/api/tracking/rewatch/${mediaType}/${tmdbId}`),
   startRewatch: (mediaType: MediaType, tmdbId: number) =>
-    mutatingFetch<RewatchCycle[]>(`/api/tracking/rewatch/${mediaType}/${tmdbId}/start`, { method: "POST" }),
+    mutatingFetch<RewatchCycle[]>(
+      `/api/tracking/rewatch/${mediaType}/${tmdbId}/start`,
+      { method: "POST" },
+      ["/api/tracking/", "/api/library", "/api/stats/", `/api/media/${mediaType}/${tmdbId}`]
+    ),
   completeRewatch: (
     mediaType: MediaType,
     tmdbId: number,
     body: { rating?: number; notes?: string; watched_with_user_ids?: number[] } = {}
   ) =>
-    mutatingFetch<RewatchCycle[]>(`/api/tracking/rewatch/${mediaType}/${tmdbId}/complete`, {
-      method: "POST",
-      body: JSON.stringify(body),
-    }),
+    mutatingFetch<RewatchCycle[]>(
+      `/api/tracking/rewatch/${mediaType}/${tmdbId}/complete`,
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      },
+      ["/api/tracking/", "/api/library", "/api/stats/", `/api/media/${mediaType}/${tmdbId}`]
+    ),
   householdNudges: () => apiFetch<HouseholdNudge[]>("/api/household/nudges"),
   createHouseholdNudge: (body: {
     recipient_id: number;
@@ -1000,9 +1067,19 @@ export const api = {
 
   hiddenTitles: () => apiFetch<HiddenTitle[]>("/api/hidden"),
   hideTitle: (body: { tmdb_id: number; media_type: MediaType; title: string; poster_path?: string | null }) =>
-    mutatingFetch<HiddenTitle>("/api/hidden", { method: "POST", body: JSON.stringify(body) }),
+    mutatingFetch<HiddenTitle>("/api/hidden", { method: "POST", body: JSON.stringify(body) }, [
+      "/api/hidden",
+      "/api/recommendations",
+      "/api/discover/",
+      `/api/media/${body.media_type}/${body.tmdb_id}`,
+    ]),
   unhideTitle: (mediaType: MediaType, tmdbId: number) =>
-    mutatingFetch<void>(`/api/hidden/${mediaType}/${tmdbId}`, { method: "DELETE" }),
+    mutatingFetch<void>(`/api/hidden/${mediaType}/${tmdbId}`, { method: "DELETE" }, [
+      "/api/hidden",
+      "/api/recommendations",
+      "/api/discover/",
+      `/api/media/${mediaType}/${tmdbId}`,
+    ]),
 
   lists: () => cachedGet<CustomList[]>("/api/lists", 180_000),
   createList: (body: { name: string; description?: string; is_shared?: boolean; rule?: SmartListRule | null }) =>
@@ -1305,5 +1382,55 @@ export const api = {
   connectivity: () => apiFetch<{ wan_online: boolean; local_mode: boolean }>("/api/connectivity"),
   checkConnectivity: () => apiFetch<{ wan_online: boolean; local_mode: boolean }>("/api/connectivity/check", { method: "POST" }),
 };
+
+let prewarmStarted = false;
+
+export async function prewarmPersistentCache(country = "IN"): Promise<void> {
+  if (prewarmStarted || typeof window === "undefined" || !navigator.onLine) return;
+  const conn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+  if (conn?.saveData) return;
+  prewarmStarted = true;
+  try {
+    const now = new Date();
+    const calStart = new Date(now.getFullYear(), now.getMonth(), 1);
+    const calEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+    const fmtDate = (d: Date) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+    const [upNextRes, libRes] = await Promise.all([
+      api.upNext().catch(() => null),
+      api.library().catch(() => null),
+      api.lists().catch(() => null),
+      api.statsOverview().catch(() => null),
+      api.calendar(fmtDate(calStart), fmtDate(calEnd)).catch(() => null),
+    ]);
+    const warmedUrls = new Set<string>();
+    const warmImg = (url: string | null) => {
+      if (!url || warmedUrls.has(url)) return;
+      warmedUrls.add(url);
+      void fetch(url, { credentials: "same-origin" }).catch(() => {});
+    };
+
+    const items = upNextRes?.items?.slice(0, 6) ?? [];
+    for (const item of items) {
+      void api.detail("tv", item.tmdb_id, country).catch(() => {});
+      void api.showProgress(item.tmdb_id).catch(() => {});
+      if (item.next_season) {
+        void api.season(item.tmdb_id, item.next_season).catch(() => {});
+      }
+      warmImg(imageProxyUrl(item.poster_path, "w342"));
+      warmImg(imageProxyUrl(item.next_episode_still, "w300"));
+    }
+
+    const priorityLib = (libRes ?? [])
+      .filter((e) => e.status === "Watching" || e.status === "Plan to Watch")
+      .slice(0, 40);
+    for (const entry of priorityLib) {
+      warmImg(imageProxyUrl(entry.poster_path, "w342"));
+    }
+  } catch {
+    // Ignore background prewarm failures
+  }
+}
 
 export { queueableMutate };

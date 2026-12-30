@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { AlertTriangle, Check, Clock, Film, Flame, Play, RefreshCw, Sparkles, Star, Tv } from "lucide-react";
 import { api, HouseholdNudge, imageProxyUrl, MediaSummary, StarterDeckItem, UpNextItem, UpNextQueueResponse, UserProfile } from "../api/client";
-import { getIdbCached, getMemCached } from "../api/cache";
+import { getIdbCached, getMemCached, subscribeCacheUpdated } from "../api/cache";
 import { MediaCard, MediaCardSkeleton } from "./MediaCard";
 import { HideButton } from "./HideButton";
 
@@ -141,8 +141,17 @@ export function HomePage({ user }: HomePageProps) {
       .catch(() => {
         if (!cancelled) setUpNextLoaded(true);
       });
+    const unsub = subscribeCacheUpdated("/api/tracking/up-next", (_url, data) => {
+      if (cancelled) return;
+      const payload = data as UpNextQueueResponse;
+      if (payload?.items) {
+        setUpNextItems(payload.items);
+        setUpNextLoaded(true);
+      }
+    });
     return () => {
       cancelled = true;
+      unsub();
     };
   }, [upNextHintKey]);
 
