@@ -76,6 +76,11 @@ export function AdminPage({ currentUser, onUserUpdated, onImpersonated }: AdminP
   const [imageCacheTtlDays, setImageCacheTtlDays] = useState<number>(175);
   const [backupRetentionCount, setBackupRetentionCount] = useState<number>(14);
   const [tmdbRateLimitRps, setTmdbRateLimitRps] = useState<number>(10);
+  const [tmdbConfigured, setTmdbConfigured] = useState<boolean>(false);
+  const [tmdbKeySource, setTmdbKeySource] = useState<"ui" | "env" | "none">("none");
+  const [tmdbKeyHint, setTmdbKeyHint] = useState<string | null>(null);
+  const [tmdbKeyInput, setTmdbKeyInput] = useState<string>("");
+  const [savingTmdbKey, setSavingTmdbKey] = useState<boolean>(false);
   const [savingCacheSettings, setSavingCacheSettings] = useState(false);
   const [runningGc, setRunningGc] = useState(false);
 
@@ -132,6 +137,9 @@ export function AdminPage({ currentUser, onUserUpdated, onImpersonated }: AdminP
         setImageCacheTtlDays(s.image_cache_ttl_days);
         setBackupRetentionCount(s.backup_retention_count);
         setTmdbRateLimitRps(s.tmdb_rate_limit_rps);
+        setTmdbConfigured(s.tmdb_configured);
+        setTmdbKeySource(s.tmdb_key_source);
+        setTmdbKeyHint(s.tmdb_key_hint);
       })
       .catch(() => {});
     api
@@ -811,6 +819,82 @@ export function AdminPage({ currentUser, onUserUpdated, onImpersonated }: AdminP
           >
             {savingCacheSettings ? "Saving..." : "Save Cache Settings"}
           </button>
+        </div>
+
+        <div className="border-t border-white/[0.06] pt-4 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-xs font-semibold text-white">TMDB API Key (v3 Key or v4 Read Token)</div>
+              <p className="text-[11px] text-zinc-400">
+                Stored in <code className="font-mono-tech">/data/config/tracktv.db</code> and applied immediately with zero restart.
+              </p>
+            </div>
+            <span
+              className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                tmdbConfigured
+                  ? "border-emerald-400/30 bg-emerald-400/10 text-emerald-300"
+                  : "border-amber-400/30 bg-amber-400/10 text-amber-300"
+              }`}
+            >
+              {tmdbConfigured
+                ? `Configured via ${tmdbKeySource === "ui" ? "Admin UI" : "Env"} (${tmdbKeyHint ?? "••••"})`
+                : "Not Configured"}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="password"
+              value={tmdbKeyInput}
+              onChange={(e) => setTmdbKeyInput(e.target.value)}
+              placeholder={tmdbConfigured ? "Enter new TMDB key/token to update..." : "Paste TMDB v3 API key or v4 Bearer token..."}
+              className="min-w-[260px] flex-1 rounded-xl border border-white/10 bg-[#090A0F] px-3 py-2 text-xs font-mono-tech text-white outline-none focus:border-amber-400"
+            />
+            <button
+              type="button"
+              disabled={savingTmdbKey || !tmdbKeyInput.trim()}
+              onClick={async () => {
+                setSavingTmdbKey(true);
+                try {
+                  const res = await api.adminUpdateSettings({ tmdb_api_key: tmdbKeyInput.trim() });
+                  setTmdbConfigured(res.tmdb_configured);
+                  setTmdbKeySource(res.tmdb_key_source);
+                  setTmdbKeyHint(res.tmdb_key_hint);
+                  setTmdbKeyInput("");
+                  notify("TMDB API key saved and activated");
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : "Failed to save TMDB API key");
+                } finally {
+                  setSavingTmdbKey(false);
+                }
+              }}
+              className="rounded-xl bg-amber-400 px-3.5 py-2 text-xs font-semibold text-zinc-950 hover:bg-amber-300 disabled:opacity-50"
+            >
+              {savingTmdbKey ? "Saving..." : "Save TMDB Key"}
+            </button>
+            {tmdbKeySource === "ui" && (
+              <button
+                type="button"
+                disabled={savingTmdbKey}
+                onClick={async () => {
+                  setSavingTmdbKey(true);
+                  try {
+                    const res = await api.adminUpdateSettings({ tmdb_api_key: "" });
+                    setTmdbConfigured(res.tmdb_configured);
+                    setTmdbKeySource(res.tmdb_key_source);
+                    setTmdbKeyHint(res.tmdb_key_hint);
+                    notify("Cleared Admin UI TMDB key");
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : "Failed to clear TMDB key");
+                  } finally {
+                    setSavingTmdbKey(false);
+                  }
+                }}
+                className="rounded-xl border border-white/10 bg-[#090A0F] px-3 py-2 text-xs font-medium text-zinc-300 hover:border-rose-500/40 hover:text-rose-300 disabled:opacity-50"
+              >
+                Clear Key
+              </button>
+            )}
+          </div>
         </div>
       </div>
 

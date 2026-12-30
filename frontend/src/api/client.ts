@@ -481,6 +481,9 @@ export interface AdminSettings {
   image_cache_ttl_days: number;
   backup_retention_count: number;
   tmdb_rate_limit_rps: number;
+  tmdb_configured: boolean;
+  tmdb_key_source: "ui" | "env" | "none";
+  tmdb_key_hint: string | null;
 }
 
 export interface PublicProfile {
@@ -1188,7 +1191,7 @@ export const api = {
       method: "POST",
     }),
   adminSettings: () => apiFetch<AdminSettings>("/api/admin/settings"),
-  adminUpdateSettings: (patch: Partial<AdminSettings>) =>
+  adminUpdateSettings: (patch: Partial<AdminSettings> & { tmdb_api_key?: string }) =>
     apiFetch<AdminSettings>("/api/admin/settings", {
       method: "PATCH",
       body: JSON.stringify(patch),

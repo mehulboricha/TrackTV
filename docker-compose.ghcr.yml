@@ -14,15 +14,13 @@ services:
       - "${HOST_HTTP_PORT:-4567}:${HTTP_PORT:-4567}"
       - "${HOST_HTTPS_PORT:-4568}:${HTTPS_PORT:-4568}"
     environment:
-      TMDB_API_KEY: ${TMDB_API_KEY:-}
       DEFAULT_COUNTRY: ${DEFAULT_COUNTRY:-IN}
       TZ: ${TZ:-Asia/Kolkata}
       HTTP_PORT: ${HTTP_PORT:-4567}
       HTTPS_PORT: ${HTTPS_PORT:-4568}
       CONFIG_DIR: /data/config
       CACHE_DIR: /data/cache
-      # Production: WARNING (recommended, minimal log I/O); Dev/Debug: INFO
-      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LOG_LEVEL: ${LOG_LEVEL:-WARNING}
     volumes:
       - ./data/config:/data/config
       - ./data/cache:/data/cache

@@ -139,7 +139,7 @@ tracktv/
 ### Key API Contracts
 - **Health & Connectivity:** `GET /api/health` (public), `GET /api/connectivity` (WAN status + active probe).
 - **Auth & Setup:** `GET /api/auth/setup-status`, `POST /api/auth/setup` (First-Run Setup Wizard when `users` is empty), `GET /api/auth/profiles`, `POST /api/auth/login` (password, rate-limited), `POST /api/auth/logout`, `GET/PATCH /api/auth/me`, `POST /api/auth/stop-impersonate`.
-- **Admin & Backups:** `GET/POST/PATCH/DELETE /api/admin/users*`, `POST /api/admin/users/{id}/impersonate`, `GET/PATCH /api/admin/settings` (`debug_mode`, `backups_enabled`, `cache_max_mb`, `metadata_ttl_days`, `watch_providers_ttl_days`, `image_cache_ttl_days`, `backup_retention_count`), `POST /api/admin/cache-gc`, `GET /api/admin/cache-stats`, `GET /api/admin/backups`, `POST /api/admin/backups/run`, `POST /api/admin/backups/{filename}/restore`, `DELETE /api/admin/backups/{filename}`, `GET /api/admin/backup/sqlite`.
+- **Admin & Backups:** `GET/POST/PATCH/DELETE /api/admin/users*`, `POST /api/admin/users/{id}/impersonate`, `GET/PATCH /api/admin/settings` (`debug_mode`, `backups_enabled`, `https_only`, `cache_max_mb`, `metadata_ttl_days`, `watch_providers_ttl_days`, `image_cache_ttl_days`, `backup_retention_count`, `tmdb_rate_limit_rps`, `tmdb_api_key`), `POST /api/admin/cache-gc`, `GET /api/admin/cache-stats`, `GET /api/admin/backups`, `POST /api/admin/backups/run`, `POST /api/admin/backups/{filename}/restore`, `DELETE /api/admin/backups/{filename}`, `GET /api/admin/backup/sqlite`.
 - **Certs:** `GET /api/certs/info`, `GET /api/certs/ca.crt`, `GET /api/certs/tracktv-ca.mobileconfig` (accessible to **all** users, admin and non-admin); `GET /api/certs/status`, `POST /api/certs/generate` (`require_admin`).
 - **Media, Tracking & Discovery:** `GET /api/media/{type}/{id}`, `GET /api/media/tv/{id}/season/{n}`, `GET /api/media/search`, `GET /api/discover/trending`, `GET /api/images/{size}/{file}`, `GET /api/tracking/up-next` (returns `items` + `waiting_for_season`), `POST /api/tracking/episodes/watch` (`watched_with_user_ids` co-watch sync), `POST /api/tracking/episodes/mark-season`, `POST /api/tracking/episodes/mark-up-to`, `PATCH /api/tracking/episodes/log`, `GET /api/library/streaming-arrivals`, `GET /api/lists/{id}/arr-feed`, `GET/POST/PATCH /api/household/nudges*`, `GET/POST /api/hidden*`, `GET /api/recommendations*` (`for_you`, `tonight`, `blend`, `ai_curate`, `starter-deck`).
 - **Ecosystem:** `POST /api/scrobble/{jellyfin|plex|emby|generic}/{token}`, `/api/integrations/*`, `/api/importers/*`, `/api/calendar*`, `/api/stats/overview`.
@@ -157,12 +157,11 @@ tracktv/
 ## 5. Configuration & Deployment
 
 ### Environment Variables (`.env.example`)
-- `TMDB_API_KEY`: TMDB v3 key or v4 Bearer token.
 - `DEFAULT_COUNTRY=IN`, `TZ=Asia/Kolkata`
 - `CONFIG_DIR=/data/config`, `CACHE_DIR=/data/cache`
 - `HOST_HTTP_PORT=4567`, `HOST_HTTPS_PORT=4568` (Docker host publish ports), `HTTP_PORT=4567`, `HTTPS_PORT=4568` (container listen ports)
-- `PUID=1000`, `PGID=1000`, `LOG_LEVEL=INFO`
-- Cache cap (`cache_max_mb=4096` unified across `image_cache/` + `cache.db`), TTLs (`metadata_ttl_days=175`, `watch_providers_ttl_days=14`, `image_cache_ttl_days=175`), `tmdb_rate_limit_rps=10.0`, and `backup_retention_count=14` are persisted in `app_settings` and managed live in the Admin UI.
+- `PUID=1000`, `PGID=1000`, `LOG_LEVEL=WARNING`
+- `tmdb_api_key` (v3 key or v4 token), cache cap (`cache_max_mb=4096` unified across `image_cache/` + `cache.db`), TTLs (`metadata_ttl_days=175`, `watch_providers_ttl_days=14`, `image_cache_ttl_days=175`), `tmdb_rate_limit_rps=10.0`, and `backup_retention_count=14` are persisted in `app_settings` and managed live in the Admin UI.
 
 ### Build, Test & Run Commands
 - **Start/Rebuild Container (standalone binary):** `docker-compose up -d --build`

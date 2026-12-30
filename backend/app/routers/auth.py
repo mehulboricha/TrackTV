@@ -67,6 +67,9 @@ async def apply_runtime_settings_from_db(db: AsyncSession, settings) -> None:
     https_row = await db.get(AppSetting, "https_only")
     certs_ready = (settings.certs_dir / "server.crt").exists() and (settings.certs_dir / "server.key").exists()
     settings.https_only = bool(https_row and https_row.value.strip().lower() == "true" and certs_ready)
+    tmdb_row = await db.get(AppSetting, "tmdb_api_key")
+    if tmdb_row is not None and tmdb_row.value.strip():
+        settings.tmdb_api_key = tmdb_row.value.strip()
 
 
 def to_user_response(

@@ -1,3 +1,4 @@
+import os
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -246,6 +247,17 @@ async def impersonate_user(
     )
 
 
+async def _tmdb_settings_meta(db: AsyncSession, s) -> tuple[bool, str, str | None]:
+    ui_row = await db.get(AppSetting, "tmdb_api_key")
+    has_ui = bool(ui_row is not None and ui_row.value.strip())
+    key = s.tmdb_api_key.strip()
+    if not s.tmdb_configured:
+        return False, "none", None
+    source = "ui" if has_ui else "env"
+    hint = f"••••{key[-4:]}" if len(key) >= 4 else "••••"
+    return True, source, hint
+
+
 @router.get("/settings", response_model=AdminSettingsResponse)
 async def get_admin_settings(
     request: Request,
@@ -254,6 +266,7 @@ async def get_admin_settings(
 ) -> AdminSettingsResponse:
     s = request.app.state.settings
     await apply_runtime_settings_from_db(db, s)
+    tmdb_configured, tmdb_key_source, tmdb_key_hint = await _tmdb_settings_meta(db, s)
     return AdminSettingsResponse(
         debug_mode=await get_debug_mode_flag(db),
         backups_enabled=await get_backups_enabled_flag(db),
@@ -264,6 +277,9 @@ async def get_admin_settings(
         image_cache_ttl_days=s.image_cache_ttl_days,
         backup_retention_count=s.backup_retention_count,
         tmdb_rate_limit_rps=s.tmdb_rate_limit_rps,
+        tmdb_configured=tmdb_configured,
+        tmdb_key_source=tmdb_key_source,
+        tmdb_key_hint=tmdb_key_hint,
     )
 
 
@@ -295,6 +311,17 @@ async def update_admin_settings(
         await _set_val("https_only", "true" if body.https_only else "false")
         s.https_only = bool(body.https_only)
 
+    if body.tmdb_api_key is not None:
+        cleaned_key = body.tmdb_api_key.strip()
+        if cleaned_key:
+            await _set_val("tmdb_api_key", cleaned_key)
+            s.tmdb_api_key = cleaned_key
+        else:
+            existing_key = await db.get(AppSetting, "tmdb_api_key")
+            if existing_key is not None:
+                await db.delete(existing_key)
+            s.tmdb_api_key = os.environ.get("TMDB_API_KEY", "").strip()
+
     if body.debug_mode is not None:
         await _set_val("debug_mode", "true" if body.debug_mode else "false")
     if body.backups_enabled is not None:
@@ -319,6 +346,7 @@ async def update_admin_settings(
         request.app.state.tmdb_client.rate_limiter.set_rate(rps)
 
     await db.commit()
+    tmdb_configured, tmdb_key_source, tmdb_key_hint = await _tmdb_settings_meta(db, s)
     return AdminSettingsResponse(
         debug_mode=await get_debug_mode_flag(db),
         backups_enabled=await get_backups_enabled_flag(db),
@@ -329,6 +357,9 @@ async def update_admin_settings(
         image_cache_ttl_days=s.image_cache_ttl_days,
         backup_retention_count=s.backup_retention_count,
         tmdb_rate_limit_rps=s.tmdb_rate_limit_rps,
+        tmdb_configured=tmdb_configured,
+        tmdb_key_source=tmdb_key_source,
+        tmdb_key_hint=tmdb_key_hint,
     )
 
 

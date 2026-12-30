@@ -292,6 +292,17 @@ def test_v2_setup_token_version_certs_backups_and_connectivity(tmp_path: Path):
             ho_off = client.patch("/api/admin/settings", json={"https_only": False}, headers={"X-Forwarded-Proto": "https"})
             assert ho_off.status_code == 200
             assert ho_off.json()["https_only"] is False
+
+            # Admin UI TMDB API key management (masked hint, never returns raw key)
+            tk_set = client.patch("/api/admin/settings", json={"tmdb_api_key": "demo_tmdb_key_9876"})
+            assert tk_set.status_code == 200
+            assert tk_set.json()["tmdb_configured"] is True
+            assert tk_set.json()["tmdb_key_source"] == "ui"
+            assert tk_set.json()["tmdb_key_hint"] == "••••9876"
+            assert "demo_tmdb_key_9876" not in tk_set.text
+            tk_clr = client.patch("/api/admin/settings", json={"tmdb_api_key": ""})
+            assert tk_clr.status_code == 200
+            assert tk_clr.json()["tmdb_key_source"] in ("env", "none")
     finally:
         asyncio.run(cache_engine.dispose())
         asyncio.run(engine.dispose())

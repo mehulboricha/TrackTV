@@ -96,6 +96,9 @@ class AdminSettingsResponse(BaseModel):
     image_cache_ttl_days: int = 175
     backup_retention_count: int = 14
     tmdb_rate_limit_rps: float = 10.0
+    tmdb_configured: bool = False
+    tmdb_key_source: str = "none"
+    tmdb_key_hint: Optional[str] = None
 
 
 class AdminSettingsUpdateRequest(BaseModel):
@@ -108,6 +111,7 @@ class AdminSettingsUpdateRequest(BaseModel):
     image_cache_ttl_days: Optional[int] = Field(default=None, ge=1, le=175)
     backup_retention_count: Optional[int] = Field(default=None, ge=1, le=90)
     tmdb_rate_limit_rps: Optional[float] = Field(default=None, ge=0.5, le=40.0)
+    tmdb_api_key: Optional[str] = Field(default=None, max_length=512)
 
 
 class BackupFileSummary(BaseModel):

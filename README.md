@@ -122,7 +122,6 @@ Open **`http://localhost:4567`** (or `http://<raspberry-pi-ip>:4567`) to complet
 
 | Variable | Default | Required | Description |
 | --- | --- | --- | --- |
-| `TMDB_API_KEY` | *(empty)* | Recommended | TMDB v3 API key or v4 Bearer token for live metadata & artwork |
 | `DEFAULT_COUNTRY` | `IN` | No | Default ISO 3166-1 country for OTT Watch Providers |
 | `TZ` | `Asia/Kolkata` | No | Local timezone for release calendar, `.ics`, and nightly jobs |
 | `CONFIG_DIR` | `/data/config` | No | Permanent `tracktv.db`, `.secret_key`, and `certs/` |
@@ -130,7 +129,7 @@ Open **`http://localhost:4567`** (or `http://<raspberry-pi-ip>:4567`) to complet
 | `HOST_HTTP_PORT` / `HOST_HTTPS_PORT` | `4567` / `4568` | No | Published Docker host ports |
 | `HTTP_PORT` / `HTTPS_PORT` | `4567` / `4568` | No | Container listen ports (also used in `network_mode: host`) |
 | `PUID` / `PGID` | `1000` | No | Non-root container UID/GID |
-| `LOG_LEVEL` | `INFO` | No | Uvicorn / application log level |
+| `LOG_LEVEL` | `WARNING` | No | Uvicorn / application log level |
 
 ---
 

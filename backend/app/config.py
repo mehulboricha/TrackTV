@@ -43,7 +43,7 @@ class Settings(BaseSettings):
     https_only: bool = False
     backup_retention_count: int = Field(default=14, ge=1, le=90)
     session_ttl_days: int = Field(default=30, ge=1, le=365)
-    log_level: str = "INFO"
+    log_level: str = "WARNING"
 
     def model_post_init(self, __context) -> None:
         if self.image_cache_max_mb is not None and "cache_max_mb" not in self.model_fields_set:
