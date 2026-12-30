@@ -6,14 +6,8 @@ import secrets
 from typing import Any, Optional
 from zoneinfo import ZoneInfo
 
-try:
-    import orjson
-
-    def _fast_loads(raw: str | bytes) -> Any:
-        return orjson.loads(raw)
-except ImportError:  # pragma: no cover
-    def _fast_loads(raw: str | bytes) -> Any:
-        return json.loads(raw)
+def _fast_loads(raw: str | bytes) -> Any:
+    return json.loads(raw)
 
 import httpx
 from sqlalchemy import select

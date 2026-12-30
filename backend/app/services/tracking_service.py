@@ -4,14 +4,8 @@ import json
 import logging
 from typing import Optional
 
-try:
-    import orjson
-
-    def _fast_loads(raw: str | bytes) -> dict:
-        return orjson.loads(raw)
-except ImportError:  # pragma: no cover
-    def _fast_loads(raw: str | bytes) -> dict:
-        return json.loads(raw)
+def _fast_loads(raw: str | bytes) -> dict:
+    return json.loads(raw)
 
 from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession

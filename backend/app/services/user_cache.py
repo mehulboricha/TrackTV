@@ -2,11 +2,6 @@ import hashlib
 import time
 from typing import Any, Optional
 
-try:
-    import orjson
-except ImportError:  # pragma: no cover
-    orjson = None  # type: ignore[assignment]
-
 # Lightweight per-user micro-cache for computed endpoints (up_next, stats_overview, recs).
 # Bounded to avoid unbounded memory growth on low-RAM hosts.
 _MAX_USERS = 128
