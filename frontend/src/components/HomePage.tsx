@@ -215,7 +215,7 @@ export function HomePage({ user }: HomePageProps) {
   };
 
   const hero = items[0];
-  const heroBackdrop = imageProxyUrl(hero?.backdrop_path, "w1280");
+  const heroBackdrop = imageProxyUrl(hero?.backdrop_path, "original");
   const gridCandidates = items.slice(1);
   const evenLimit =
     gridCandidates.length >= gridCols
@@ -226,16 +226,24 @@ export function HomePage({ user }: HomePageProps) {
   return (
     <div className="mx-auto max-w-7xl space-y-7 sm:space-y-10 px-3.5 py-4 sm:px-6 sm:py-6 pb-16">
       {!tmdbConfigured && (
-        <div className="flex items-start gap-3 rounded-2xl border border-amber-500/35 bg-amber-500/10 p-4 text-sm text-amber-200">
-          <AlertTriangle className="h-5 w-5 shrink-0 text-amber-400 mt-0.5" />
-          <div>
-            <p className="font-semibold">TMDB API Key Not Configured</p>
-            <p className="mt-0.5 text-xs text-amber-200/80">
-              Set <code className="font-mono-tech rounded bg-black/40 px-1.5 py-0.5">TMDB_API_KEY</code> in your{" "}
-              <code className="font-mono-tech rounded bg-black/40 px-1.5 py-0.5">.env</code> file and restart the
-              container to fetch live metadata, OTT badges, and WebP artwork. Local cached titles remain browsable.
-            </p>
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/35 bg-amber-500/10 p-4 text-sm text-amber-200">
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="h-5 w-5 shrink-0 text-amber-400 mt-0.5" />
+            <div>
+              <p className="font-semibold">TMDB API Key Not Configured</p>
+              <p className="mt-0.5 text-xs text-amber-200/80">
+                Add your TMDB API key in Admin Settings to fetch live metadata, OTT badges, and WebP artwork. Cached titles remain browsable.
+              </p>
+            </div>
           </div>
+          {user.role === "admin" && (
+            <Link
+              to="/admin"
+              className="rounded-xl bg-amber-400 px-3.5 py-2 text-xs font-semibold text-zinc-950 hover:bg-amber-300"
+            >
+              Configure in Admin →
+            </Link>
+          )}
         </div>
       )}
 
@@ -293,7 +301,7 @@ export function HomePage({ user }: HomePageProps) {
           {starterOpen && (
             <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-3">
               {starterDeck.map((s) => {
-                const p = imageProxyUrl(s.poster_path, "w185");
+                const p = imageProxyUrl(s.poster_path, "w342");
                 return (
                   <div key={`${s.media_type}-${s.tmdb_id}`} className="rounded-xl border border-white/10 bg-[#11141D] p-2 space-y-2 text-xs">
                     <div className="aspect-[2/3] overflow-hidden rounded-lg bg-zinc-900">
@@ -353,7 +361,7 @@ export function HomePage({ user }: HomePageProps) {
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
             {upNextItems.slice(0, 3).map((ep) => {
-              const poster = imageProxyUrl(ep.poster_path, "w185");
+              const poster = imageProxyUrl(ep.poster_path, "w342");
               const epUrl = `/tv/${ep.tmdb_id}?season=${ep.next_season}&episode=${ep.next_episode}`;
               return (
                 <div

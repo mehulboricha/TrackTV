@@ -187,7 +187,7 @@ export function ListsPage() {
             ) : (
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
                 {detail.items.map((item) => {
-                  const poster = imageProxyUrl(item.poster_path, "w342");
+                  const poster = imageProxyUrl(item.poster_path, "w500");
                   return (
                     <div
                       key={item.id}

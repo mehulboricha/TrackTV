@@ -5,7 +5,7 @@ import { api, imageProxyUrl, MediaSummary } from "../api/client";
 import { HideButton } from "./HideButton";
 
 export const MediaCard = memo(function MediaCard({ item, onHidden }: { item: MediaSummary; onHidden?: () => void }) {
-  const poster = imageProxyUrl(item.poster_path, "w342");
+  const poster = imageProxyUrl(item.poster_path, "w500");
   const prefetchTimer = useRef<number | null>(null);
 
   const schedulePrefetch = () => {

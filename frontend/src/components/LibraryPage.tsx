@@ -135,7 +135,7 @@ export function LibraryPage() {
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
             {lessLikeThis.map((item) => {
-              const poster = imageProxyUrl(item.poster_path, "w342");
+              const poster = imageProxyUrl(item.poster_path, "w500");
               return (
                 <div
                   key={`${item.media_type}-${item.tmdb_id}`}
@@ -181,7 +181,7 @@ export function LibraryPage() {
       ) : (
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
           {filtered.map((item) => {
-            const poster = imageProxyUrl(item.poster_path, "w342");
+            const poster = imageProxyUrl(item.poster_path, "w500");
             return (
               <div
                 key={item.id}

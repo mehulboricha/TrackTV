@@ -8,7 +8,7 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.responses import FileResponse, RedirectResponse, Response
 from sqlalchemy import select
 
 from app.config import Settings, get_settings
@@ -105,7 +105,13 @@ def create_app(custom_settings: Settings | None = None, tmdb_transport=None) -> 
 
         secret_key = get_or_create_secret_key(settings)
         tmdb_client = TMDBClient(settings=settings, transport=tmdb_transport)
-        image_cache = ImageCacheService(settings=settings, tmdb_client=tmdb_client)
+        image_cache = ImageCacheService(
+            settings=settings,
+            tmdb_client=tmdb_client,
+            cache_session_factory=CacheSessionLocal,
+        )
+        async with CacheSessionLocal() as cache_db:
+            await image_cache.ensure_image_quality_epoch(cache_db)
         media_service = MediaService(
             settings=settings,
             tmdb_client=tmdb_client,
@@ -360,11 +366,23 @@ def create_app(custom_settings: Settings | None = None, tmdb_transport=None) -> 
 
     index_file = static_dir / "index.html"
     if index_file.exists():
+        import gzip
+
+        index_raw = index_file.read_bytes()
+        index_gz = gzip.compress(index_raw, compresslevel=6)
+        manifest_file = static_dir / "manifest.webmanifest"
+        manifest_raw = manifest_file.read_bytes() if manifest_file.is_file() else None
 
         @app.api_route("/{full_path:path}", methods=["GET", "HEAD"], include_in_schema=False)
-        async def serve_spa(full_path: str):
+        async def serve_spa(full_path: str, request: Request):
             if full_path.startswith("api/"):
                 raise HTTPException(status_code=404, detail="API endpoint not found")
+            if full_path == "manifest.webmanifest" and manifest_raw is not None:
+                return Response(
+                    content=manifest_raw,
+                    media_type="application/manifest+json",
+                    headers={"Cache-Control": "public, max-age=86400"},
+                )
             candidate = (static_dir / full_path).resolve()
             if full_path and candidate.is_file() and static_dir.resolve() in candidate.parents:
                 headers = (
@@ -373,7 +391,13 @@ def create_app(custom_settings: Settings | None = None, tmdb_transport=None) -> 
                     else None
                 )
                 return FileResponse(candidate, headers=headers)
-            return FileResponse(index_file, headers={"Cache-Control": "no-cache"})
+            if "gzip" in request.headers.get("accept-encoding", ""):
+                return Response(
+                    content=index_gz,
+                    media_type="text/html; charset=utf-8",
+                    headers={"Cache-Control": "no-cache", "Content-Encoding": "gzip", "Vary": "Accept-Encoding"},
+                )
+            return Response(content=index_raw, media_type="text/html; charset=utf-8", headers={"Cache-Control": "no-cache"})
 
     return app
 

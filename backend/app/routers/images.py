@@ -1,8 +1,6 @@
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import FileResponse
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.session import get_cache_db
 from app.services.tmdb_client import TMDBCircuitOpenError, TMDBUpstreamError
 
 router = APIRouter(tags=["images"])
@@ -13,12 +11,11 @@ async def proxy_image(
     request: Request,
     size: str,
     file_path: str,
-    cache_db: AsyncSession = Depends(get_cache_db),
 ) -> Response:
     image_cache = request.app.state.image_cache
     try:
         disk_path, webp_bytes, file_key, dominant_hex, muted_hex = await image_cache.get_or_fetch_webp_path(
-            cache_db, size=size, filename=file_path
+            None, size=size, filename=file_path
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

@@ -2,8 +2,13 @@ import hashlib
 import time
 from typing import Any, Optional
 
-# Lightweight per-user micro-cache for computed endpoints (up_next, stats_overview).
-# Bounded to avoid unbounded memory growth on Raspberry Pi 4.
+try:
+    import orjson
+except ImportError:  # pragma: no cover
+    orjson = None  # type: ignore[assignment]
+
+# Lightweight per-user micro-cache for computed endpoints (up_next, stats_overview, recs).
+# Bounded to avoid unbounded memory growth on low-RAM hosts.
 _MAX_USERS = 128
 _store: dict[tuple[str, int, str], tuple[float, Any, str]] = {}
 _user_versions: dict[int, int] = {}

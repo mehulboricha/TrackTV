@@ -565,7 +565,7 @@ export function RecommendationsPage({ user }: { user: UserProfile }) {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {data.results.map((card) => {
-            const poster = imageProxyUrl(card.poster_path, "w342");
+            const poster = imageProxyUrl(card.poster_path, "w500");
             const isCompared = compareItems.some(
               (x) => x.tmdb_id === card.tmdb_id && x.media_type === card.media_type
             );

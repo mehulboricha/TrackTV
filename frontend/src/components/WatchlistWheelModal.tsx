@@ -33,7 +33,7 @@ export function WatchlistWheelModal({ open, items, onClose }: WatchlistWheelModa
     }, 85);
   };
 
-  const poster = imageProxyUrl(winner?.poster_path, "w342");
+  const poster = imageProxyUrl(winner?.poster_path, "w500");
 
   return (
     <div

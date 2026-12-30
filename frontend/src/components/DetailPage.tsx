@@ -561,8 +561,8 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
     );
   }
 
-  const backdropUrl = imageProxyUrl(detail.backdrop_path, "w1280");
-  const posterUrl = imageProxyUrl(detail.poster_path, "w500");
+  const backdropUrl = imageProxyUrl(detail.backdrop_path, "original");
+  const posterUrl = imageProxyUrl(detail.poster_path, "w780");
   const accentHex = detail.accent.dominant_hex || "#F59E0B";
   const wp = detail.watch_providers;
   const hasProviders =
@@ -1422,6 +1422,50 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
+                {(() => {
+                  const regularSeasons = detail.seasons
+                    .filter((s) => s.season_number >= 1 && s.episode_count > 0)
+                    .sort((a, b) => a.season_number - b.season_number);
+                  const nextSeasonObj = regularSeasons.find((s) => {
+                    const sp = progress?.season_progress.find((x) => x.season_number === s.season_number);
+                    return (sp?.watched_count ?? 0) < s.episode_count;
+                  });
+                  if (!nextSeasonObj) return null;
+                  const targetS = nextSeasonObj.season_number;
+                  const nextEpObj =
+                    seasonData?.season_number === targetS
+                      ? seasonData.episodes.find((ep) => !watchedMap.has(`${ep.season_number}-${ep.episode_number}`))
+                      : undefined;
+                  const label = nextEpObj
+                    ? `Next: S${String(targetS).padStart(2, "0")}E${String(nextEpObj.episode_number).padStart(2, "0")} ↓`
+                    : `Next: S${String(targetS).padStart(2, "0")} ↓`;
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (seasonData?.season_number === targetS && nextEpObj) {
+                          const key = `${targetS}-${nextEpObj.episode_number}`;
+                          const el = document.getElementById(`ep-${key}`);
+                          if (el) {
+                            setHighlightedEp(key);
+                            el.scrollIntoView({ behavior: "smooth", block: "center" });
+                            window.setTimeout(() => setHighlightedEp(null), 2600);
+                          }
+                        } else {
+                          userPickedSeasonRef.current = true;
+                          setSelectedSeason(targetS);
+                          const nextParams = new URLSearchParams(searchParams);
+                          nextParams.set("season", String(targetS));
+                          nextParams.delete("episode");
+                          setSearchParams(nextParams, { replace: true });
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-amber-400/35 bg-amber-400/10 px-2.5 py-1 text-xs font-semibold text-amber-300 hover:bg-amber-400/20"
+                    >
+                      {label}
+                    </button>
+                  );
+                })()}
                 <button
                   onClick={() => void toggleSpoilerShield()}
                   className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium ${
@@ -1515,7 +1559,7 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
                   );
                 })()}
                 {seasonData.episodes.map((ep) => {
-                  const still = imageProxyUrl(ep.still_path, "w300");
+                  const still = imageProxyUrl(ep.still_path, "w500");
                   const log = watchedMap.get(`${ep.season_number}-${ep.episode_number}`);
                   const isWatched = Boolean(log);
                   const epKey = `${ep.season_number}-${ep.episode_number}`;

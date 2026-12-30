@@ -740,7 +740,7 @@ export interface AdminUserSummary extends UserProfile {
 
 export function imageProxyUrl(
   path: string | null | undefined,
-  size: "w185" | "w300" | "w342" | "w500" | "w780" | "w1280" = "w342"
+  size: "w185" | "w300" | "w342" | "w500" | "w780" | "w1280" | "original" = "w500"
 ): string | null {
   if (!path) return null;
   const clean = path.replace(/^\/+/, "");
@@ -1201,6 +1201,16 @@ export const api = {
       "/api/admin/cache-gc",
       { method: "POST" }
     ),
+  clearServerCache: (scope: "images" | "all" = "images") =>
+    apiFetch<{ scope: string; removed_images: number; cleared_rows: number; image_cache: CacheStatsResponse["image_cache"] }>(
+      "/api/admin/cache-clear",
+      { method: "POST", body: JSON.stringify({ scope }) }
+    ),
+  testTmdbKey: (tmdbApiKey?: string) =>
+    apiFetch<{ ok: boolean; mode: string; status_code?: number; detail: string }>("/api/admin/tmdb/test", {
+      method: "POST",
+      body: JSON.stringify(tmdbApiKey ? { tmdb_api_key: tmdbApiKey } : {}),
+    }),
   stopImpersonate: () =>
     apiFetch<{ user: UserProfile; access_token: string }>("/api/auth/stop-impersonate", {
       method: "POST",
@@ -1444,14 +1454,14 @@ export async function prewarmPersistentCache(country = "IN"): Promise<void> {
         void api.season(item.tmdb_id, item.next_season).catch(() => {});
       }
       warmImg(imageProxyUrl(item.poster_path, "w342"));
-      warmImg(imageProxyUrl(item.next_episode_still, "w300"));
+      warmImg(imageProxyUrl(item.next_episode_still, "w500"));
     }
 
     const priorityLib = (libRes ?? [])
       .filter((e) => e.status === "Watching" || e.status === "Plan to Watch")
       .slice(0, 40);
     for (const entry of priorityLib) {
-      warmImg(imageProxyUrl(entry.poster_path, "w342"));
+      warmImg(imageProxyUrl(entry.poster_path, "w500"));
     }
   } catch {
     // Ignore background prewarm failures

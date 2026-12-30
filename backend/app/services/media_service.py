@@ -445,7 +445,7 @@ class MediaService:
         if cached_wp is not None:
             exp = ensure_utc(cached_wp.expires_at)
             if exp and exp > now:
-                return _extract_provider_country(cc, json.loads(cached_wp.payload_json))
+                return _extract_provider_country(cc, _fast_loads(cached_wp.payload_json))
 
         # Lazy refresh watch providers if expired/missing and TMDB is configured
         if self.tmdb_client.allow_background_calls() and cached_wp is not None:
@@ -459,7 +459,7 @@ class MediaService:
             except Exception as exc:
                 logger.debug("Lazy watch provider refresh failed: %s", exc)
                 if cached_wp is not None:
-                    return _extract_provider_country(cc, json.loads(cached_wp.payload_json))
+                    return _extract_provider_country(cc, _fast_loads(cached_wp.payload_json))
 
         raw_from_detail = ((payload_fallback.get("watch/providers") or {}).get("results") or {}).get(cc)
         return _extract_provider_country(cc, raw_from_detail)
@@ -1213,7 +1213,7 @@ class MediaService:
                 if rkey in excluded_keys or rkey in seen_keys:
                     continue
                 try:
-                    payload = json.loads(row.payload_json)
+                    payload = _fast_loads(row.payload_json)
                 except json.JSONDecodeError:
                     continue
                 summary = _summarize_tmdb_item(

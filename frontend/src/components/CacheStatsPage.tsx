@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
-import { Activity, Database, HardDrive, RefreshCw, ShieldCheck } from "lucide-react";
+import { Activity, Database, HardDrive, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
 import { api, CacheStatsResponse } from "../api/client";
 
 export function CacheStatsPage() {
   const [stats, setStats] = useState<CacheStatsResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [clearingScope, setClearingScope] = useState<"images" | "all" | null>(null);
+  const [clearNotice, setClearNotice] = useState<string | null>(null);
 
   const refresh = () => {
     setLoading(true);
@@ -46,17 +48,65 @@ export function CacheStatsPage() {
             Cache & Rate-Limit Telemetry
           </h1>
           <p className="mt-1 text-sm text-zinc-400">
-            Live proof of zero-waste TMDB requests, singleflight coalescing, ETag 304 checks, and Pi 4 WebP storage.
+            Live overview of TMDB request efficiency, local metadata caching, and WebP artwork storage.
           </p>
         </div>
-        <button
-          onClick={refresh}
-          className="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-[#11141D] px-4 py-2 text-xs font-semibold text-zinc-200 transition hover:border-amber-400/50 hover:text-amber-300"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-          Refresh Stats
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={clearingScope !== null}
+            onClick={async () => {
+              if (!window.confirm("Clear all cached WebP images? They will be re-fetched at full quality on demand.")) return;
+              setClearingScope("images");
+              setClearNotice(null);
+              try {
+                const res = await api.clearServerCache("images");
+                setClearNotice(`Cleared ${res.removed_images} cached WebP image(s).`);
+                refresh();
+              } finally {
+                setClearingScope(null);
+              }
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#11141D] px-3.5 py-2 text-xs font-semibold text-zinc-200 transition hover:border-amber-400/50 hover:text-amber-300 disabled:opacity-50"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            {clearingScope === "images" ? "Clearing..." : "Clear Images"}
+          </button>
+          <button
+            type="button"
+            disabled={clearingScope !== null}
+            onClick={async () => {
+              if (!window.confirm("Clear all disposable server caches (images + TMDB metadata)? Your library, watch history, and settings are untouched.")) return;
+              setClearingScope("all");
+              setClearNotice(null);
+              try {
+                const res = await api.clearServerCache("all");
+                setClearNotice(`Cleared ${res.removed_images} image(s) and ${res.cleared_rows} metadata row(s).`);
+                refresh();
+              } finally {
+                setClearingScope(null);
+              }
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/20 disabled:opacity-50"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            {clearingScope === "all" ? "Clearing..." : "Clear All Cache"}
+          </button>
+          <button
+            onClick={refresh}
+            className="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-[#11141D] px-4 py-2 text-xs font-semibold text-zinc-200 transition hover:border-amber-400/50 hover:text-amber-300"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+            Refresh Stats
+          </button>
+        </div>
       </div>
+
+      {clearNotice && (
+        <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs font-medium text-emerald-200">
+          {clearNotice}
+        </div>
+      )}
 
       {/* KPI Cards */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">

@@ -90,7 +90,7 @@ export function IntegrationsPage() {
             type="text"
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="Server label (e.g. Pi 4 Jellyfin)"
+            placeholder="Server label (e.g. Home Jellyfin)"
             className="rounded-xl border border-white/10 bg-[#090A0F] px-3 py-2 text-sm text-white"
           />
           <button

@@ -647,22 +647,29 @@ export function Navbar({
 
       {/* Mobile-First Fixed Bottom Navigation Bar */}
       <nav className="fixed bottom-0 inset-x-0 z-40 flex lg:hidden items-center border-t border-white/10 bg-[#090A0F]/96 px-2 pb-[max(0.35rem,env(safe-area-inset-bottom))] pt-1">
-        <Link to="/" className={mobileTabClass("/")}>
-          <Compass className="h-5 w-5" />
-          <span>Discover</span>
-        </Link>
-        <Link to="/up-next" className={mobileTabClass("/up-next")}>
-          <Play className="h-5 w-5" />
-          <span>Up Next</span>
-        </Link>
-        <Link to="/picks" className={mobileTabClass("/picks")}>
-          <Sparkles className="h-5 w-5" />
-          <span>Picks</span>
-        </Link>
-        <Link to="/library" className={mobileTabClass("/library")}>
-          <Bookmark className="h-5 w-5" />
-          <span>Library</span>
-        </Link>
+        {(
+          [
+            { path: "/", label: "Discover", icon: <Compass className="h-5 w-5" /> },
+            { path: "/up-next", label: "Up Next", icon: <Play className="h-5 w-5" /> },
+            { path: "/picks", label: "Picks", icon: <Sparkles className="h-5 w-5" /> },
+            { path: "/library", label: "Library", icon: <Bookmark className="h-5 w-5" /> },
+          ] as const
+        ).map((tab) => (
+          <Link
+            key={tab.path}
+            to={tab.path}
+            onClick={(e) => {
+              if (location.pathname === tab.path && window.scrollY > 24) {
+                e.preventDefault();
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              }
+            }}
+            className={mobileTabClass(tab.path)}
+          >
+            {tab.icon}
+            <span>{tab.label}</span>
+          </Link>
+        ))}
         <button
           type="button"
           onClick={() => setMoreSheetOpen((o) => !o)}

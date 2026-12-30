@@ -315,7 +315,7 @@ export function ProfilePage({ user, onUpdated }: ProfilePageProps) {
               void clearAllClientCache()
                 .then(() => {
                   if (typeof caches !== "undefined") {
-                    return caches.delete("tracktv-images-v1").catch(() => false);
+                    return caches.delete("tracktv-images-v2").catch(() => false);
                   }
                   return false;
                 })

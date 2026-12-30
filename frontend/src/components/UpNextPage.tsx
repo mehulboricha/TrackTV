@@ -28,6 +28,7 @@ export function UpNextPage({ user, onUserUpdated }: UpNextPageProps) {
   const [pickedId, setPickedId] = useState<number | null>(null);
   const [focusedIndex, setFocusedIndex] = useState<number>(-1);
   const [spotlightOpen, setSpotlightOpen] = useState(false);
+  const [undoState, setUndoState] = useState<{ item: UpNextItem; label: string } | null>(null);
 
   useScrollLock(spotlightOpen);
   const spotlightSwipeDismiss = useSwipeToDismiss(() => setSpotlightOpen(false));
@@ -142,10 +143,34 @@ export function UpNextPage({ user, onUserUpdated }: UpNextPageProps) {
         }
         return updated;
       });
+      const epTag = `S${String(item.next_season).padStart(2, "0")}E${String(item.next_episode).padStart(2, "0")}`;
+      setUndoState({ item, label: `${item.title} ${epTag}` });
     } catch {
       setItems(snapshot);
     } finally {
       setBusyKey(null);
+    }
+  };
+
+  useEffect(() => {
+    if (!undoState) return;
+    const t = window.setTimeout(() => setUndoState(null), 5500);
+    return () => window.clearTimeout(t);
+  }, [undoState]);
+
+  const handleUndoWatched = async () => {
+    if (!undoState) return;
+    const target = undoState.item;
+    setUndoState(null);
+    triggerHaptic(8);
+    try {
+      await api.unwatchEpisode(target.tmdb_id, target.next_season, target.next_episode);
+      const refreshed = await api.upNext();
+      setItems(refreshed.items);
+      setWaitingForSeason(refreshed.waiting_for_season || []);
+      updateAppBadge(refreshed.items.filter((i) => !i.is_upcoming).length);
+    } catch {
+      // ignore undo error
     }
   };
 
@@ -220,7 +245,7 @@ export function UpNextPage({ user, onUserUpdated }: UpNextPageProps) {
       ) : (
         <div className="space-y-4">
           {items.map((item, idx) => {
-            const poster = imageProxyUrl(item.poster_path, "w185");
+            const poster = imageProxyUrl(item.poster_path, "w342");
             // Announced episodes often have no still yet; use the show backdrop so the
             // preview keeps the same size/layout as aired cards.
             const still = imageProxyUrl(item.next_episode_still, "w500") || imageProxyUrl(item.backdrop_path, "w780");
@@ -458,7 +483,7 @@ export function UpNextPage({ user, onUserUpdated }: UpNextPageProps) {
           {waitingOpen && (
             <div className="grid grid-cols-3 gap-2.5 border-t border-white/10 p-3 sm:grid-cols-4 md:grid-cols-6 sm:gap-3 sm:p-4">
               {waitingForSeason.map((w) => {
-                const p = imageProxyUrl(w.poster_path, "w185");
+                const p = imageProxyUrl(w.poster_path, "w342");
                 return (
                   <Link
                     key={w.tmdb_id}
@@ -646,6 +671,29 @@ export function UpNextPage({ user, onUserUpdated }: UpNextPageProps) {
               </div>
             </div>
           </div>
+        </div>
+      )}
+      {undoState && (
+        <div className="fixed bottom-20 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-2xl border border-amber-400/35 bg-[#11141D]/95 px-4 py-2.5 text-xs text-white shadow-2xl sm:bottom-6">
+          <span className="max-w-[210px] truncate text-zinc-200">
+            Marked <strong className="text-white">{undoState.label}</strong> watched
+          </span>
+          <button
+            type="button"
+            onClick={() => void handleUndoWatched()}
+            className="inline-flex items-center gap-1 rounded-lg bg-amber-400 px-2.5 py-1 text-[11px] font-bold text-zinc-950 hover:bg-amber-300"
+          >
+            <RotateCcw className="h-3 w-3" />
+            Undo
+          </button>
+          <button
+            type="button"
+            onClick={() => setUndoState(null)}
+            aria-label="Dismiss undo"
+            className="text-zinc-500 hover:text-zinc-200"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
         </div>
       )}
     </div>

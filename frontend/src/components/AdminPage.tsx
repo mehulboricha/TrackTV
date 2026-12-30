@@ -81,6 +81,7 @@ export function AdminPage({ currentUser, onUserUpdated, onImpersonated }: AdminP
   const [tmdbKeyHint, setTmdbKeyHint] = useState<string | null>(null);
   const [tmdbKeyInput, setTmdbKeyInput] = useState<string>("");
   const [savingTmdbKey, setSavingTmdbKey] = useState<boolean>(false);
+  const [testingTmdbKey, setTestingTmdbKey] = useState<boolean>(false);
   const [savingCacheSettings, setSavingCacheSettings] = useState(false);
   const [runningGc, setRunningGc] = useState(false);
 
@@ -849,6 +850,29 @@ export function AdminPage({ currentUser, onUserUpdated, onImpersonated }: AdminP
               placeholder={tmdbConfigured ? "Enter new TMDB key/token to update..." : "Paste TMDB v3 API key or v4 Bearer token..."}
               className="min-w-[260px] flex-1 rounded-xl border border-white/10 bg-[#090A0F] px-3 py-2 text-xs font-mono-tech text-white outline-none focus:border-amber-400"
             />
+            <button
+              type="button"
+              disabled={testingTmdbKey || (!tmdbKeyInput.trim() && !tmdbConfigured)}
+              onClick={async () => {
+                setTestingTmdbKey(true);
+                setError(null);
+                try {
+                  const res = await api.testTmdbKey(tmdbKeyInput.trim() || undefined);
+                  if (res.ok) {
+                    notify(res.detail);
+                  } else {
+                    setError(res.detail);
+                  }
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : "Failed to test TMDB key");
+                } finally {
+                  setTestingTmdbKey(false);
+                }
+              }}
+              className="rounded-xl border border-white/15 bg-white/[0.04] px-3 py-2 text-xs font-semibold text-zinc-200 hover:border-sky-400/40 hover:text-sky-200 disabled:opacity-50"
+            >
+              {testingTmdbKey ? "Testing..." : "Test Key"}
+            </button>
             <button
               type="button"
               disabled={savingTmdbKey || !tmdbKeyInput.trim()}

@@ -99,7 +99,7 @@ class TrackingService:
         title = "Untitled"
         poster_path = None
         if cached is not None:
-            parsed = json.loads(cached.payload_json)
+            parsed = _fast_loads(cached.payload_json)
             title = parsed.get("title") or parsed.get("name") or title
             poster_path = parsed.get("poster_path")
 
@@ -154,7 +154,7 @@ class TrackingService:
             if mc is None:
                 return None, []
 
-        payload = json.loads(mc.payload_json)
+        payload = _fast_loads(mc.payload_json)
         seasons = [
             s
             for s in (payload.get("seasons") or [])
@@ -175,7 +175,7 @@ class TrackingService:
                 logger.debug("Season %s/%s fetch skipped: %s", tmdb_id, season_number, exc)
 
         if sc is not None:
-            parsed = json.loads(sc.payload_json)
+            parsed = _fast_loads(sc.payload_json)
             eps = parsed.get("episodes") or []
             if eps:
                 return sorted(eps, key=lambda e: int(e.get("episode_number") or 0))
@@ -1100,7 +1100,7 @@ class TrackingService:
             ).scalars().all()
             for r in mc_rows:
                 try:
-                    mc_map[(r.tmdb_id, r.media_type)] = json.loads(r.payload_json)
+                    mc_map[(r.tmdb_id, r.media_type)] = _fast_loads(r.payload_json)
                 except json.JSONDecodeError:
                     pass
 
@@ -1216,7 +1216,7 @@ class TrackingService:
             ).scalars().all()
             for r in mc_rows:
                 try:
-                    mc_map[(r.tmdb_id, r.media_type)] = json.loads(r.payload_json)
+                    mc_map[(r.tmdb_id, r.media_type)] = _fast_loads(r.payload_json)
                 except json.JSONDecodeError:
                     pass
 

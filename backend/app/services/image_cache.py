@@ -20,12 +20,13 @@ from app.db.models import (
     MediaCache,
     PersonCache,
     SeasonCache,
+    SyncState,
     UserLibrary,
     WatchProvidersCache,
     ensure_utc,
     utcnow,
 )
-from app.services.tmdb_client import TMDBClient
+from app.services.tmdb_client import TMDBClient, TMDBUpstreamError
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +39,7 @@ ALLOWED_IMAGE_SIZES = {
     "w500": 500,
     "w780": 780,
     "w1280": 1280,
-    "original": 1600,
+    "original": 1920,
 }
 
 SAFE_FILENAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,120}\.(jpg|jpeg|png|webp)$", re.IGNORECASE)
@@ -99,22 +100,24 @@ def _convert_to_webp_sync(raw_bytes: bytes, max_width: int) -> tuple[bytes, int,
 
         dominant_hex, muted_hex = _extract_cinema_accents(img)
         out = BytesIO()
-        img.save(out, format="WEBP", quality=82, method=4)
+        img.save(out, format="WEBP", quality=88, method=4)
         return out.getvalue(), img.width, img.height, dominant_hex, muted_hex
 
 
 class ImageCacheService:
     """Local WebP image proxy & LRU cache capped by configurable MB & 175-day TTL."""
 
-    def __init__(self, settings: Settings, tmdb_client: TMDBClient) -> None:
+    def __init__(self, settings: Settings, tmdb_client: TMDBClient, cache_session_factory=None) -> None:
         self.settings = settings
         self.tmdb_client = tmdb_client
+        self._cache_session_factory = cache_session_factory
         self.cache_dir = settings.image_cache_dir
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self._prune_lock = asyncio.Lock()
-        self._convert_semaphore = asyncio.Semaphore(3)
+        profile = detect_runtime_profile()
+        self._convert_semaphore = asyncio.Semaphore(profile["image_convert_concurrency"])
         self._image_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
-        self._meta_lru_cap = detect_runtime_profile()["image_meta_lru"]
+        self._meta_lru_cap = profile["image_meta_lru"]
         self._meta_lru: OrderedDict[str, tuple[Optional[str], Optional[str], float]] = OrderedDict()
 
     def _put_meta_lru(self, file_key: str, dom_hex: Optional[str], mut_hex: Optional[str], touched_ts: float) -> None:
@@ -154,9 +157,9 @@ class ImageCacheService:
             await cache_db.commit()
 
     async def get_or_fetch_webp_path(
-        self, cache_db: AsyncSession, size: str, filename: str
+        self, cache_db: Optional[AsyncSession], size: str, filename: str
     ) -> tuple[Optional[Path], Optional[bytes], str, Optional[str], Optional[str]]:
-        """Return `(disk_path, None, ...)` on disk cache hit for zero-copy FileResponse, or `(None, bytes, ...)` on cold fetch."""
+        """Return `(disk_path, None, ...)` on disk cache hit with zero SQLite overhead on LRU hits."""
         size, clean_name = self.validate_request(size, filename)
         file_key = self._file_key(size, clean_name)
         disk_path = self._disk_path(file_key)
@@ -172,6 +175,34 @@ class ImageCacheService:
                 if lru_hit is not None and (now_ts - lru_hit[2]) < 86400.0:
                     self._meta_lru.move_to_end(file_key)
                     return (disk_path, None, file_key, lru_hit[0], lru_hit[1])
+
+        if cache_db is None and self._cache_session_factory is not None:
+            async with self._cache_session_factory() as local_db:
+                return await self._get_or_fetch_webp_path_with_db(
+                    local_db, size, clean_name, filename, file_key, disk_path, now, ttl_delta
+                )
+        if cache_db is None:
+            raise RuntimeError("cache_db or cache_session_factory is required on cold image fetch")
+        return await self._get_or_fetch_webp_path_with_db(
+            cache_db, size, clean_name, filename, file_key, disk_path, now, ttl_delta
+        )
+
+    async def _get_or_fetch_webp_path_with_db(
+        self,
+        cache_db: AsyncSession,
+        size: str,
+        clean_name: str,
+        filename: str,
+        file_key: str,
+        disk_path: Path,
+        now,
+        ttl_delta: timedelta,
+    ) -> tuple[Optional[Path], Optional[bytes], str, Optional[str], Optional[str]]:
+        if disk_path.exists():
+            stat = disk_path.stat()
+            now_ts = now.timestamp()
+            age_seconds = now_ts - stat.st_mtime
+            if age_seconds < ttl_delta.total_seconds():
                 meta = await cache_db.get(ImageMeta, file_key)
                 if meta is not None:
                     await self._touch_access_throttled(cache_db, meta, now)
@@ -230,8 +261,14 @@ class ImageCacheService:
                     )
                     return (data, file_key, dom_hex, mut_hex)
 
-            # Fetch from TMDB CDN via rate-limited + singleflight TMDBClient
-            raw_bytes = await self.tmdb_client.fetch_image_bytes(size, clean_name)
+            # Fetch from TMDB CDN via rate-limited + singleflight TMDBClient (fallback to original on unsupported size 404)
+            try:
+                raw_bytes = await self.tmdb_client.fetch_image_bytes(size, clean_name)
+            except TMDBUpstreamError as exc:
+                if exc.status_code == 404 and size != "original":
+                    raw_bytes = await self.tmdb_client.fetch_image_bytes("original", clean_name)
+                else:
+                    raise
             max_width = ALLOWED_IMAGE_SIZES[size]
             async with self._convert_semaphore:
                 webp_bytes, width, height, dominant_hex, muted_hex = await asyncio.to_thread(
@@ -452,6 +489,43 @@ class ImageCacheService:
             "media": int(mc_res.rowcount or 0),
             "imports": imports_cleaned,
         }
+
+    async def clear_image_cache(self, cache_db: AsyncSession) -> int:
+        """Delete all cached WebP files and ImageMeta rows."""
+        async with self._prune_lock:
+            def _unlink_all() -> int:
+                removed = 0
+                for p in self.cache_dir.glob("*.webp"):
+                    try:
+                        p.unlink(missing_ok=True)
+                        removed += 1
+                    except OSError:
+                        continue
+                return removed
+
+            removed = await asyncio.to_thread(_unlink_all)
+            self._meta_lru.clear()
+            await cache_db.execute(delete(ImageMeta))
+            await cache_db.commit()
+            return removed
+
+    async def ensure_image_quality_epoch(self, cache_db: AsyncSession, version: str = "2") -> bool:
+        """Purge pre-upgrade WebP files once on boot when image quality settings increase."""
+        row = await cache_db.get(SyncState, "image_quality_version")
+        if row is not None and row.status == version:
+            return False
+        removed = await self.clear_image_cache(cache_db)
+        now = utcnow()
+        details = '{"quality":88,"original_max_width":1920}'
+        if row is None:
+            cache_db.add(SyncState(key="image_quality_version", last_run_at=now, status=version, details_json=details))
+        else:
+            row.last_run_at = now
+            row.status = version
+            row.details_json = details
+        await cache_db.commit()
+        logger.info("Upgraded image quality epoch to v%s (purged %d legacy WebP files)", version, removed)
+        return True
 
     async def disk_stats(self) -> dict[str, float | int]:
         def _calc() -> tuple[int, int, int, int]:

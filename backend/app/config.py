@@ -108,10 +108,36 @@ def get_settings() -> Settings:
 
 @lru_cache
 def detect_runtime_profile() -> dict[str, int]:
-    """Scale worker threads and in-memory LRU caps based on container cgroup/host RAM & CPUs."""
+    """Scale worker threads, SQLite helpers, and LRU caps from cgroup/affinity CPUs & RAM."""
+    import math
     import os
 
     cpus = max(1, os.cpu_count() or 2)
+    try:
+        if hasattr(os, "sched_getaffinity"):
+            aff = len(os.sched_getaffinity(0))
+            if aff >= 1:
+                cpus = min(cpus, aff)
+    except OSError:
+        pass
+    try:
+        cpu_max = Path("/sys/fs/cgroup/cpu.max")
+        if cpu_max.exists():
+            parts = cpu_max.read_text().strip().split()
+            if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
+                quota, period = int(parts[0]), max(1, int(parts[1]))
+                cpus = max(1, min(cpus, math.ceil(quota / period)))
+        else:
+            q_p = Path("/sys/fs/cgroup/cpu/cpu.cfs_quota_us")
+            p_p = Path("/sys/fs/cgroup/cpu/cpu.cfs_period_us")
+            if q_p.exists() and p_p.exists():
+                quota = int(q_p.read_text().strip())
+                period = max(1, int(p_p.read_text().strip()))
+                if quota > 0:
+                    cpus = max(1, min(cpus, math.ceil(quota / period)))
+    except (OSError, ValueError):
+        pass
+
     mem_mb = 2048
     try:
         cg = Path("/sys/fs/cgroup/memory.max")
@@ -133,5 +159,17 @@ def detect_runtime_profile() -> dict[str, int]:
         pass
 
     if mem_mb <= 1024:
-        return {"worker_threads": min(4, cpus + 1), "image_meta_lru": 1024, "parsed_json_lru": 64}
-    return {"worker_threads": min(8, max(4, cpus + 2)), "image_meta_lru": 2048, "parsed_json_lru": 128}
+        return {
+            "effective_cpus": cpus,
+            "worker_threads": min(4, max(2, cpus + 1)),
+            "image_convert_concurrency": max(2, min(3, cpus)),
+            "image_meta_lru": 1024,
+            "parsed_json_lru": 64,
+        }
+    return {
+        "effective_cpus": cpus,
+        "worker_threads": min(6, max(2, cpus + 1)),
+        "image_convert_concurrency": max(2, min(3, cpus)),
+        "image_meta_lru": 2048,
+        "parsed_json_lru": 128,
+    }

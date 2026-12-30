@@ -303,6 +303,11 @@ def test_v2_setup_token_version_certs_backups_and_connectivity(tmp_path: Path):
             tk_clr = client.patch("/api/admin/settings", json={"tmdb_api_key": ""})
             assert tk_clr.status_code == 200
             assert tk_clr.json()["tmdb_key_source"] in ("env", "none")
+
+            # Admin cache-clear endpoint
+            cc = client.post("/api/admin/cache-clear", json={"scope": "images"})
+            assert cc.status_code == 200
+            assert cc.json()["scope"] == "images"
     finally:
         asyncio.run(cache_engine.dispose())
         asyncio.run(engine.dispose())

@@ -43,7 +43,7 @@ export function PersonModal({ personId, onClose }: PersonModalProps) {
 
   if (!personId) return null;
 
-  const avatar = imageProxyUrl(person?.profile_path, "w300");
+  const avatar = imageProxyUrl(person?.profile_path, "w342");
 
   return (
     <div

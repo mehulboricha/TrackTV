@@ -1,9 +1,20 @@
 import os
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from sqlalchemy import func, select
+import httpx
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response, status
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import AppSetting, EpisodeLog, User, UserLibrary, utcnow
+from app.db.models import (
+    AppSetting,
+    EpisodeLog,
+    MediaCache,
+    PersonCache,
+    SeasonCache,
+    User,
+    UserLibrary,
+    WatchProvidersCache,
+    utcnow,
+)
 from app.db.session import engine, get_cache_db, get_db
 from app.routers.auth import (
     apply_runtime_settings_from_db,
@@ -373,6 +384,60 @@ async def trigger_cache_gc(
     swept = await request.app.state.image_cache.run_cache_gc(cache_db, db=db)
     stats = await request.app.state.image_cache.disk_stats()
     return {"swept": swept, "image_cache": stats}
+
+
+@router.post("/cache-clear")
+async def clear_server_cache(
+    request: Request,
+    payload: dict = Body(default_factory=dict),
+    _admin: User = Depends(require_admin),
+    cache_db: AsyncSession = Depends(get_cache_db),
+) -> dict:
+    scope = str(payload.get("scope") or "images").strip().lower()
+    removed_images = await request.app.state.image_cache.clear_image_cache(cache_db)
+    cleared_tables = 0
+    if scope == "all":
+        for model in (SeasonCache, WatchProvidersCache, PersonCache, MediaCache):
+            res = await cache_db.execute(delete(model))
+            cleared_tables += int(res.rowcount or 0)
+        await cache_db.commit()
+        try:
+            await cache_db.execute(text("PRAGMA wal_checkpoint(TRUNCATE)"))
+            await cache_db.execute(text("VACUUM"))
+        except Exception:
+            pass
+    stats = await request.app.state.image_cache.disk_stats()
+    return {"scope": scope, "removed_images": removed_images, "cleared_rows": cleared_tables, "image_cache": stats}
+
+
+@router.post("/tmdb/test")
+async def test_tmdb_key(
+    request: Request,
+    payload: dict = Body(default_factory=dict),
+    _admin: User = Depends(require_admin),
+) -> dict:
+    s = request.app.state.settings
+    raw_key = str(payload.get("tmdb_api_key") or "").strip() or s.tmdb_api_key.strip()
+    if not raw_key or raw_key == "your_tmdb_api_key_or_v4_token_here":
+        return {"ok": False, "mode": "none", "detail": "No TMDB API key configured."}
+    is_v4 = "." in raw_key and len(raw_key) > 40
+    mode = "v4" if is_v4 else "v3"
+    headers = {"Authorization": f"Bearer {raw_key}"} if is_v4 else {}
+    params = {} if is_v4 else {"api_key": raw_key}
+    url = f"{s.tmdb_base_url.rstrip('/')}/configuration"
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            resp = await client.get(url, headers=headers, params=params)
+        if resp.status_code == 200:
+            return {"ok": True, "mode": mode, "status_code": 200, "detail": f"Valid TMDB {mode} credentials."}
+        return {
+            "ok": False,
+            "mode": mode,
+            "status_code": resp.status_code,
+            "detail": f"TMDB rejected key (HTTP {resp.status_code}).",
+        }
+    except httpx.HTTPError as exc:
+        return {"ok": False, "mode": mode, "detail": f"Network error reaching TMDB: {exc.__class__.__name__}"}
 
 
 @router.get("/backups", response_model=list[BackupFileSummary])
