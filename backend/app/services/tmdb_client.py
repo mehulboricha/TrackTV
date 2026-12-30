@@ -49,6 +49,11 @@ class TokenBucketRateLimiter:
         self.waits_count = 0
         self.total_wait_seconds = 0.0
 
+    def set_rate(self, rate_per_sec: float) -> None:
+        self.rate = max(0.5, float(rate_per_sec))
+        self.capacity = max(1.0, self.rate)
+        self.tokens = min(self.tokens, self.capacity)
+
     async def acquire(self, tokens: float = 1.0) -> None:
         while True:
             async with self._lock:

@@ -3,8 +3,13 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import AppSetting, EpisodeLog, User, UserLibrary, utcnow
-from app.db.session import engine, get_db
-from app.routers.auth import get_backups_enabled_flag, get_debug_mode_flag, to_user_response
+from app.db.session import engine, get_cache_db, get_db
+from app.routers.auth import (
+    apply_runtime_settings_from_db,
+    get_backups_enabled_flag,
+    get_debug_mode_flag,
+    to_user_response,
+)
 from app.schemas.auth import (
     AdminCreateUserRequest,
     AdminSettingsResponse,
@@ -243,40 +248,100 @@ async def impersonate_user(
 
 @router.get("/settings", response_model=AdminSettingsResponse)
 async def get_admin_settings(
+    request: Request,
     _admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> AdminSettingsResponse:
+    s = request.app.state.settings
+    await apply_runtime_settings_from_db(db, s)
     return AdminSettingsResponse(
         debug_mode=await get_debug_mode_flag(db),
         backups_enabled=await get_backups_enabled_flag(db),
+        https_only=s.https_only,
+        cache_max_mb=s.cache_max_mb,
+        metadata_ttl_days=s.metadata_ttl_days,
+        watch_providers_ttl_days=s.watch_providers_ttl_days,
+        image_cache_ttl_days=s.image_cache_ttl_days,
+        backup_retention_count=s.backup_retention_count,
+        tmdb_rate_limit_rps=s.tmdb_rate_limit_rps,
     )
 
 
 @router.patch("/settings", response_model=AdminSettingsResponse)
 async def update_admin_settings(
     body: AdminSettingsUpdateRequest,
+    request: Request,
     _admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> AdminSettingsResponse:
-    async def _set_bool(key: str, val_bool: bool) -> None:
+    async def _set_val(key: str, val: str) -> None:
         row = await db.get(AppSetting, key)
-        val = "true" if val_bool else "false"
         if row is None:
             db.add(AppSetting(key=key, value=val, updated_at=utcnow()))
         else:
             row.value = val
             row.updated_at = utcnow()
 
+    s = request.app.state.settings
+    if body.https_only is not None:
+        if body.https_only:
+            certs_ready = (s.certs_dir / "server.crt").exists() and (s.certs_dir / "server.key").exists()
+            https_mgr = getattr(request.app.state, "https_manager", None)
+            if not certs_ready or (https_mgr is not None and not https_mgr.is_active):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Generate and activate an HTTPS certificate before enabling HTTPS-only mode.",
+                )
+        await _set_val("https_only", "true" if body.https_only else "false")
+        s.https_only = bool(body.https_only)
+
     if body.debug_mode is not None:
-        await _set_bool("debug_mode", body.debug_mode)
+        await _set_val("debug_mode", "true" if body.debug_mode else "false")
     if body.backups_enabled is not None:
-        await _set_bool("backups_enabled", body.backups_enabled)
+        await _set_val("backups_enabled", "true" if body.backups_enabled else "false")
+
+    for key in (
+        "cache_max_mb",
+        "metadata_ttl_days",
+        "watch_providers_ttl_days",
+        "image_cache_ttl_days",
+        "backup_retention_count",
+    ):
+        v = getattr(body, key)
+        if v is not None:
+            await _set_val(key, str(int(v)))
+            setattr(s, key, int(v))
+
+    if body.tmdb_rate_limit_rps is not None:
+        rps = max(0.5, min(40.0, float(body.tmdb_rate_limit_rps)))
+        await _set_val("tmdb_rate_limit_rps", str(rps))
+        s.tmdb_rate_limit_rps = rps
+        request.app.state.tmdb_client.rate_limiter.set_rate(rps)
 
     await db.commit()
     return AdminSettingsResponse(
         debug_mode=await get_debug_mode_flag(db),
         backups_enabled=await get_backups_enabled_flag(db),
+        https_only=s.https_only,
+        cache_max_mb=s.cache_max_mb,
+        metadata_ttl_days=s.metadata_ttl_days,
+        watch_providers_ttl_days=s.watch_providers_ttl_days,
+        image_cache_ttl_days=s.image_cache_ttl_days,
+        backup_retention_count=s.backup_retention_count,
+        tmdb_rate_limit_rps=s.tmdb_rate_limit_rps,
     )
+
+
+@router.post("/cache-gc")
+async def trigger_cache_gc(
+    request: Request,
+    _admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    cache_db: AsyncSession = Depends(get_cache_db),
+) -> dict:
+    swept = await request.app.state.image_cache.run_cache_gc(cache_db, db=db)
+    stats = await request.app.state.image_cache.disk_stats()
+    return {"swept": swept, "image_cache": stats}
 
 
 @router.get("/backups", response_model=list[BackupFileSummary])

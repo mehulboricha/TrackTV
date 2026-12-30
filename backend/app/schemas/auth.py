@@ -89,11 +89,25 @@ class UpdateMeRequest(BaseModel):
 class AdminSettingsResponse(BaseModel):
     debug_mode: bool = False
     backups_enabled: bool = True
+    https_only: bool = False
+    cache_max_mb: int = 4096
+    metadata_ttl_days: int = 175
+    watch_providers_ttl_days: int = 14
+    image_cache_ttl_days: int = 175
+    backup_retention_count: int = 14
+    tmdb_rate_limit_rps: float = 10.0
 
 
 class AdminSettingsUpdateRequest(BaseModel):
     debug_mode: Optional[bool] = None
     backups_enabled: Optional[bool] = None
+    https_only: Optional[bool] = None
+    cache_max_mb: Optional[int] = Field(default=None, ge=128, le=20000)
+    metadata_ttl_days: Optional[int] = Field(default=None, ge=1, le=175)
+    watch_providers_ttl_days: Optional[int] = Field(default=None, ge=1, le=30)
+    image_cache_ttl_days: Optional[int] = Field(default=None, ge=1, le=175)
+    backup_retention_count: Optional[int] = Field(default=None, ge=1, le=90)
+    tmdb_rate_limit_rps: Optional[float] = Field(default=None, ge=0.5, le=40.0)
 
 
 class BackupFileSummary(BaseModel):

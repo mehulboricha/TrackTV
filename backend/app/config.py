@@ -25,10 +25,11 @@ class Settings(BaseSettings):
     default_country: str = Field(default="IN", min_length=2, max_length=2)
     tz: str = "Asia/Kolkata"
 
-    # Strict <= 175-day cap to comply with TMDB's 6-month caching rule
+    # Cache & retention defaults (overridable live via Admin UI in app_settings)
     metadata_ttl_days: int = Field(default=175, ge=1, le=175)
     watch_providers_ttl_days: int = Field(default=14, ge=1, le=30)
-    image_cache_max_mb: int = Field(default=4096, ge=32, le=10000)
+    cache_max_mb: int = Field(default=4096, ge=128, le=20000)
+    image_cache_max_mb: Optional[int] = Field(default=None, ge=32, le=20000)
     image_cache_ttl_days: int = Field(default=175, ge=1, le=175)
     imdb_sync_interval_hours: int = Field(default=24, ge=1, le=168)
 
@@ -39,9 +40,14 @@ class Settings(BaseSettings):
     secret_key: str = ""
     admin_initial_password: str = ""
     https_port: int = Field(default=4568, ge=1, le=65535)
+    https_only: bool = False
     backup_retention_count: int = Field(default=14, ge=1, le=90)
     session_ttl_days: int = Field(default=30, ge=1, le=365)
     log_level: str = "INFO"
+
+    def model_post_init(self, __context) -> None:
+        if self.image_cache_max_mb is not None and "cache_max_mb" not in self.model_fields_set:
+            self.cache_max_mb = max(128, min(20000, int(self.image_cache_max_mb)))
 
     @field_validator("default_country")
     @classmethod
@@ -70,7 +76,7 @@ class Settings(BaseSettings):
 
     @property
     def imports_dir(self) -> Path:
-        return self.resolved_config_dir / "imports"
+        return self.resolved_cache_dir / "imports"
 
     @property
     def certs_dir(self) -> Path:

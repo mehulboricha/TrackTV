@@ -40,6 +40,35 @@ async def get_backups_enabled_flag(db: AsyncSession) -> bool:
     return row.value.strip().lower() != "false"
 
 
+async def apply_runtime_settings_from_db(db: AsyncSession, settings) -> None:
+    """Hydrate mutable cache/retention settings from app_settings into the live Settings instance."""
+    int_specs = (
+        ("cache_max_mb", 128, 20000),
+        ("metadata_ttl_days", 1, 175),
+        ("watch_providers_ttl_days", 1, 30),
+        ("image_cache_ttl_days", 1, 175),
+        ("backup_retention_count", 1, 90),
+    )
+    for key, lo, hi in int_specs:
+        row = await db.get(AppSetting, key)
+        if row is not None:
+            try:
+                val = int(row.value.strip())
+                setattr(settings, key, max(lo, min(hi, val)))
+            except ValueError:
+                pass
+    rps_row = await db.get(AppSetting, "tmdb_rate_limit_rps")
+    if rps_row is not None:
+        try:
+            rps_val = float(rps_row.value.strip())
+            settings.tmdb_rate_limit_rps = max(0.5, min(40.0, rps_val))
+        except ValueError:
+            pass
+    https_row = await db.get(AppSetting, "https_only")
+    certs_ready = (settings.certs_dir / "server.crt").exists() and (settings.certs_dir / "server.key").exists()
+    settings.https_only = bool(https_row and https_row.value.strip().lower() == "true" and certs_ready)
+
+
 def to_user_response(
     user: User,
     impersonated_by_id: int | None = None,

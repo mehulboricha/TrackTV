@@ -6,11 +6,12 @@ import logging
 from pathlib import Path
 import re
 import shutil
+import time
 from typing import Optional
 import weakref
 
 from PIL import Image, ImageOps
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings, detect_runtime_profile
@@ -19,6 +20,7 @@ from app.db.models import (
     MediaCache,
     PersonCache,
     SeasonCache,
+    UserLibrary,
     WatchProvidersCache,
     ensure_utc,
     utcnow,
@@ -295,14 +297,40 @@ class ImageCacheService:
             return alt.dominant_hex, alt.muted_hex
         return "#F59E0B", "#1E293B"
 
-    async def enforce_lru_and_ttl(self, cache_db: Optional[AsyncSession] = None) -> int:
-        """Evict expired (>175d) or least-recently-used WebP files using DB last_accessed_at."""
+    def _cache_db_bytes(self) -> int:
+        total = 0
+        for suffix in ("", "-wal", "-shm"):
+            p = Path(f"{self.settings.cache_db_path}{suffix}")
+            try:
+                if p.exists():
+                    total += p.stat().st_size
+            except OSError:
+                continue
+        return total
+
+    def _backups_bytes(self) -> int:
+        total = 0
+        try:
+            if self.settings.backups_dir.exists():
+                for p in self.settings.backups_dir.glob("*.db.gz"):
+                    try:
+                        total += p.stat().st_size
+                    except OSError:
+                        continue
+        except OSError:
+            pass
+        return total
+
+    async def enforce_lru_and_ttl(
+        self, cache_db: Optional[AsyncSession] = None, db: Optional[AsyncSession] = None
+    ) -> int:
+        """Enforce unified cache_max_mb across image_cache + cache.db (<=75% free disk) and TTL."""
         async with self._prune_lock:
-            configured_bytes = self.settings.image_cache_max_mb * 1024 * 1024
+            configured_bytes = self.settings.cache_max_mb * 1024 * 1024
             ttl_seconds = self.settings.image_cache_ttl_days * 86400
             now_ts = utcnow().timestamp()
 
-            def _scan() -> tuple[list[tuple[Path, float, int]], int]:
+            def _scan() -> tuple[list[tuple[Path, float, int]], int, int]:
                 items: list[tuple[Path, float, int]] = []
                 for p in self.cache_dir.glob("*.webp"):
                     try:
@@ -311,12 +339,12 @@ class ImageCacheService:
                     except OSError:
                         continue
                 free_bytes = shutil.disk_usage(self.cache_dir).free
-                return items, free_bytes
+                return items, free_bytes, self._cache_db_bytes()
 
-            entries, free_bytes = await asyncio.to_thread(_scan)
+            entries, free_bytes, db_bytes = await asyncio.to_thread(_scan)
             evicted_keys: list[str] = []
             kept: list[tuple[Path, float, int]] = []
-            total_bytes = 0
+            img_bytes = 0
 
             for path, mtime, size in entries:
                 if (now_ts - mtime) >= ttl_seconds:
@@ -327,12 +355,13 @@ class ImageCacheService:
                         pass
                 else:
                     kept.append((path, mtime, size))
-                    total_bytes += size
+                    img_bytes += size
 
-            # Safety ceiling: never exceed 75% of available disk space + current cache footprint
-            max_bytes = min(configured_bytes, int(free_bytes * 0.75) + total_bytes)
+            # Safety ceiling: total (image_cache + cache.db) never exceeds cache_max_mb or 75% free space + current footprint
+            max_total_bytes = min(configured_bytes, int(free_bytes * 0.75) + img_bytes + db_bytes)
+            allowed_img_bytes = max(0, max_total_bytes - db_bytes)
 
-            if total_bytes > max_bytes:
+            if img_bytes > allowed_img_bytes:
                 access_map: dict[str, float] = {}
                 if cache_db is not None:
                     rows = (
@@ -346,11 +375,11 @@ class ImageCacheService:
                 # Sort by DB last_accessed_at (fallback to mtime for untracked files)
                 kept.sort(key=lambda item: access_map.get(item[0].name, item[1]))
                 for path, _, size in kept:
-                    if total_bytes <= max_bytes:
+                    if img_bytes <= allowed_img_bytes:
                         break
                     try:
                         path.unlink(missing_ok=True)
-                        total_bytes -= size
+                        img_bytes -= size
                         evicted_keys.append(path.name)
                     except OSError:
                         continue
@@ -359,41 +388,94 @@ class ImageCacheService:
                 await cache_db.execute(delete(ImageMeta).where(ImageMeta.file_key.in_(evicted_keys)))
                 await cache_db.commit()
 
+            # Tier 2: if cache.db alone still exceeds unified budget, prune oldest non-library metadata rows
+            if cache_db is not None and db_bytes > max_total_bytes:
+                protected_keys: set[tuple[int, str]] = set()
+                if db is not None:
+                    lib_rows = (await db.execute(select(UserLibrary.tmdb_id, UserLibrary.media_type))).all()
+                    protected_keys = {(int(r[0]), str(r[1])) for r in lib_rows}
+                stale_media = (
+                    await cache_db.execute(
+                        select(MediaCache.tmdb_id, MediaCache.media_type)
+                        .order_by(MediaCache.cached_at.asc())
+                        .limit(500)
+                    )
+                ).all()
+                to_drop = [(int(r[0]), str(r[1])) for r in stale_media if (int(r[0]), str(r[1])) not in protected_keys]
+                for tid, mtype in to_drop[:200]:
+                    await cache_db.execute(
+                        delete(MediaCache).where(MediaCache.tmdb_id == tid, MediaCache.media_type == mtype)
+                    )
+                    if mtype == "tv":
+                        await cache_db.execute(delete(SeasonCache).where(SeasonCache.tmdb_id == tid))
+                if to_drop:
+                    await cache_db.commit()
+
             return len(evicted_keys)
 
-    async def run_cache_gc(self, cache_db: AsyncSession) -> dict[str, int]:
-        """Sweep expired (>175d) metadata and image cache entries across cache.db."""
+    async def run_cache_gc(
+        self, cache_db: AsyncSession, db: Optional[AsyncSession] = None
+    ) -> dict[str, int]:
+        """Sweep expired metadata/images, enforce unified cache cap, and reclaim cache.db space."""
         now = utcnow()
-        img_evicted = await self.enforce_lru_and_ttl(cache_db)
+        img_evicted = await self.enforce_lru_and_ttl(cache_db, db=db)
         sc_res = await cache_db.execute(delete(SeasonCache).where(SeasonCache.expires_at <= now))
         wp_res = await cache_db.execute(delete(WatchProvidersCache).where(WatchProvidersCache.expires_at <= now))
         pc_res = await cache_db.execute(delete(PersonCache).where(PersonCache.expires_at <= now))
         mc_res = await cache_db.execute(delete(MediaCache).where(MediaCache.expires_at <= now))
         await cache_db.commit()
+
+        try:
+            await cache_db.execute(text("PRAGMA wal_checkpoint(TRUNCATE)"))
+            page_count = int((await cache_db.execute(text("PRAGMA page_count"))).scalar() or 0)
+            freelist_count = int((await cache_db.execute(text("PRAGMA freelist_count"))).scalar() or 0)
+            if page_count > 0 and (freelist_count / page_count) > 0.20:
+                await cache_db.execute(text("VACUUM"))
+        except Exception as exc:
+            logger.debug("cache.db space reclamation skipped: %s", exc)
+
+        imports_cleaned = 0
+        try:
+            cutoff = time.time() - 7 * 86400
+            if self.settings.imports_dir.exists():
+                for p in self.settings.imports_dir.glob("*.parsed.json"):
+                    if p.stat().st_mtime < cutoff:
+                        p.unlink(missing_ok=True)
+                        imports_cleaned += 1
+        except OSError:
+            pass
         return {
             "images": img_evicted,
             "seasons": int(sc_res.rowcount or 0),
             "watch_providers": int(wp_res.rowcount or 0),
             "people": int(pc_res.rowcount or 0),
             "media": int(mc_res.rowcount or 0),
+            "imports": imports_cleaned,
         }
 
     async def disk_stats(self) -> dict[str, float | int]:
-        def _calc() -> tuple[int, int]:
+        def _calc() -> tuple[int, int, int, int]:
             count = 0
-            total = 0
+            img_bytes = 0
             for p in self.cache_dir.glob("*.webp"):
                 try:
-                    total += p.stat().st_size
+                    img_bytes += p.stat().st_size
                     count += 1
                 except OSError:
                     continue
-            return count, total
+            return count, img_bytes, self._cache_db_bytes(), self._backups_bytes()
 
-        count, total_bytes = await asyncio.to_thread(_calc)
+        count, img_bytes, db_bytes, backups_bytes = await asyncio.to_thread(_calc)
+        used_mb = round(img_bytes / (1024 * 1024), 2)
+        cache_db_mb = round(db_bytes / (1024 * 1024), 2)
         return {
             "cached_files": count,
-            "used_mb": round(total_bytes / (1024 * 1024), 2),
-            "max_mb": self.settings.image_cache_max_mb,
+            "used_mb": used_mb,
+            "cache_db_mb": cache_db_mb,
+            "total_used_mb": round((img_bytes + db_bytes) / (1024 * 1024), 2),
+            "backups_mb": round(backups_bytes / (1024 * 1024), 2),
+            "max_mb": self.settings.cache_max_mb,
             "ttl_days": self.settings.image_cache_ttl_days,
+            "metadata_ttl_days": self.settings.metadata_ttl_days,
+            "watch_providers_ttl_days": self.settings.watch_providers_ttl_days,
         }

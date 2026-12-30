@@ -267,6 +267,31 @@ def test_v2_setup_token_version_certs_backups_and_connectivity(tmp_path: Path):
             arrivals = client.get("/api/library/streaming-arrivals")
             assert arrivals.status_code == 200
             assert isinstance(arrivals.json(), list)
+
+            # Unified cache & retention settings via Admin UI + manual Cache GC
+            cfg_upd = client.patch(
+                "/api/admin/settings",
+                json={"cache_max_mb": 2048, "metadata_ttl_days": 120, "watch_providers_ttl_days": 7, "backup_retention_count": 7},
+            )
+            assert cfg_upd.status_code == 200
+            assert cfg_upd.json()["cache_max_mb"] == 2048
+            assert cfg_upd.json()["metadata_ttl_days"] == 120
+            gc_res = client.post("/api/admin/cache-gc")
+            assert gc_res.status_code == 200
+            assert gc_res.json()["image_cache"]["max_mb"] == 2048
+
+            # HTTPS-Only Mode: redirects HTTP -> HTTPS (307), keeps /api/health & CA cert downloads accessible
+            ho_on = client.patch("/api/admin/settings", json={"https_only": True})
+            assert ho_on.status_code == 200
+            assert ho_on.json()["https_only"] is True
+            assert client.get("/api/health").status_code == 200
+            assert client.get("/api/certs/ca.crt").status_code == 200
+            redir = client.get("/api/auth/me", follow_redirects=False)
+            assert redir.status_code == 307
+            assert redir.headers["location"].startswith("https://")
+            ho_off = client.patch("/api/admin/settings", json={"https_only": False}, headers={"X-Forwarded-Proto": "https"})
+            assert ho_off.status_code == 200
+            assert ho_off.json()["https_only"] is False
     finally:
         asyncio.run(cache_engine.dispose())
         asyncio.run(engine.dispose())

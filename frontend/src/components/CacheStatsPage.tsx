@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Activity, Cpu, Database, HardDrive, RefreshCw, ShieldCheck } from "lucide-react";
+import { Activity, Database, HardDrive, RefreshCw, ShieldCheck } from "lucide-react";
 import { api, CacheStatsResponse } from "../api/client";
 
 export function CacheStatsPage() {
@@ -32,7 +32,10 @@ export function CacheStatsPage() {
 
   const tc = stats.tmdb_client;
   const img = stats.image_cache;
+  const cacheDbMb = img.cache_db_mb ?? 0;
+  const totalUsedMb = img.total_used_mb ?? img.used_mb;
   const imgPct = Math.min(100, Math.round((img.used_mb / Math.max(1, img.max_mb)) * 100));
+  const dbPct = Math.min(100 - imgPct, Math.round((cacheDbMb / Math.max(1, img.max_mb)) * 100));
 
   return (
     <div className="mx-auto max-w-6xl space-y-8 px-4 py-8 sm:px-6 pb-16">
@@ -133,23 +136,28 @@ export function CacheStatsPage() {
             <div className="flex items-center justify-between text-sm font-semibold text-white">
               <span className="flex items-center gap-2">
                 <HardDrive className="h-4 w-4 text-sky-400" />
-                Local WebP LRU Quota
+                Unified Cache Quota (Images + DB)
               </span>
               <span className="font-mono-tech text-xs text-zinc-400">{img.ttl_days}-day max TTL</span>
             </div>
-            <div className="h-3 w-full overflow-hidden rounded-full bg-white/10">
+            <div className="flex h-3 w-full overflow-hidden rounded-full bg-white/10">
               <div
-                className="h-full rounded-full bg-gradient-to-r from-amber-400 to-sky-400 transition-all"
-                style={{ width: `${Math.max(2, imgPct)}%` }}
+                className="h-full bg-amber-400 transition-all"
+                style={{ width: `${Math.max(img.used_mb > 0 ? 1 : 0, imgPct)}%` }}
+                title={`WebP Images: ${img.used_mb} MB`}
+              />
+              <div
+                className="h-full bg-sky-400 transition-all"
+                style={{ width: `${Math.max(cacheDbMb > 0 ? 1 : 0, dbPct)}%` }}
+                title={`cache.db: ${cacheDbMb} MB`}
               />
             </div>
-            <div className="flex justify-between font-mono-tech text-xs text-zinc-400">
-              <span>{img.used_mb} MB used</span>
+            <div className="flex flex-wrap justify-between gap-2 font-mono-tech text-xs text-zinc-400">
+              <span>
+                {totalUsedMb} MB used ({img.used_mb} MB images · {cacheDbMb} MB DB
+                {typeof img.backups_mb === "number" ? ` · ${img.backups_mb} MB backups` : ""})
+              </span>
               <span>{img.max_mb} MB max</span>
-            </div>
-            <div className="flex items-center gap-2 text-[11px] text-zinc-500 pt-1">
-              <Cpu className="h-3.5 w-3.5" />
-              Single-worker Uvicorn + WAL + /tmp tmpfs optimized for Raspberry Pi 4
             </div>
           </div>
         </div>

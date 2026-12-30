@@ -157,6 +157,10 @@ def create_rolling_backup(settings: Settings, prefix: str = "tracktv-backup") ->
         regular = sorted(backups_dir.glob("tracktv-backup-*.db.gz"), key=lambda p: p.stat().st_mtime, reverse=True)
         for old in regular[settings.backup_retention_count :]:
             old.unlink(missing_ok=True)
+    elif prefix == "pre-restore":
+        pre_snaps = sorted(backups_dir.glob("pre-restore-*.db.gz"), key=lambda p: p.stat().st_mtime, reverse=True)
+        for old in pre_snaps[5:]:
+            old.unlink(missing_ok=True)
 
     st = target.stat()
     return {

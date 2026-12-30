@@ -13,7 +13,7 @@
 ### Non-Negotiable Guardrails
 1. **Zero Bloat on Pi 4:** Single-container multi-stage Docker build (`node:22-alpine` builds the Vite static bundle -> `python:3.12-slim` runs a single-process Python runner serving FastAPI `/api/*` and static SPA assets). Never run a separate Node SSR server in production.
 2. **Minimal External API Calls & 175-Day TMDB Cap:** Normal browsing makes **zero** external API calls. All cached metadata (`media_cache`, `season_cache`, `person_cache`) and local WebP images (`image_cache`) enforce a strict `<= 175-day` TTL (`watch_providers_cache` uses `14` days, `1..30`).
-3. **Permanent, Portable User Data:** User profiles, libraries, episode logs, lists, scrobble tokens, and hidden titles live in `/data/config/tracktv.db`, strictly decoupled from disposable re-fetchable caches in `/data/cache/cache.db` and `/data/cache/image_cache/`.
+3. **Permanent, Portable User Data:** User profiles, libraries, episode logs, lists, scrobble tokens, and hidden titles live in `/data/config/tracktv.db` (alongside `certs/` and `.secret_key`), strictly decoupled from disposable re-fetchable caches and temporary staging files in `/data/cache/cache.db`, `/data/cache/image_cache/`, `/data/cache/imports/`, and `/data/cache/backups/`.
 4. **SD Card/SSD Wear & Clean Mounts:** Mount `./data/config:/data/config` (critical backup volume) separately from `./data/cache:/data/cache` (disposable cache + rolling backups), and mount `/tmp` as `tmpfs` (`64m`, `noexec,nosuid`).
 5. **Secret Hygiene:** Never commit, log, or expose `.env` secrets, `TMDB_API_KEY`, `SECRET_KEY`, `ca.key`, `server.key`, or personal IPs/hostnames.
 6. **Local-Only Frontend Assets & Fonts:** Never load fonts, scripts, or UI assets from external CDNs (no Google Fonts, no external JS/CSS CDNs). All fonts (`@fontsource/plus-jakarta-sans`, `@fontsource/instrument-serif`, `@fontsource/jetbrains-mono`) and static assets must be self-hosted locally inside the Vite bundle for zero-leak privacy, LAN-only resilience, and offline PWA support.
@@ -139,7 +139,7 @@ tracktv/
 ### Key API Contracts
 - **Health & Connectivity:** `GET /api/health` (public), `GET /api/connectivity` (WAN status + active probe).
 - **Auth & Setup:** `GET /api/auth/setup-status`, `POST /api/auth/setup` (First-Run Setup Wizard when `users` is empty), `GET /api/auth/profiles`, `POST /api/auth/login` (password, rate-limited), `POST /api/auth/logout`, `GET/PATCH /api/auth/me`, `POST /api/auth/stop-impersonate`.
-- **Admin & Backups:** `GET/POST/PATCH/DELETE /api/admin/users*`, `POST /api/admin/users/{id}/impersonate`, `GET/PATCH /api/admin/settings` (`debug_mode`, `backups_enabled`), `GET /api/admin/cache-stats`, `GET /api/admin/backups`, `POST /api/admin/backups/run`, `POST /api/admin/backups/{filename}/restore`, `DELETE /api/admin/backups/{filename}`, `GET /api/admin/backup/sqlite`.
+- **Admin & Backups:** `GET/POST/PATCH/DELETE /api/admin/users*`, `POST /api/admin/users/{id}/impersonate`, `GET/PATCH /api/admin/settings` (`debug_mode`, `backups_enabled`, `cache_max_mb`, `metadata_ttl_days`, `watch_providers_ttl_days`, `image_cache_ttl_days`, `backup_retention_count`), `POST /api/admin/cache-gc`, `GET /api/admin/cache-stats`, `GET /api/admin/backups`, `POST /api/admin/backups/run`, `POST /api/admin/backups/{filename}/restore`, `DELETE /api/admin/backups/{filename}`, `GET /api/admin/backup/sqlite`.
 - **Certs:** `GET /api/certs/info`, `GET /api/certs/ca.crt`, `GET /api/certs/tracktv-ca.mobileconfig` (accessible to **all** users, admin and non-admin); `GET /api/certs/status`, `POST /api/certs/generate` (`require_admin`).
 - **Media, Tracking & Discovery:** `GET /api/media/{type}/{id}`, `GET /api/media/tv/{id}/season/{n}`, `GET /api/media/search`, `GET /api/discover/trending`, `GET /api/images/{size}/{file}`, `GET /api/tracking/up-next` (returns `items` + `waiting_for_season`), `POST /api/tracking/episodes/watch` (`watched_with_user_ids` co-watch sync), `POST /api/tracking/episodes/mark-season`, `POST /api/tracking/episodes/mark-up-to`, `PATCH /api/tracking/episodes/log`, `GET /api/library/streaming-arrivals`, `GET /api/lists/{id}/arr-feed`, `GET/POST/PATCH /api/household/nudges*`, `GET/POST /api/hidden*`, `GET /api/recommendations*` (`for_you`, `tonight`, `blend`, `ai_curate`, `starter-deck`).
 - **Ecosystem:** `POST /api/scrobble/{jellyfin|plex|emby|generic}/{token}`, `/api/integrations/*`, `/api/importers/*`, `/api/calendar*`, `/api/stats/overview`.
@@ -157,12 +157,12 @@ tracktv/
 ## 5. Configuration & Deployment
 
 ### Environment Variables (`.env.example`)
-- `TMDB_API_KEY`: TMDB v3 key or v4 Bearer token (`TMDB_RATE_LIMIT_RPS=10`).
+- `TMDB_API_KEY`: TMDB v3 key or v4 Bearer token.
 - `DEFAULT_COUNTRY=IN`, `TZ=Asia/Kolkata`
-- `METADATA_TTL_DAYS=175`, `WATCH_PROVIDERS_TTL_DAYS=14`, `IMAGE_CACHE_MAX_MB=4096`, `IMAGE_CACHE_TTL_DAYS=175`
-- `DATA_DIR=/data`, `CONFIG_DIR=/data/config`, `CACHE_DIR=/data/cache`
-- `PORT=4567`, `HTTPS_PORT=4568`, `PUID=1000`, `PGID=1000`, `BACKUP_RETENTION_COUNT=14`, `LOG_LEVEL=INFO`
-- `ADMIN_INITIAL_PASSWORD=` (optional headless setup), `SECRET_KEY=` (auto-generated into `/data/config/.secret_key` if omitted).
+- `CONFIG_DIR=/data/config`, `CACHE_DIR=/data/cache`
+- `HOST_HTTP_PORT=4567`, `HOST_HTTPS_PORT=4568` (Docker host publish ports), `HTTP_PORT=4567`, `HTTPS_PORT=4568` (container listen ports)
+- `PUID=1000`, `PGID=1000`, `LOG_LEVEL=INFO`
+- Cache cap (`cache_max_mb=4096` unified across `image_cache/` + `cache.db`), TTLs (`metadata_ttl_days=175`, `watch_providers_ttl_days=14`, `image_cache_ttl_days=175`), `tmdb_rate_limit_rps=10.0`, and `backup_retention_count=14` are persisted in `app_settings` and managed live in the Admin UI.
 
 ### Build, Test & Run Commands
 - **Start/Rebuild Container (standalone binary):** `docker-compose up -d --build`

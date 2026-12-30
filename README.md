@@ -123,23 +123,14 @@ Open **`http://localhost:4567`** (or `http://<raspberry-pi-ip>:4567`) to complet
 | Variable | Default | Required | Description |
 | --- | --- | --- | --- |
 | `TMDB_API_KEY` | *(empty)* | Recommended | TMDB v3 API key or v4 Bearer token for live metadata & artwork |
-| `TMDB_RATE_LIMIT_RPS` | `10` | No | Max outbound TMDB requests per second |
 | `DEFAULT_COUNTRY` | `IN` | No | Default ISO 3166-1 country for OTT Watch Providers |
 | `TZ` | `Asia/Kolkata` | No | Local timezone for release calendar, `.ics`, and nightly jobs |
-| `METADATA_TTL_DAYS` | `175` | No | Max metadata cache TTL (capped at 175 days) |
-| `WATCH_PROVIDERS_TTL_DAYS` | `14` | No | Watch providers cache TTL (`1–30` days) |
-| `IMAGE_CACHE_MAX_MB` | `4096` | No | Max WebP image cache cap in MB (LRU + 75% free-disk ceiling) |
-| `IMAGE_CACHE_TTL_DAYS` | `175` | No | Max WebP image cache TTL (capped at 175 days) |
-| `DATA_DIR` | `/data` | No | Root data directory inside container |
-| `CONFIG_DIR` | `/data/config` | No | Permanent `tracktv.db`, `.secret_key`, `certs/`, and `imports/` |
-| `CACHE_DIR` | `/data/cache` | No | Disposable `cache.db`, `image_cache/`, and `backups/` |
-| `PORT` | `4567` | No | Host & container HTTP port |
-| `HTTPS_PORT` | `4568` | No | Built-in LAN HTTPS port |
+| `CONFIG_DIR` | `/data/config` | No | Permanent `tracktv.db`, `.secret_key`, and `certs/` |
+| `CACHE_DIR` | `/data/cache` | No | Disposable `cache.db`, `image_cache/`, `imports/`, and `backups/` |
+| `HOST_HTTP_PORT` / `HOST_HTTPS_PORT` | `4567` / `4568` | No | Published Docker host ports |
+| `HTTP_PORT` / `HTTPS_PORT` | `4567` / `4568` | No | Container listen ports (also used in `network_mode: host`) |
 | `PUID` / `PGID` | `1000` | No | Non-root container UID/GID |
-| `BACKUP_RETENTION_COUNT` | `14` | No | Rolling nightly gzipped SQLite snapshots kept in `/data/cache/backups/` |
 | `LOG_LEVEL` | `INFO` | No | Uvicorn / application log level |
-| `ADMIN_INITIAL_PASSWORD` | *(empty)* | No | Optional headless initial admin password (skips Setup Wizard) |
-| `SECRET_KEY` | *(auto)* | No | HMAC cookie signing key (auto-persisted to `/data/config/.secret_key`) |
 
 ---
 

@@ -16,6 +16,7 @@ import {
   RotateCcw,
   Shield,
   ShieldAlert,
+  ShieldCheck,
   Trash2,
   UserCheck,
   UserPlus,
@@ -57,6 +58,8 @@ export function AdminPage({ currentUser, onUserUpdated, onImpersonated }: AdminP
   const [certStatus, setCertStatus] = useState<CertStatus | null>(null);
   const [sanInput, setSanInput] = useState(() => window.location.hostname || "tracktv.local");
   const [generatingCert, setGeneratingCert] = useState(false);
+  const [httpsOnly, setHttpsOnly] = useState(false);
+  const [savingHttpsOnly, setSavingHttpsOnly] = useState(false);
 
   // Rolling Backups
   const [backups, setBackups] = useState<BackupFileSummary[]>([]);
@@ -65,6 +68,16 @@ export function AdminPage({ currentUser, onUserUpdated, onImpersonated }: AdminP
   const [backingUp, setBackingUp] = useState(false);
   const [restoringFile, setRestoringFile] = useState<string | null>(null);
   const [deletingFile, setDeletingFile] = useState<string | null>(null);
+
+  // Cache & Retention Controls
+  const [cacheMaxMb, setCacheMaxMb] = useState<number>(4096);
+  const [metadataTtlDays, setMetadataTtlDays] = useState<number>(175);
+  const [watchProvidersTtlDays, setWatchProvidersTtlDays] = useState<number>(14);
+  const [imageCacheTtlDays, setImageCacheTtlDays] = useState<number>(175);
+  const [backupRetentionCount, setBackupRetentionCount] = useState<number>(14);
+  const [tmdbRateLimitRps, setTmdbRateLimitRps] = useState<number>(10);
+  const [savingCacheSettings, setSavingCacheSettings] = useState(false);
+  const [runningGc, setRunningGc] = useState(false);
 
   // Create User form
   const [showCreate, setShowCreate] = useState(false);
@@ -112,6 +125,13 @@ export function AdminPage({ currentUser, onUserUpdated, onImpersonated }: AdminP
       .then((s) => {
         setDebugMode(s.debug_mode);
         setBackupsEnabled(s.backups_enabled);
+        setHttpsOnly(s.https_only);
+        setCacheMaxMb(s.cache_max_mb);
+        setMetadataTtlDays(s.metadata_ttl_days);
+        setWatchProvidersTtlDays(s.watch_providers_ttl_days);
+        setImageCacheTtlDays(s.image_cache_ttl_days);
+        setBackupRetentionCount(s.backup_retention_count);
+        setTmdbRateLimitRps(s.tmdb_rate_limit_rps);
       })
       .catch(() => {});
     api
@@ -598,6 +618,199 @@ export function AdminPage({ currentUser, onUserUpdated, onImpersonated }: AdminP
               Rotate Root CA
             </button>
           )}
+
+          <button
+            type="button"
+            disabled={savingHttpsOnly || (!httpsOnly && !certStatus?.https_active)}
+            title={
+              !httpsOnly && !certStatus?.https_active
+                ? "Generate and activate an HTTPS certificate first"
+                : "Redirect HTTP traffic to HTTPS (keeps /api/health and CA cert downloads accessible)"
+            }
+            onClick={async () => {
+              setSavingHttpsOnly(true);
+              try {
+                const res = await api.adminUpdateSettings({ https_only: !httpsOnly });
+                setHttpsOnly(res.https_only);
+                notify(
+                  res.https_only
+                    ? "HTTPS-Only mode enabled (HTTP redirects to HTTPS)"
+                    : "HTTPS-Only mode disabled"
+                );
+              } catch (err) {
+                setError(err instanceof Error ? err.message : "Failed to update HTTPS-Only setting");
+              } finally {
+                setSavingHttpsOnly(false);
+              }
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition disabled:opacity-50 ${
+              httpsOnly
+                ? "border-emerald-400/40 bg-emerald-400/15 text-emerald-200"
+                : "border-white/15 bg-white/[0.04] text-zinc-300 hover:text-white"
+            }`}
+          >
+            <ShieldCheck className="h-3.5 w-3.5" />
+            HTTPS-Only Mode: {httpsOnly ? "ON" : "OFF"}
+          </button>
+        </div>
+      </div>
+
+      {/* Storage, Cache & Retention */}
+      <div className="rounded-2xl border border-white/10 bg-[#11141D] p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="flex items-center gap-2 text-base font-semibold text-white">
+              <Database className="h-4 w-4 text-amber-400" />
+              Storage, Cache &amp; Retention Limits
+            </h2>
+            <p className="mt-0.5 text-xs text-zinc-400">
+              Unified budget applies to <code className="font-mono-tech">image_cache</code> + <code className="font-mono-tech">cache.db</code> combined (capped at 75% free disk). Changes take effect immediately.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={runningGc}
+            onClick={async () => {
+              setRunningGc(true);
+              try {
+                const res = await api.runCacheGc();
+                const s = res.swept;
+                notify(
+                  `Cache GC done: ${s.images ?? 0} images, ${s.media ?? 0} media, ${s.seasons ?? 0} seasons swept (${res.image_cache.total_used_mb ?? res.image_cache.used_mb} / ${res.image_cache.max_mb} MB used)`
+                );
+              } catch (err) {
+                setError(err instanceof Error ? err.message : "Cache GC failed");
+              } finally {
+                setRunningGc(false);
+              }
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.04] px-3 py-1.5 text-xs font-semibold text-zinc-200 hover:border-amber-400/40 hover:text-amber-200 disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${runningGc ? "animate-spin" : ""}`} />
+            {runningGc ? "Running GC..." : "Run Cache GC Now"}
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[11px] text-zinc-400">Quick Budget:</span>
+          {[512, 2048, 4096, 8192].map((mb) => (
+            <button
+              key={mb}
+              type="button"
+              onClick={() => setCacheMaxMb(mb)}
+              className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                cacheMaxMb === mb
+                  ? "border-amber-400/60 bg-amber-400/15 text-amber-200"
+                  : "border-white/10 bg-[#090A0F] text-zinc-400 hover:text-white"
+              }`}
+            >
+              {mb >= 1024 ? `${mb / 1024} GB` : `${mb} MB`}
+            </button>
+          ))}
+        </div>
+
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+          <label className="space-y-1 text-[11px] text-zinc-400">
+            <span>Total Cache Cap (MB)</span>
+            <input
+              type="number"
+              min={128}
+              max={20000}
+              value={cacheMaxMb}
+              onChange={(e) => setCacheMaxMb(Number(e.target.value) || 128)}
+              className="w-full rounded-xl border border-white/10 bg-[#090A0F] px-3 py-2 text-xs font-mono-tech text-white outline-none focus:border-amber-400"
+            />
+          </label>
+          <label className="space-y-1 text-[11px] text-zinc-400">
+            <span>Metadata TTL (1–175d)</span>
+            <input
+              type="number"
+              min={1}
+              max={175}
+              value={metadataTtlDays}
+              onChange={(e) => setMetadataTtlDays(Number(e.target.value) || 1)}
+              className="w-full rounded-xl border border-white/10 bg-[#090A0F] px-3 py-2 text-xs font-mono-tech text-white outline-none focus:border-amber-400"
+            />
+          </label>
+          <label className="space-y-1 text-[11px] text-zinc-400">
+            <span>Providers TTL (1–30d)</span>
+            <input
+              type="number"
+              min={1}
+              max={30}
+              value={watchProvidersTtlDays}
+              onChange={(e) => setWatchProvidersTtlDays(Number(e.target.value) || 1)}
+              className="w-full rounded-xl border border-white/10 bg-[#090A0F] px-3 py-2 text-xs font-mono-tech text-white outline-none focus:border-amber-400"
+            />
+          </label>
+          <label className="space-y-1 text-[11px] text-zinc-400">
+            <span>Image TTL (1–175d)</span>
+            <input
+              type="number"
+              min={1}
+              max={175}
+              value={imageCacheTtlDays}
+              onChange={(e) => setImageCacheTtlDays(Number(e.target.value) || 1)}
+              className="w-full rounded-xl border border-white/10 bg-[#090A0F] px-3 py-2 text-xs font-mono-tech text-white outline-none focus:border-amber-400"
+            />
+          </label>
+          <label className="space-y-1 text-[11px] text-zinc-400">
+            <span>Backups Kept (1–90)</span>
+            <input
+              type="number"
+              min={1}
+              max={90}
+              value={backupRetentionCount}
+              onChange={(e) => setBackupRetentionCount(Number(e.target.value) || 1)}
+              className="w-full rounded-xl border border-white/10 bg-[#090A0F] px-3 py-2 text-xs font-mono-tech text-white outline-none focus:border-amber-400"
+            />
+          </label>
+          <label className="space-y-1 text-[11px] text-zinc-400">
+            <span>TMDB Rate (0.5–40 RPS)</span>
+            <input
+              type="number"
+              min={0.5}
+              max={40}
+              step={0.5}
+              value={tmdbRateLimitRps}
+              onChange={(e) => setTmdbRateLimitRps(Number(e.target.value) || 0.5)}
+              className="w-full rounded-xl border border-white/10 bg-[#090A0F] px-3 py-2 text-xs font-mono-tech text-white outline-none focus:border-amber-400"
+            />
+          </label>
+        </div>
+
+        <div>
+          <button
+            type="button"
+            disabled={savingCacheSettings}
+            onClick={async () => {
+              setSavingCacheSettings(true);
+              try {
+                const res = await api.adminUpdateSettings({
+                  cache_max_mb: Math.max(128, Math.min(20000, cacheMaxMb)),
+                  metadata_ttl_days: Math.max(1, Math.min(175, metadataTtlDays)),
+                  watch_providers_ttl_days: Math.max(1, Math.min(30, watchProvidersTtlDays)),
+                  image_cache_ttl_days: Math.max(1, Math.min(175, imageCacheTtlDays)),
+                  backup_retention_count: Math.max(1, Math.min(90, backupRetentionCount)),
+                  tmdb_rate_limit_rps: Math.max(0.5, Math.min(40, tmdbRateLimitRps)),
+                });
+                setCacheMaxMb(res.cache_max_mb);
+                setMetadataTtlDays(res.metadata_ttl_days);
+                setWatchProvidersTtlDays(res.watch_providers_ttl_days);
+                setImageCacheTtlDays(res.image_cache_ttl_days);
+                setBackupRetentionCount(res.backup_retention_count);
+                setTmdbRateLimitRps(res.tmdb_rate_limit_rps);
+                notify("Cache & retention settings saved");
+              } catch (err) {
+                setError(err instanceof Error ? err.message : "Failed to save cache settings");
+              } finally {
+                setSavingCacheSettings(false);
+              }
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 px-3.5 py-2 text-xs font-semibold text-zinc-950 hover:bg-amber-300 disabled:opacity-50"
+          >
+            {savingCacheSettings ? "Saving..." : "Save Cache Settings"}
+          </button>
         </div>
       </div>
 

@@ -8,7 +8,7 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from sqlalchemy import select
 
 from app.config import Settings, get_settings
@@ -100,6 +100,8 @@ def create_app(custom_settings: Settings | None = None, tmdb_transport=None) -> 
         settings.imports_dir.mkdir(parents=True, exist_ok=True)
         await init_cache_schema(cache_engine)
         await _ensure_default_admin(settings)
+        async with AsyncSessionLocal() as db:
+            await auth.apply_runtime_settings_from_db(db, settings)
 
         secret_key = get_or_create_secret_key(settings)
         tmdb_client = TMDBClient(settings=settings, transport=tmdb_transport)
@@ -199,8 +201,8 @@ def create_app(custom_settings: Settings | None = None, tmdb_transport=None) -> 
         )
 
         async def _scheduled_cache_gc():
-            async with CacheSessionLocal() as cache_db:
-                await image_cache.run_cache_gc(cache_db)
+            async with AsyncSessionLocal() as db, CacheSessionLocal() as cache_db:
+                await image_cache.run_cache_gc(cache_db, db=db)
 
         scheduler.add_job(
             _scheduled_cache_gc,
@@ -282,6 +284,22 @@ def create_app(custom_settings: Settings | None = None, tmdb_transport=None) -> 
 
     @app.middleware("http")
     async def add_security_headers(request: Request, call_next):
+        if settings.https_only and request.url.path not in (
+            "/api/health",
+            "/api/certs/ca.crt",
+            "/api/certs/tracktv-ca.mobileconfig",
+        ):
+            proto = (request.headers.get("x-forwarded-proto") or request.url.scheme).split(",")[0].strip().lower()
+            if proto != "https" and (settings.certs_dir / "server.crt").exists():
+                raw_host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "localhost").split(",")[0].strip()
+                if raw_host.startswith("["):
+                    hostname = raw_host.split("]")[0] + "]"
+                else:
+                    hostname = raw_host.split(":")[0]
+                port_part = "" if settings.https_port == 443 else f":{settings.https_port}"
+                query = f"?{request.url.query}" if request.url.query else ""
+                return RedirectResponse(url=f"https://{hostname}{port_part}{request.url.path}{query}", status_code=307)
+
         response = await call_next(request)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")

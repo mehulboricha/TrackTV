@@ -69,7 +69,7 @@ async def serve_dual_port() -> None:
     loop.set_default_executor(worker_pool)
 
     settings = get_settings()
-    http_port = int(os.environ.get("PORT", "4567"))
+    http_port = int(os.environ.get("HTTP_PORT") or os.environ.get("PORT") or "4567")
     https_port = settings.https_port
 
     https_mgr = HttpsManager(app, host="0.0.0.0", port=https_port, certs_dir=settings.certs_dir)

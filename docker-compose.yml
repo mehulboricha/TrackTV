@@ -13,23 +13,17 @@ services:
     restart: unless-stopped
     stop_grace_period: 30s
     ports:
-      - "${PORT:-4567}:4567"
-      - "${HTTPS_PORT:-4568}:4568"
+      - "${HOST_HTTP_PORT:-4567}:${HTTP_PORT:-4567}"
+      - "${HOST_HTTPS_PORT:-4568}:${HTTPS_PORT:-4568}"
     environment:
       TMDB_API_KEY: ${TMDB_API_KEY:-}
-      TMDB_RATE_LIMIT_RPS: ${TMDB_RATE_LIMIT_RPS:-10}
       DEFAULT_COUNTRY: ${DEFAULT_COUNTRY:-IN}
       TZ: ${TZ:-Asia/Kolkata}
-      METADATA_TTL_DAYS: ${METADATA_TTL_DAYS:-175}
-      WATCH_PROVIDERS_TTL_DAYS: ${WATCH_PROVIDERS_TTL_DAYS:-14}
-      IMAGE_CACHE_MAX_MB: ${IMAGE_CACHE_MAX_MB:-4096}
-      IMAGE_CACHE_TTL_DAYS: ${IMAGE_CACHE_TTL_DAYS:-175}
-      ADMIN_INITIAL_PASSWORD: ${ADMIN_INITIAL_PASSWORD:-}
+      HTTP_PORT: ${HTTP_PORT:-4567}
       HTTPS_PORT: ${HTTPS_PORT:-4568}
-      DATA_DIR: /data
       CONFIG_DIR: /data/config
       CACHE_DIR: /data/cache
-      SECRET_KEY: ${SECRET_KEY:-}
+      # Production: WARNING (recommended, minimal log I/O); Dev/Debug: INFO
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
     volumes:
       - ./data/config:/data/config
@@ -37,7 +31,7 @@ services:
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=64m
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4567/api/health', timeout=4)"]
+      test: ["CMD", "python", "-c", "import os, urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.environ.get(\"HTTP_PORT\", \"4567\")}/api/health', timeout=4)"]
       interval: 30s
       timeout: 5s
       retries: 3

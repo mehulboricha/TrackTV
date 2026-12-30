@@ -461,9 +461,26 @@ export interface CacheStatsResponse {
   image_cache: {
     cached_files: number;
     used_mb: number;
+    cache_db_mb?: number;
+    total_used_mb?: number;
+    backups_mb?: number;
     max_mb: number;
     ttl_days: number;
+    metadata_ttl_days?: number;
+    watch_providers_ttl_days?: number;
   };
+}
+
+export interface AdminSettings {
+  debug_mode: boolean;
+  backups_enabled: boolean;
+  https_only: boolean;
+  cache_max_mb: number;
+  metadata_ttl_days: number;
+  watch_providers_ttl_days: number;
+  image_cache_ttl_days: number;
+  backup_retention_count: number;
+  tmdb_rate_limit_rps: number;
 }
 
 export interface PublicProfile {
@@ -1170,12 +1187,17 @@ export const api = {
     apiFetch<{ user: UserProfile; access_token: string }>(`/api/admin/users/${userId}/impersonate`, {
       method: "POST",
     }),
-  adminSettings: () => apiFetch<{ debug_mode: boolean; backups_enabled: boolean }>("/api/admin/settings"),
-  adminUpdateSettings: (patch: { debug_mode?: boolean; backups_enabled?: boolean }) =>
-    apiFetch<{ debug_mode: boolean; backups_enabled: boolean }>("/api/admin/settings", {
+  adminSettings: () => apiFetch<AdminSettings>("/api/admin/settings"),
+  adminUpdateSettings: (patch: Partial<AdminSettings>) =>
+    apiFetch<AdminSettings>("/api/admin/settings", {
       method: "PATCH",
       body: JSON.stringify(patch),
     }),
+  runCacheGc: () =>
+    apiFetch<{ swept: Record<string, number>; image_cache: CacheStatsResponse["image_cache"] }>(
+      "/api/admin/cache-gc",
+      { method: "POST" }
+    ),
   stopImpersonate: () =>
     apiFetch<{ user: UserProfile; access_token: string }>("/api/auth/stop-impersonate", {
       method: "POST",

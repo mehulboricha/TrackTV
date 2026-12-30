@@ -961,6 +961,10 @@ class ImporterService:
             job.updated_at = utcnow()
             await db.commit()
             invalidate_user_cache(job.user_id)
+            try:
+                Path(job.payload_path).unlink(missing_ok=True)
+            except OSError:
+                pass
 
     async def list_jobs(self, db: AsyncSession, user_id: int) -> list[ImportJobResponse]:
         rows = (
