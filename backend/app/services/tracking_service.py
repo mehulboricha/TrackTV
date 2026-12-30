@@ -4,9 +4,6 @@ import json
 import logging
 from typing import Optional
 
-def _fast_loads(raw: str | bytes) -> dict:
-    return json.loads(raw)
-
 from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -51,6 +48,10 @@ from app.services.media_service import MediaService
 from app.services.user_cache import get_user_cache, invalidate_user_cache, set_user_cache
 
 logger = logging.getLogger(__name__)
+
+
+def _fast_loads(raw: str | bytes) -> dict:
+    return json.loads(raw)
 
 ENDED_TV_STATUSES = frozenset({"Ended", "Canceled"})
 

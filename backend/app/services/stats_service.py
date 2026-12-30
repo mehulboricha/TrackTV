@@ -4,9 +4,6 @@ import json
 from typing import Any, Optional
 from zoneinfo import ZoneInfo
 
-def _fast_loads(raw: str | bytes) -> Any:
-    return json.loads(raw)
-
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,6 +15,10 @@ from app.schemas.stats import (
     YearlyWrappedSummary,
 )
 from app.services.user_cache import get_user_cache, set_user_cache
+
+
+def _fast_loads(raw: str | bytes) -> Any:
+    return json.loads(raw)
 
 
 def _compute_longest_streak(dates: set[date]) -> int:

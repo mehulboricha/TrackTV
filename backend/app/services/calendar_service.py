@@ -6,9 +6,6 @@ import secrets
 from typing import Any, Optional
 from zoneinfo import ZoneInfo
 
-def _fast_loads(raw: str | bytes) -> Any:
-    return json.loads(raw)
-
 import httpx
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -30,6 +27,10 @@ from app.schemas.calendar import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _fast_loads(raw: str | bytes) -> Any:
+    return json.loads(raw)
 
 
 def _local_today(tz_name: str) -> date:

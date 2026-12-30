@@ -7,9 +7,6 @@ import random
 from typing import Any, Optional
 import weakref
 
-def _fast_loads(raw: str | bytes) -> Any:
-    return json.loads(raw)
-
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -55,6 +52,10 @@ from app.services.tmdb_client import TMDBClient, TMDBNotConfiguredError
 from app.services.user_cache import get_user_cache, set_user_cache
 
 logger = logging.getLogger(__name__)
+
+
+def _fast_loads(raw: str | bytes) -> Any:
+    return json.loads(raw)
 
 # Standard TMDB genre IDs for search/trending summary hydration without extra calls
 TMDB_GENRES: dict[int, str] = {
