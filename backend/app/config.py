@@ -44,6 +44,7 @@ class Settings(BaseSettings):
     backup_retention_count: int = Field(default=14, ge=1, le=90)
     session_ttl_days: int = Field(default=30, ge=1, le=365)
     log_level: str = "WARNING"
+    memory_profile: str = "auto"
 
     def model_post_init(self, __context) -> None:
         if self.image_cache_max_mb is not None and "cache_max_mb" not in self.model_fields_set:
@@ -158,13 +159,21 @@ def detect_runtime_profile() -> dict[str, int]:
     except (OSError, ValueError):
         pass
 
-    if mem_mb <= 1024:
+    profile_mode = (get_settings().memory_profile or "auto").strip().lower()
+    use_low_mem = profile_mode == "low" or (profile_mode != "standard" and mem_mb <= 1024)
+
+    if use_low_mem:
         return {
             "effective_cpus": cpus,
-            "worker_threads": min(4, max(2, cpus + 1)),
-            "image_convert_concurrency": max(2, min(3, cpus)),
-            "image_meta_lru": 1024,
-            "parsed_json_lru": 64,
+            "worker_threads": min(3, max(2, cpus)),
+            "image_convert_concurrency": max(1, min(2, cpus)),
+            "image_meta_lru": 512,
+            "parsed_json_lru": 32,
+            "sqlite_config_mmap_mb": 16,
+            "sqlite_config_cache_kb": 8000,
+            "sqlite_cache_mmap_mb": 32,
+            "sqlite_cache_cache_kb": 16000,
+            "rec_candidate_limit": 200,
         }
     return {
         "effective_cpus": cpus,
@@ -172,4 +181,9 @@ def detect_runtime_profile() -> dict[str, int]:
         "image_convert_concurrency": max(2, min(3, cpus)),
         "image_meta_lru": 2048,
         "parsed_json_lru": 128,
+        "sqlite_config_mmap_mb": 64,
+        "sqlite_config_cache_kb": 16000,
+        "sqlite_cache_mmap_mb": 128,
+        "sqlite_cache_cache_kb": 32000,
+        "rec_candidate_limit": 400,
     }

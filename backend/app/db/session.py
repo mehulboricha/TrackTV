@@ -72,12 +72,19 @@ async def init_cache_schema(target_engine: AsyncEngine) -> None:
 
 
 settings = get_settings()
-_sqlite_threads = min(3, max(1, detect_runtime_profile()["effective_cpus"]))
+_runtime_profile = detect_runtime_profile()
+_sqlite_threads = min(3, max(1, _runtime_profile["effective_cpus"]))
 engine: AsyncEngine = create_engine_for_path(
-    settings.db_path, mmap_size=67_108_864, cache_size_kb=16000, threads=_sqlite_threads
+    settings.db_path,
+    mmap_size=_runtime_profile["sqlite_config_mmap_mb"] * 1024 * 1024,
+    cache_size_kb=_runtime_profile["sqlite_config_cache_kb"],
+    threads=_sqlite_threads,
 )
 cache_engine: AsyncEngine = create_engine_for_path(
-    settings.cache_db_path, mmap_size=134_217_728, cache_size_kb=32000, threads=_sqlite_threads
+    settings.cache_db_path,
+    mmap_size=_runtime_profile["sqlite_cache_mmap_mb"] * 1024 * 1024,
+    cache_size_kb=_runtime_profile["sqlite_cache_cache_kb"],
+    threads=_sqlite_threads,
 )
 
 AsyncSessionLocal = async_sessionmaker(

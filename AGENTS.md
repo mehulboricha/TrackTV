@@ -160,7 +160,7 @@ tracktv/
 - `DEFAULT_COUNTRY=IN`, `TZ=Asia/Kolkata`
 - `CONFIG_DIR=/data/config`, `CACHE_DIR=/data/cache`
 - `HOST_HTTP_PORT=4567`, `HOST_HTTPS_PORT=4568` (Docker host publish ports), `HTTP_PORT=4567`, `HTTPS_PORT=4568` (container listen ports)
-- `PUID=1000`, `PGID=1000`, `LOG_LEVEL=WARNING`
+- `PUID=1000`, `PGID=1000`, `LOG_LEVEL=WARNING`, `MEMORY_PROFILE=auto` (`auto` | `low` | `standard`; `low` reduces SQLite mmap/cache, LRU caps, and worker threads for hosts without cgroup memory limits)
 - `tmdb_api_key` (v3 key or v4 token), cache cap (`cache_max_mb=4096` unified across `image_cache/` + `cache.db`), TTLs (`metadata_ttl_days=175`, `watch_providers_ttl_days=14`, `image_cache_ttl_days=175`), `tmdb_rate_limit_rps=10.0`, and `backup_retention_count=14` are persisted in `app_settings` and managed live in the Admin UI.
 
 ### Build, Test & Run Commands

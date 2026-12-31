@@ -24,6 +24,7 @@ LABEL org.opencontainers.image.source="https://github.com/mehulboricha/TrackTV" 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
+    MALLOC_ARENA_MAX=2 \
     DATA_DIR=/data \
     CONFIG_DIR=/data/config \
     CACHE_DIR=/data/cache

@@ -208,7 +208,10 @@ class RecommendationService:
         if self._candidate_cache_sig == sig and self._compact_candidates:
             return self._compact_candidates
 
-        cached_rows = (await cache_db.execute(select(MediaCache).limit(400))).scalars().all()
+        from app.config import detect_runtime_profile
+
+        rec_limit = detect_runtime_profile()["rec_candidate_limit"]
+        cached_rows = (await cache_db.execute(select(MediaCache).limit(rec_limit))).scalars().all()
         compact: dict[tuple[int, str], dict[str, Any]] = {}
         feats_map: dict[tuple[int, str], tuple[dict[str, float], dict[str, str]]] = {}
         for row in cached_rows:

@@ -23,6 +23,7 @@ services:
       CONFIG_DIR: /data/config
       CACHE_DIR: /data/cache
       LOG_LEVEL: ${LOG_LEVEL:-WARNING}
+      MEMORY_PROFILE: ${MEMORY_PROFILE:-auto}
     volumes:
       - ./data/config:/data/config
       - ./data/cache:/data/cache
