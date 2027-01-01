@@ -750,6 +750,15 @@ export function imageProxyUrl(
   return `/api/images/${size}/${clean}`;
 }
 
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
 async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
   const method = (init?.method || "GET").toUpperCase();
   const run = async (): Promise<T> => {
@@ -769,7 +778,7 @@ async function apiFetch<T>(url: string, init?: RequestInit): Promise<T> {
       } catch {
         // ignore non-json error body
       }
-      throw new Error(detail);
+      throw new ApiError(detail, resp.status);
     }
     if (resp.status === 204) return undefined as T;
     return resp.json() as Promise<T>;

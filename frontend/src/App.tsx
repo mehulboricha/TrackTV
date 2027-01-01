@@ -1,7 +1,7 @@
-import { Component, ErrorInfo, lazy, ReactNode, Suspense, useEffect, useRef, useState } from "react";
+import { Component, ErrorInfo, lazy, ReactNode, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
-import { Eye, RefreshCw, Undo2, WifiOff } from "lucide-react";
-import { api, flushOfflineMutations, prewarmPersistentCache, UserProfile } from "./api/client";
+import { Eye, RefreshCw, ServerOff, Undo2, WifiOff } from "lucide-react";
+import { api, ApiError, flushOfflineMutations, prewarmPersistentCache, UserProfile } from "./api/client";
 import {
   clearAllClientCache,
   listOfflineMutations,
@@ -12,6 +12,7 @@ import {
 } from "./api/cache";
 import { HomePage } from "./components/HomePage";
 import { LoginPage } from "./components/LoginPage";
+import { Logo } from "./components/Logo";
 import { Navbar } from "./components/Navbar";
 import { ShortcutModal } from "./components/ShortcutModal";
 import { CommandPaletteModal } from "./components/CommandPaletteModal";
@@ -69,6 +70,8 @@ const UpNextPage = lazy(() => import("./components/UpNextPage").then((m) => ({ d
 export function App() {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
+  const [serverOffline, setServerOffline] = useState(false);
+  const [retryingServer, setRetryingServer] = useState(false);
   const [country, setCountry] = useState<string>(() => localStorage.getItem("tracktv_country") || "IN");
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
@@ -256,20 +259,50 @@ export function App() {
     };
   }, [user]);
 
-  useEffect(() => {
-    api
-      .me()
-      .then((u) => {
-        setUser(u);
-        if (!localStorage.getItem("tracktv_country") && u.preferred_country) {
-          setCountry(u.preferred_country);
-        }
-      })
-      .catch(() => {
+  const checkSession = useCallback(async (manual = false) => {
+    if (manual) setRetryingServer(true);
+    try {
+      const u = await api.me();
+      setUser(u);
+      setServerOffline(false);
+      if (!localStorage.getItem("tracktv_country") && u.preferred_country) {
+        setCountry(u.preferred_country);
+      }
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
         setUser(null);
-      })
-      .finally(() => setAuthChecked(true));
+        setServerOffline(false);
+      } else {
+        setServerOffline(true);
+      }
+    } finally {
+      setAuthChecked(true);
+      if (manual) setRetryingServer(false);
+    }
   }, []);
+
+  useEffect(() => {
+    void checkSession(false);
+  }, [checkSession]);
+
+  useEffect(() => {
+    if (!serverOffline) return;
+    const id = window.setInterval(() => {
+      void checkSession(false);
+    }, 4000);
+    const onResume = () => {
+      if (document.visibilityState === "visible") {
+        void checkSession(false);
+      }
+    };
+    window.addEventListener("online", onResume);
+    document.addEventListener("visibilitychange", onResume);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener("online", onResume);
+      document.removeEventListener("visibilitychange", onResume);
+    };
+  }, [serverOffline, checkSession]);
 
   const handleCountryChange = (next: string) => {
     setCountry(next);
@@ -323,11 +356,40 @@ export function App() {
     );
   }
 
+  if (serverOffline) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center bg-[#090A0F] px-6 text-center text-zinc-100">
+        <div className="w-full max-w-sm rounded-3xl border border-white/10 bg-[#11141D] p-7 shadow-2xl">
+          <div className="mb-5 flex justify-center">
+            <Logo />
+          </div>
+          <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl border border-amber-500/30 bg-amber-500/10 text-amber-400">
+            <ServerOff className="h-6 w-6" />
+          </div>
+          <h1 className="text-xl font-bold text-white">TrackTV Server Offline</h1>
+          <p className="mt-2 text-sm text-zinc-400">
+            Can&apos;t reach the TrackTV container right now. Your session is still saved — this page will connect automatically once the server is back up.
+          </p>
+          <button
+            type="button"
+            onClick={() => void checkSession(true)}
+            disabled={retryingServer}
+            className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-amber-400 px-4 py-2.5 text-sm font-semibold text-zinc-950 transition hover:bg-amber-300 disabled:opacity-60"
+          >
+            <RefreshCw className={`h-4 w-4 ${retryingServer ? "animate-spin" : ""}`} />
+            {retryingServer ? "Checking server..." : "Retry Connection"}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   if (!user) {
     return (
       <LoginPage
         onSuccess={(signedInUser) => {
           setUser(signedInUser);
+          setServerOffline(false);
           if (!localStorage.getItem("tracktv_country") && signedInUser.preferred_country) {
             setCountry(signedInUser.preferred_country);
           }
