@@ -859,12 +859,15 @@ class TrackingService:
                 next_aired = (s_num, ep)
                 break
 
-            # 2) If no aired episode remains, surface the next announced episode with its countdown
+            # 2) If no aired episode remains, surface the next announced episode only when an air date is known;
+            # undated future episodes fall through to Caught Up · Waiting for New Season.
             next_upcoming: Optional[tuple[int, dict]] = None
             if next_aired is None:
                 for s_num, ep, aired in all_episodes:
                     ep_num = int(ep["episode_number"])
                     if aired or (s_num, ep_num) in watched_set:
+                        continue
+                    if not ep.get("air_date"):
                         continue
                     next_upcoming = (s_num, ep)
                     break
@@ -935,8 +938,16 @@ class TrackingService:
                 )
             )
 
-        # Aired episodes first, preserving most-recently-updated (watched) order within each group
-        items.sort(key=lambda i: i.is_upcoming)
+        # Aired episodes first (preserving most-recently-updated order), then upcoming sorted soonest air date first
+        items.sort(
+            key=lambda i: (
+                1 if i.is_upcoming else 0,
+                str(i.next_episode_air_date or "9999-12-31")[:10] if i.is_upcoming else "",
+            )
+        )
+        waiting_for_season.sort(
+            key=lambda w: (1 if not w.next_air_date else 0, str(w.next_air_date or "9999-12-31")[:10])
+        )
         result = UpNextQueueResponse(
             items=items,
             waiting_for_season=waiting_for_season,
