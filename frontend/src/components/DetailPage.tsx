@@ -567,7 +567,15 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
   const wp = detail.watch_providers;
   const hasProviders =
     wp.flatrate.length > 0 || wp.free.length > 0 || wp.rent.length > 0 || wp.buy.length > 0;
-  const castWithOverlaps = detail.cast.filter((c) => c.shared_titles.length > 0);
+  const activeCast = detail.media_type === "tv" && seasonData?.cast?.length ? seasonData.cast : detail.cast;
+  const activeCrew = detail.media_type === "tv" && seasonData?.crew?.length ? seasonData.crew : detail.crew;
+  const seasonCastLabel =
+    detail.media_type === "tv" && seasonData?.cast?.length
+      ? seasonData.season_number === 0
+        ? "Specials"
+        : `Season ${seasonData.season_number}`
+      : null;
+  const castWithOverlaps = activeCast.filter((c) => c.shared_titles.length > 0);
 
   const watchedMap = new Map<string, EpisodeLog>();
   for (const log of progress?.watched_episodes ?? []) {
@@ -1166,9 +1174,9 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
         )}
 
         {/* Cast & Crew Single Horizontal Scrollable Row */}
-        {(detail.cast.length > 0 || detail.crew.length > 0) && (() => {
+        {(activeCast.length > 0 || activeCrew.length > 0) && (() => {
           const allCredits = [
-            ...detail.cast.map((c) => ({
+            ...activeCast.map((c) => ({
               key: `cast-${c.id}-${c.order}`,
               id: c.id,
               name: c.name,
@@ -1177,7 +1185,7 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
               shared_titles: c.shared_titles,
               kind: "cast" as const,
             })),
-            ...detail.crew.map((c, idx) => ({
+            ...activeCrew.map((c, idx) => ({
               key: `crew-${c.id}-${c.job}-${idx}`,
               id: c.id,
               name: c.name,
@@ -1203,12 +1211,17 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
             <section>
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5">
                 <div className="flex items-center gap-3">
-                  <h2 className="text-lg font-semibold text-white">Cast &amp; Crew</h2>
+                  <h2 className="text-lg font-semibold text-white">
+                    Cast &amp; Crew
+                    {seasonCastLabel && (
+                      <span className="ml-2 text-xs font-medium text-amber-300/80">· {seasonCastLabel}</span>
+                    )}
+                  </h2>
                   <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-[#11141D] p-1 text-xs">
                     {[
                       { id: "all", label: `All (${allCredits.length})` },
-                      { id: "cast", label: `Cast (${detail.cast.length})` },
-                      { id: "crew", label: `Crew (${detail.crew.length})` },
+                      { id: "cast", label: `Cast (${activeCast.length})` },
+                      { id: "crew", label: `Crew (${activeCrew.length})` },
                     ].map((tab) => (
                       <button
                         key={tab.id}
@@ -1305,6 +1318,7 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
                         <div>
                           <h3 className="text-lg font-bold text-white">
                             Full Cast &amp; Crew · {detail.title}
+                            {seasonCastLabel ? ` (${seasonCastLabel})` : ""}
                           </h3>
                           <p className="text-xs text-zinc-400">
                             {modalCredits.length} people shown
@@ -1313,8 +1327,8 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
                         <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-[#090A0F] p-1 text-xs">
                           {[
                             { id: "all", label: `All (${allCredits.length})` },
-                            { id: "cast", label: `Cast (${detail.cast.length})` },
-                            { id: "crew", label: `Crew (${detail.crew.length})` },
+                            { id: "cast", label: `Cast (${activeCast.length})` },
+                            { id: "crew", label: `Crew (${activeCrew.length})` },
                           ].map((tab) => (
                             <button
                               key={`modal-tab-${tab.id}`}
@@ -1918,7 +1932,7 @@ export function DetailPage({ country, markSignal, user, onUserUpdated }: DetailP
           tmdbId={detail.tmdb_id}
           episode={journalEp}
           existingLog={watchedMap.get(`${journalEp.season_number}-${journalEp.episode_number}`)}
-          cast={detail.cast}
+          cast={activeCast}
           onClose={() => setJournalEp(null)}
           onSaved={() => void refreshTracking()}
         />

@@ -97,6 +97,8 @@ class SeasonDetailResponse(BaseModel):
     air_date: Optional[str] = None
     poster_path: Optional[str] = None
     episodes: list[EpisodeItem] = Field(default_factory=list)
+    cast: list[CastMember] = Field(default_factory=list)
+    crew: list[CrewMember] = Field(default_factory=list)
     cache_status: Literal["fresh", "stale_revalidating", "fetched"] = "fresh"
 
 

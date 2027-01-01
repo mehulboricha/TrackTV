@@ -120,12 +120,16 @@ async def get_season_detail(
     request: Request,
     tmdb_id: int,
     season_number: int,
+    current_user: Optional[User] = Depends(get_optional_user),
     db: AsyncSession = Depends(get_db),
     cache_db: AsyncSession = Depends(get_cache_db),
 ):
     service = request.app.state.media_service
+    uid = current_user.id if current_user else 0
     try:
-        res = await service.get_season_detail(db, cache_db, tmdb_id=tmdb_id, season_number=season_number)
+        res = await service.get_season_detail(
+            db, cache_db, tmdb_id=tmdb_id, season_number=season_number, user_id=uid
+        )
     except (TMDBNotConfiguredError, TMDBCircuitOpenError, TMDBUpstreamError) as exc:
         raise _handle_tmdb_error(exc) from exc
     raw_bytes, etag = serialize_with_etag(res)

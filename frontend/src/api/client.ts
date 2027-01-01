@@ -115,6 +115,8 @@ export interface SeasonDetailResponse {
   air_date: string | null;
   poster_path: string | null;
   episodes: EpisodeItem[];
+  cast?: CastMember[];
+  crew?: CrewMember[];
   cache_status: "fresh" | "stale_revalidating" | "fetched";
 }
 

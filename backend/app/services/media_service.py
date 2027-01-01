@@ -842,6 +842,7 @@ class MediaService:
                     return
                 resp = await self.tmdb_client.get_json(
                     f"/tv/{tmdb_id}/season/{season_number}",
+                    params={"append_to_response": "aggregate_credits"},
                     etag=row.etag,
                 )
                 now = utcnow()
@@ -861,13 +862,13 @@ class MediaService:
             logger.debug("Background season revalidation skipped: %s", exc)
 
     async def get_season_detail(
-        self, db: AsyncSession, cache_db: AsyncSession, tmdb_id: int, season_number: int
+        self, db: AsyncSession, cache_db: AsyncSession, tmdb_id: int, season_number: int, user_id: int = 0
     ) -> SeasonDetailResponse:
         now = utcnow()
         # Ensure parent media_cache exists for FK integrity
         parent = await cache_db.get(MediaCache, (tmdb_id, "tv"))
         if parent is None:
-            await self.get_media_detail(db, cache_db, "tv", tmdb_id)
+            await self.get_media_detail(db, cache_db, "tv", tmdb_id, user_id=user_id)
 
         row = await cache_db.get(SeasonCache, (tmdb_id, season_number))
         cache_status = "fresh"
@@ -886,7 +887,10 @@ class MediaService:
                         cache_status = "stale_revalidating"
                         self._schedule_background(self._revalidate_season_background(tmdb_id, season_number))
                 else:
-                    resp = await self.tmdb_client.get_json(f"/tv/{tmdb_id}/season/{season_number}")
+                    resp = await self.tmdb_client.get_json(
+                        f"/tv/{tmdb_id}/season/{season_number}",
+                        params={"append_to_response": "aggregate_credits"},
+                    )
                     if resp.data is None:
                         raise ValueError("Empty TMDB season payload")
                     expires_at = now + timedelta(days=self.settings.metadata_ttl_days)
@@ -916,6 +920,25 @@ class MediaService:
         payload = self._parse_cached_payload(
             f"season:{tmdb_id}:{season_number}", version_tag, row.payload_json
         )
+        # Upgrade pre-aggregate_credits cached seasons once when TMDB is reachable
+        if "aggregate_credits" not in payload and self.tmdb_client.allow_background_calls():
+            try:
+                upgrade_resp = await self.tmdb_client.get_json(
+                    f"/tv/{tmdb_id}/season/{season_number}",
+                    params={"append_to_response": "aggregate_credits"},
+                )
+                if upgrade_resp.data is not None:
+                    row.payload_json = json.dumps(upgrade_resp.data)
+                    row.etag = upgrade_resp.etag
+                    row.cached_at = now
+                    row.expires_at = now + timedelta(days=self.settings.metadata_ttl_days)
+                    await cache_db.commit()
+                    payload = upgrade_resp.data
+                    self._parsed_json_cache.pop((f"season:{tmdb_id}:{season_number}", version_tag), None)
+                    cache_status = "fetched"
+            except Exception as exc:
+                logger.debug("Season aggregate_credits upgrade skipped: %s", exc)
+
         episodes = [
             EpisodeItem(
                 id=int(ep["id"]),
@@ -931,6 +954,69 @@ class MediaService:
             for ep in (payload.get("episodes") or [])
         ]
 
+        agg = payload.get("aggregate_credits") or {}
+        raw_cast = sorted(
+            (agg.get("cast") or []),
+            key=lambda c: (int(c.get("order", 999)), -int(c.get("total_episode_count") or 0)),
+        )[:30]
+        raw_crew_all = agg.get("crew") or []
+        priority_jobs = {
+            "Director": 0,
+            "Creator": 1,
+            "Showrunner": 1,
+            "Writer": 2,
+            "Screenplay": 2,
+            "Executive Producer": 3,
+            "Director of Photography": 4,
+            "Original Music Composer": 5,
+        }
+        seen_crew: set[tuple[int, str]] = set()
+        raw_crew: list[dict[str, Any]] = []
+        for c in raw_crew_all:
+            cid = int(c.get("id") or 0)
+            jobs = c.get("jobs") or []
+            job_name = str((jobs[0].get("job") if jobs and isinstance(jobs[0], dict) else None) or c.get("department") or "")
+            if not cid or (cid, job_name) in seen_crew:
+                continue
+            seen_crew.add((cid, job_name))
+            raw_crew.append({**c, "_resolved_job": job_name})
+        raw_crew.sort(key=lambda c: (priority_jobs.get(str(c.get("_resolved_job") or ""), 99), str(c.get("name") or "")))
+        raw_crew = raw_crew[:20]
+
+        cast_ids = {int(c["id"]) for c in raw_cast if c.get("id")}
+        crew_ids = {int(c["id"]) for c in raw_crew if c.get("id")}
+        overlaps = (
+            await self._compute_cast_cross_references(db, cache_db, user_id, tmdb_id, "tv", cast_ids, crew_ids)
+            if (cast_ids or crew_ids)
+            else {}
+        )
+        season_cast = [
+            CastMember(
+                id=int(c["id"]),
+                name=c.get("name", "Unknown"),
+                character=" / ".join(
+                    str(r.get("character")) for r in (c.get("roles") or [])[:2] if isinstance(r, dict) and r.get("character")
+                ) or c.get("character"),
+                profile_path=c.get("profile_path"),
+                order=int(c.get("order", 999)),
+                shared_titles=overlaps.get(int(c["id"]), []),
+            )
+            for c in raw_cast
+            if c.get("id")
+        ]
+        season_crew = [
+            CrewMember(
+                id=int(c["id"]),
+                name=c.get("name", "Unknown"),
+                job=str(c.get("_resolved_job") or ""),
+                department=str(c.get("department") or ""),
+                profile_path=c.get("profile_path"),
+                shared_titles=overlaps.get(int(c["id"]), []),
+            )
+            for c in raw_crew
+            if c.get("id")
+        ]
+
         return SeasonDetailResponse(
             tmdb_id=tmdb_id,
             season_number=season_number,
@@ -939,6 +1025,8 @@ class MediaService:
             air_date=payload.get("air_date"),
             poster_path=payload.get("poster_path"),
             episodes=episodes,
+            cast=season_cast,
+            crew=season_crew,
             cache_status=cache_status,  # type: ignore[arg-type]
         )
 
